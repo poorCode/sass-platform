@@ -19,7 +19,7 @@ _Avoid_: slug, 短名
 _Avoid_: 应用, 工作空间, Workspace, App
 
 **User**（用户）:
-全局账号（邮箱 + 密码），通过 **Membership** 加入 0..N 个 **Organization**。
+全局账号（邮箱 + 密码），**仅经 Invitation 创建**，通过 **Membership** 加入 0..N 个 **Organization**。
 _Avoid_: 账号, Account
 
 **Membership**（成员）:
@@ -31,8 +31,12 @@ _Avoid_: 成员关系, 授权
 _Avoid_: 权限组, 岗位
 
 **Invitation**（邀请）:
-**Organization** 授予某个邮箱加入的凭据；**User** 接受后产生 **Membership**。平台内部开通 **Organization** 时向首任 Owner 发出邀请；控制台不提供创建组织入口。
+**Organization** 授予某个邮箱加入的凭据（一次性、默认 7 天过期、可撤销）；**User** 接受后产生 **Membership**。平台内部开通 **Organization** 时向首任 Owner 发出邀请；控制台不提供注册与创建组织入口。
 _Avoid_: 邀请码, 申请
+
+**Session**（会话）:
+**User** 在控制台登录后的有效凭据，绑定当前 **Organization** 上下文（`current_org_id`）；空闲 2 小时或绝对 12 小时后失效，可被即时撤销。
+_Avoid_: 登录态, token
 
 **API Key**:
 **Project** 下的调用凭据，格式为 `sk-` 加 43 位 base62 的不透明密钥；平台只存 SHA-256 哈希与末 4 位，明文仅在创建或轮换时展示一次。状态 `active` ↔ `disabled`，`revoked` 为终态；可选 `expires_at`（最长 1 年）。无 Key 级作用域，每个 **Project** 最多 20 个非吊销 Key。
