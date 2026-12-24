@@ -174,14 +174,17 @@
 
 ## 9. 审计事件
 
-- `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。
+- `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。Developer/Viewer 调用返回 403 `forbidden`。
 - 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、配额变更、Org 改名。
-- 事件字段：`event_id`、`org_id`、`actor`（user id 或 `system`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
-- **append-only、不可修改**；保留期 **24 个月**。
+- 事件字段：`event_id`、`org_id`、`actor`（`usr_…` | `system` | `ops_admin:<opu_id>`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
+- **查询返回字段**（Owner/Admin）：`event_id`、`actor`、`action`、`target`、`before`/`after`（脱敏后）、`ip`、`user_agent`（入库截断 ≤512 字节）、`created_at`；`ip`/`user_agent` 对 Owner/Admin 完整返回（本 Org 安全溯源）。客户端 IP 取 Higress `X-Forwarded-For` 最左有效项，缺失回退 `RemoteAddr`。
+- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
+- **append-only、不可修改**；保留期 **24 个月**，按 `created_at` 月度分区整分区 `DROP`；append-only 由 DB 权限（应用角色仅 `INSERT`/`SELECT`）+ `BEFORE UPDATE OR DELETE` 触发器双保证。
+- 审计写入与业务变更同事务；写入失败则业务回滚返回 500 `internal_error`（不静默丢审计）。
 
 ## 10. 待定悬挂点
 
 - #11：控制台信息架构与页面规格（哪些端点对应哪些页面、概览页取数）。
 - 用量导出与大范围调用记录查询的性能与上限参数（实现阶段实测后调）。
-- `GET /members` 中的 `last_login_at` 是否暴露给 Viewer（隐私细节）——默认只对 Owner/Admin 展示。
+- ~~`GET /members` 中的 `last_login_at` 是否暴露给 Viewer（隐私细节）——默认只对 Owner/Admin 展示。~~ → 已由 #20 定稿：Owner/Admin 返回该字段，Developer/Viewer 响应中省略（字段不存在）；`GET /ops/api/users`（ops）不受限。审计/隐私细节见 `docs/operations/audit-and-privacy.md`、ADR-0022。
 - 内部运维 `/ops` 的路径前缀与 API 契约 → 已由 #19 定稿：`/ops/api`（独立 `ops-api`、独立 `ops_admin` 账号），见 `docs/architecture/ops-console.md`。

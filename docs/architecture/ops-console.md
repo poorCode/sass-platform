@@ -146,7 +146,7 @@
 - 新表 `ops_audit_events`（同一 PG，append-only）：`event_id`（`oae_` + ULID）、`actor`（`opu_…`）、`action`、`target_type`/`target_id`、`org_id`（可空）、`before`/`after` JSON（脱敏：不含密码、会话令牌、邀请令牌/重置令牌明文）、`ip`、`user_agent`、`created_at`；保留 **24 个月**，独立清理任务；v1 无查询 UI/API（SQL）。
 - 每次 ops 写操作与业务变更**同事务**写入 `ops_audit_events`。
 - **影响租户的内部操作**（Org 开通、挂起/恢复、配额修改、User 停用/启用、密码重置）同时向租户 `audit_events` 追加一条可见记录，`actor` 取值扩展为 `ops_admin:<opu_id>`（原 `user id | system` 之外新增取值）；模型/价格变更仅进 `ops_audit_events`。
-- 字段级展示/脱敏细节以「审计与隐私合规细化」票（#20）为准。
+- 字段级展示/脱敏与保留细节已由 #20 定稿（`docs/operations/audit-and-privacy.md`、ADR-0022）：`before`/`after` 按动作白名单、邮箱掩码、`user_agent` 截断 512 字节、`ip` 取 Higress `X-Forwarded-For` 最左有效项；`ops_audit_events` 月度分区 + 权限/触发器双保证 append-only；`opsctl` 与 `seed-catalog` 的 `actor=system` 写 `ops_audit_events`（`opsctl` 无 IP/UA）。
 
 ## 5. 页面规格（`web/` 的 `(ops)` 路由组）
 
@@ -194,6 +194,6 @@
 ## 8. 悬挂点
 
 - ~~`ops-api` 的具体 Host/域名/端口、内网入口（LB/Ingress 规则）、`OPS_API_URL` 各环境取值、`ops-api` 副本与资源——由 #18 定。~~ → 已由 `docs/operations/deployment.md` 定稿。
-- `ops_audit_events` 与租户 `audit_events` 的字段级脱敏/可见性、`last_login_at` 可见性、保留策略——由 #20 定。
+- ~~`ops_audit_events` 与租户 `audit_events` 的字段级脱敏/可见性、`last_login_at` 可见性、保留策略——由 #20 定。~~ → 已由 `docs/operations/audit-and-privacy.md` 定稿。
 - 审计 SQL 查询模板（运维日常用）——实现阶段补或 #12 runbook 增补。
 - 覆盖率关键包清单在实现切片（#21）中细化 `ops-api` 相关包名。

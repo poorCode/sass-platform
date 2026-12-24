@@ -28,6 +28,8 @@
 | 配额对账差异 | 每日对账差异 > 0.1% | 看差异 Project 的 UsageEvent 与 Redis `quota:month` 计数 | 以 UsageEvent 为准修正 Redis；查是否发生 Redis fail-open 窗口 | 平台 on-call |
 | 发布回滚 | 灰度期错误率/延迟异常 | 看 `gateway-canary` 与稳定 gateway 指标对比 | 清空 Redis Set `canary:projects`（`opsctl canary remove` 或 `DEL`）+ 回退 `gateway-canary` 镜像；或 `helm rollback` / 重跑上一 SHA 的 deploy（`docs/operations/deployment.md` §6）；确认旧版本接回 | 平台 on-call |
 | 迁移失败 / 发布卡在 migrate | Helm pre-upgrade hook `migrate` Job 失败/超时 | `kubectl -n <ns> logs job/migrate`；看 advisory lock 与失败语句 | Helm 升级中止（镜像与 DB 未继续变更）；已应用的语句需人工确认后修复并重新发布；向前兼容窗口内回滚镜像 | 平台 on-call |
+| 审计分区缺失 / 写入失败 | 审计写入报错、5xx 上升 | 检查下月分区是否存在（`audit_events` / `ops_audit_events` 月度分区）；看分区管理任务日志 | 手工创建缺失分区（分区管理迁移/脚本）；确认业务回滚未产生不一致；补跑清理/建分区任务 | 平台 on-call |
+| 数据主体删除请求 | 邮件/工单收到删除请求（手工流程，非告警） | 确认请求者身份与范围；在 `/ops` 停用用户并从 Org 移除/退出（#8 生命周期）；用户软删 30 天后硬删 | 写 `ops_audit_events`（`action=privacy.deletion_request`，仅 `user_id`/`status`）；计量与审计事实数据按保留期保留（`docs/operations/audit-and-privacy.md` §6）；回复业务/法务 | 平台 on-call + 业务/法务 |
 | 密钥轮换 | — | 确认新旧密钥过渡期（`X-Platform-Service-Token` 与 Router 双值并存；PG/Redis 密码） | 更新 `deploy/secrets/<env>.enc.yaml` → PR 合并 → 重新部署滚动重启（`docs/operations/deployment.md` §3.3） | 平台 on-call |
 
 ## 2. 通用原则

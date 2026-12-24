@@ -73,7 +73,8 @@
 - **登录失败计数**：同一「邮箱 + IP」组合 **15 分钟内最多 10 次失败**，超限 429 `too_many_attempts` + `Retry-After`（Redis 计数；成功登录清零；不锁定账号，避免被恶意锁死）。
 - **敏感操作二次确认**：改密码、删除 Project、移除成员、降级/移除 Owner 要求输入当前密码确认；禁用/吊销 Key、归档 Project 等不要求。
 - **忘记密码**：v1 不提供自助流程（不引入邮件通道）；平台运维经 `/ops` 生成一次性重置链接（`POST /ops/api/users/:id/reset-password`，1 小时有效、只存哈希，ops 不见明文密码），用户落控制台 `/reset/[token]` 页面设新密码（`POST /console/api/auth/reset-password`，未登录、按 IP 限流），设密后撤销该用户全部会话并写审计；`POST /console/auth/forgot-password` 端点预留但不启用。见 `docs/architecture/ops-console.md` §4.4。
-- **审计事件** `audit_events`：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、密码修改、会话切换组织、Project 创建/归档/删除、配额变更（#4）等；字段 `actor`（user id 或 `system` 或 `ops_admin:<opu_id>`）、`org_id`、动作、目标、前后值、IP、UA、时间。影响租户的内部操作经 `/ops` 执行时双写本表与 `ops_audit_events`（#19）。
+- **审计事件** `audit_events`：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、密码修改、会话切换组织、Project 创建/归档/删除、配额变更（#4）等；字段 `actor`（`usr_…` 或 `system` 或 `ops_admin:<opu_id>`）、`org_id`、动作、目标、`before`/`after`（按动作白名单脱敏，邮箱掩码）、IP、UA（截断 ≤512 字节）、时间。影响租户的内部操作经 `/ops` 执行时双写本表与 `ops_audit_events`（#19）。月度分区、append-only 权限/触发器双保证、查询索引与 `last_login_at` 可见性见 `docs/operations/audit-and-privacy.md` 与 ADR-0022。
+- **会话与令牌清理**（#20）：`sessions`/`ops_sessions` 过期或撤销后 30 天、`password_reset_tokens` 过期/已用后 7 天、`invitations` 终态后 90 天由定时任务删除；`users` 软删 30 天后硬删（ADR-0002）。
 
 ## 8. 第三方登录 / SSO 扩展点
 
@@ -85,3 +86,4 @@
 - #11：登录页、邀请接受页、成员管理页的 UI。
 - 邮件通道（邀请/通知/重置密码）：v1 不引入 SMTP。
 - `user_identities` 表是否 v1 就建表（还是留到 SSO 票）按实现成本决定。
+- 审计/隐私剩余项（`last_login_at` 可见性、`before`/`after` 脱敏、清理保留、合规边界）→ 已由 #20 定稿：`docs/operations/audit-and-privacy.md`、ADR-0022。

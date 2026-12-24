@@ -113,7 +113,7 @@ console-api: 每个 handler 一个 server span
 ## 6. 控制台前端错误上报
 
 - Next.js `app/error.tsx` + 全局 `window.onerror` / `unhandledrejection` → 去重（同一错误只报一次）后 `POST /console/api/client-errors`（**additive 新端点，见 `docs/api/console-api.md` §2.1**）：`{route, message, stack?, request_id?, user_agent}`。
-- 端点**不需要登录**，按 IP/会话限流；写一条结构化日志 + 计数器指标，**不落库、不存 PII**（不接收 email/姓名/输入内容）；上报失败静默，不影响页面。
+- 端点**不需要登录**，按 IP/会话限流；写一条结构化日志 + 计数器指标，**不落库、不存 PII**（不接收 email/姓名/输入内容）；上报失败静默，不影响页面。白名单收字段 `{route, message≤1KB, stack≤8KB, request_id?, user_agent≤512}`（忽略多余键）、`route` 拒绝绝对 URL、日志前过 `redact.Scrub`、不存 IP（#20、`docs/operations/audit-and-privacy.md` §4.3）。
 
 ## 7. 开发者侧反馈闭环
 

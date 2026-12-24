@@ -160,9 +160,9 @@
 | T-WEB-06 | E2E | 响应式：1440×900 与 390×844 无横向溢出；<768px 侧栏进 312px Sheet；KPI `sm:2/lg:4`、图表 `lg:2`；表格横向滚动；仅中文界面；仅 light（OS 偏好 dark 仍浅色）；无主题切换器 |
 | T-WEB-07 | 配置检查 | 替换模板 replica 断言与 sample data 测试；删除 `/example` 与 Sample Page 组合后无残留引用 |
 
-### 3.9 审计与隐私边界
+### 3.9 审计与隐私边界（#20、ADR-0022）
 
-- 审计字段脱敏、`last_login_at` 可见性、`ops_admin` 审计归属、PII 保留边界以「审计与隐私合规细化」票（#20）的决议为准；该票落定后在此补 `T-AUD-*` 条目。本票先约束：审计事件 `before`/`after` 不记录密码、会话令牌、邀请令牌明文（T-AUTH-07 + T-OBS-01 的脱敏单测覆盖）。
+完整表见 `docs/operations/audit-and-privacy.md` §9：`T-AUD-01..15`（审计查询字段与 IP/UA 截断、`before`/`after` 白名单、邮箱掩码、客户端 IP 取法、月度分区与 `DROP`、append-only 权限/触发器、查询索引、同事务写入与失败回滚、`last_login_at` 可见性、`call_records` PII 边界、`client-errors` 白名单与脱敏、短期 PII 清理、租户删除与数据主体删除、`opsctl`/`seed-catalog` 审计、对外说明与无合规认证检查）。并入 `backend` job 的 `go test -race ./...`。
 
 ### 3.10 内部运维页 `/ops`（#19、ADR-0020）
 
@@ -222,7 +222,7 @@ GitHub Actions（`ubuntu-latest`，仓库已启用 Actions）；两个必跑 job
 
 ## 8. 悬挂点
 
-- `T-AUD-*` 审计与隐私断言待「审计与隐私合规细化」票（#20）落定后补充。
+- ~~`T-AUD-*` 审计与隐私断言待「审计与隐私合规细化」票（#20）落定后补充。~~ → 已定稿：`docs/operations/audit-and-privacy.md` §9。
 - 部署/环境细节已由 `docs/operations/deployment.md`（#18）定：预发/生产为 Kubernetes + Helm + Higress Gateway API（ADR-0021）；CI 仍只起 Compose 测试栈。
 - 性能基线阈值待负载脚本首次执行后再评估是否升级为自动门槛（v1 不做）。
 - 覆盖率关键包清单在实现票拆分时按包名细化（见「实现切片与里程碑」票 #21）。
