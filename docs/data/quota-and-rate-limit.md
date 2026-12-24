@@ -1,0 +1,78 @@
+# 配额与限流
+
+#4「配额与限流：维度、算法、存储与超限反馈」的产出。上游依赖：#2 领域模型（Quota 挂 Project、UTC 自然月）、#5 计量模型（UsageEvent、estimated）、#7 `/v1` 契约（429 错误码、`x-ratelimit-*`、`Retry-After`、`x-should-retry`）。
+
+## 1. 维度与默认值
+
+| 维度 | 默认值 | 窗口 | 单位 |
+|---|---|---|---|
+| RPM | 600 | 60 秒滑动窗口 | 请求数 |
+| TPM | 200,000 | 60 秒滑动窗口 | tokens |
+| 并发数 | 50 | 请求级租约（进行中请求数） | 个 |
+| 月度 token 额度 | 10,000,000 | UTC 自然月（每月 1 日 00:00 UTC 重置） | tokens |
+
+- 默认值写配置（可按环境覆盖）；未设置 `Quota` 的 Project 继承平台默认值。
+- 所有维度**都挂 Project**；v1 不做 Key 级限流/配额、不做付费套餐/降级层级。
+- Quota 配置落库（Project 1—1 Quota，见 #2）；Redis 只存执行态计数，不是事实源。
+
+## 2. 判定顺序
+
+`鉴权 →（Project 归档/Org 挂起 403）→ 并发 → RPM → TPM（预占）→ 月度额度 → 转发`
+
+- 任一维度超限立即返回 429（错误码见 §5），不再检查后续维度。
+- 判定与扣减在**单个 Lua 脚本**内完成（检查+扣减原子），多实例共享同一 Redis 状态。
+
+## 3. 算法与 Redis 结构
+
+所有键按 Project 维度；窗口/时钟统一使用 Redis `TIME`（多实例时钟漂移不影响窗口边界）。
+
+| 维度 | 键 | 结构 | 算法 |
+|---|---|---|---|
+| RPM | `rl:rpm:<project_id>` | ZSET（member=`request_id`，score=毫秒时间戳） | Lua：`ZREMRANGEBYSCORE` 清理窗口外 → `ZCARD` 判限 → `ZADD` 当前请求 + 设置键过期（窗口 + 余量） |
+| TPM | `rl:tpm:<project_id>:<slice>`（60 个 1 秒 slice）+ `rl:tpm:total:<project_id>` | 字符串计数器（INCRBY），每个 slice TTL 120s | Lua：清理过期 slice → 汇总 60 个 slice 判限 → 预占 `INCRBY` 当前 slice 与 total；误差最多 1 个 slice（1s） |
+| 并发 | `rl:conc:<project_id>`（整数）+ `rl:conc:lease:<project_id>:<request_id>`（TTL 120s） | 计数器 + 租约键 | Lua：`INCR` 判断是否超上限（超则 `DECR` 并拒绝）→ 写租约键 TTL 120s；请求期间每 30s 心跳续期；请求结束（完成/断连/超时）Lua `DECR` + 删租约键；进程崩溃由租约 TTL 最多 120s 后自然释放 |
+| 月度额度 | `quota:month:<project_id>:<yyyymm>` | 字符串计数器（TTL 到月末后 +7 天） | 与 TPM 预占同一 Lua 脚本内检查 `已用 + 预占 > 额度` → 超则拒绝；请求结束按实际做差值校正 |
+
+- **TPM 与月度额度是一致的预占/校正口径**：进入时预占，结束按实际 usage 做 `add(actual - reserved)`（可为负）。
+- **预占公式**：`reserved = 输入 token 估算 + min(max_completion_tokens, 模型默认输出上限)`；未指定 `max_completion_tokens` 时用模型默认输出上限；输入 token 估算用 #5 的本地 tokenizer 口径。
+- **月度额度消耗口径**：以 `usage_events.total_tokens` 为准（含 `estimated`）；月度计数与 `usage_events` 每日对账修正（见 §6）。
+- **降配额**：降低配额不中断进行中的请求，只拒绝后续新请求。
+
+## 4. 超限反馈
+
+沿用 #7 错误 envelope 与错误码：
+
+| 维度 | HTTP | `code` | `Retry-After` / 其他头 |
+|---|---|---|---|
+| 并发 | 429 | `concurrency_limit_exceeded` | `Retry-After` 按「最近一个租约预期释放」，无可靠值给最小值 1s；`x-should-retry: true` |
+| RPM | 429 | `rate_limit_exceeded` | 按最早释放槽位时间算 `Retry-After` 与 `retry-after-ms`；`x-should-retry: true` |
+| TPM | 429 | `rate_limit_exceeded` | 同 RPM（按窗口内最早 token 释放时间） |
+| 月度额度 | 429 | `quota_exceeded` | **不给 `Retry-After`**（下月 UTC 1 日才重置）；`x-should-retry: false` |
+
+- 429 响应带 `x-ratelimit-limit-requests` / `-remaining-requests` / `-reset-requests` 与 `-tokens` 两组头，值为 Project 当前窗口的实时值；`x-ratelimit-reset-*` 用 Go duration 字符串（如 `12s`、`6m0s`、`1h30m0s`）。
+- `error.message` 写开发者可读说明，含维度名与限额（如 `Rate limit exceeded: requests per minute limit is 600`）；`param: null`；`request_id` 按 #7。
+- 月度额度也用 429，不引入 402。
+
+## 5. 依赖故障与降级
+
+- **Redis（限流/并发/额度计数）不可用 → fail-open**：放行请求并打点告警（可用性优先于限流精确性）。
+  - 与鉴权区分开：鉴权 Redis 失败回源数据库（fail-closed 鉴权，#3 已定），两者不冲突。
+- **Redis 恢复后**：月度额度用 `usage_events` 对账修正；RPM/TPM 滑动窗口自然重建；并发计数泄漏由租约 TTL 兜底。
+- 不设付费套餐/降级层级：硬限制就是硬限制。
+
+## 6. 对账与修正
+
+- 每日任务：按 `usage_events` 重新汇总当月 `total_tokens`，与 Redis `quota:month:<project_id>:<yyyymm>` 比较并修正（以 UsageEvent 为准）；差异打点告警。
+- TPM 只做短窗口，无需持久化对账；每次请求结束的差值校正保证其与 UsageEvent 一致。
+
+## 7. 配置与审计
+
+- 配额由 **Owner/Admin** 权限语义修改，但 **v1 仅平台内部操作**（内部接口/后台任务，不进公开控制面 API）；控制台只展示当前配额与近 30 天峰值用量（页面在 #11）。
+- 配额变更即时生效（更新 DB 为准；Redis 配额配置短 TTL 或变更时删除缓存）；写控制面审计事件（actor、动作、目标 project、前值/后值、时间）。
+- Key 级限流：v1 不做，所有限流维度挂 Project。
+
+## 8. 悬挂点
+
+- #6：模型默认输出上限（用于预占公式）随模型目录条目提供。
+- #10：中间件在 `rest.Server` 中的接入点、Lua 脚本加载与超时、租约心跳的实现。
+- #11：控制台展示配额与峰值用量的数据来源。
