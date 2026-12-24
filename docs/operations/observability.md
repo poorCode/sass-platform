@@ -35,7 +35,7 @@
 ## 3. 指标
 
 - 栈：**Prometheus + Grafana + Alertmanager**（单区域自建）。
-- 暴露：`/metrics` 仅在内网端口暴露；go-zero `DevServer` 的 **pprof 生产关闭**（或仅内网运维端口）。
+- 暴露：`/metrics` 仅在内网端口暴露；go-zero `DevServer` 的 **pprof 生产关闭**（或仅内网运维端口）。落点（#18）：`DevServer` 显式 `Port: 6060`、`EnableMetrics: true`、`EnablePprof: false`（staging/prod），仅集群内 `*-metrics:6060` 由 monitoring Prometheus 抓取；日志 stdout JSON 保留 30 天；OTel → Tempo 保留 14 天（prod 10%、staging/local 100%）；配置即代码在 `deploy/monitoring/`。
 - 内置指标：go-zero HTTP 指标（`http_server_requests_duration_ms` 等）。
 - **业务指标**（自建，prometheus client）：
 
@@ -87,7 +87,7 @@
 
 - **每条告警带 runbook 链接**（`docs/operations/runbook.md` 对应小节）。
 - **「静默丢计量」信号必须告警**：`XADD` 失败、死信、spool、对账差异——它们不出现在用户可见错误上。
-- 告警路由到 IM/邮件（具体渠道由部署票定）。
+- 告警路由到 IM/邮件（已由 #18 定：`deploy/monitoring/` 配置即代码，默认值班 IM 群通用 webhook + 可选邮件，见 `docs/operations/deployment.md` §4）。
 
 ## 5. 分布式追踪
 
@@ -143,4 +143,4 @@ console-api: 每个 handler 一个 server span
 
 - 告警路由渠道（IM/邮件）、Grafana 仪表盘 JSON、runbook 各场景的细节——实现阶段补。
 - Router 侧是否接 OTel（不接则 `router.forward` span 结束于网关）。
-- 部署票：`/metrics` 内网端口、`DevServer` 关闭方式、各服务日志采集。
+- ~~部署票：`/metrics` 内网端口、`DevServer` 关闭方式、各服务日志采集。~~ → 已由 #18 定稿：`docs/operations/deployment.md` §4。

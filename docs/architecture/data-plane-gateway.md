@@ -73,7 +73,7 @@
 
 ## 8. 无状态扩展、部署与优雅关闭
 
-- 部署单元（#2、#19）：`gateway`（公网 `/v1`）、`console-api`（公网 `/console`）、`usage`（内网消费者 + 清理/对账定时任务）、`ops-api`（内网 `/ops/api`，见 `docs/architecture/ops-console.md`）；各自独立镜像与伸缩。
+- 部署单元（#2、#19）：`gateway`（公网 `/v1`）、`console-api`（仅集群内，由 `web` 反代 `/console/api`）、`usage`（内网消费者 + 清理/对账定时任务）、`ops-api`（仅集群内，由 `web` 反代 `/ops/api`，见 `docs/architecture/ops-console.md`）、`web`（公网 `console.<domain>` 与内网 `ops.<domain>`）；各自独立镜像与伸缩。拓扑/入口/资源见 `docs/operations/deployment.md`。
 - **优雅关闭**：SIGTERM → 先从负载均衡摘除 → 已有请求最多 **60s** 完成；流式长请求 60s 后强制取消并写 `interrupted` 计量事件；处理完再退出（`proc.ShutdownConf.WaitTime` 相应调大）。
 - 健康检查：`/healthz`（进程存活）、`/readyz`（预热完成 + Redis/PG 可达）。
 - go-zero `DevServer` 的 pprof 生产关闭或仅内网端口暴露。
@@ -81,7 +81,7 @@
 ## 9. 发布与灰度
 
 - 滚动发布一次替换 25% 实例，新实例 `/readyz` 通过后再摘旧实例。
-- **按 Project 灰度**：配置项 `canary_projects`（或 Redis 灰度名单）把指定 Project 的请求路由到 `v1-canary` 的 endpoints；观察 15–30 分钟关键指标（错误率、P95、上游错误、计量积压）后全量；不做按流量百分比的随机灰度。
+- **按 Project 灰度**（载体见 `docs/operations/deployment.md` §6.2）：`gateway-canary` Deployment + Redis Set `canary:projects`（`opsctl canary add|remove|list`）；稳定 `gateway` 鉴权识别 Project 后在名单内则把原始请求转发给 `gateway-canary`（`X-Canary-Hop: 1` 防环，canary 侧完整执行管线不再转发）；观察 15–30 分钟关键指标（错误率、P95、TTFT、上游错误、计量积压）后把 canary 镜像滚动晋升；回滚清空名单 + 回退 canary 镜像。不做按流量百分比的随机灰度。
 - 数据库迁移向前兼容（先加列/表再用，旧列下个版本再删）。
 - **回滚**：镜像回退即可（无状态）；目录与配置在 PG 里独立于代码版本。
 
@@ -161,5 +161,5 @@ gateway → Lua 返回超限维度 → 429 + code（rate_limit_exceeded / concur
 ## 13. 悬挂点
 
 - #12：指标与告警名称、日志字段规范、追踪 span 划分、runbook。
-- 部署票（未建）：域名/TLS、负载均衡、环境划分、密钥管理、副本数与资源配额、`ops` 运维页面的部署位置（#6 的最小运维页面）。
-- goctl/go-zero 版本：仓库基线 1.9.2，本机 goctl 1.11.0 / Go 1.24.10 与文档基线不一致，落地前需确认版本策略（见调研 §1.2）。
+- ~~部署票（未建）：域名/TLS、负载均衡、环境划分、密钥管理、副本数与资源配额、`ops` 运维页面的部署位置~~ → 已由 #18 定稿：`docs/operations/deployment.md`、ADR-0021（K8s + Helm、Higress Gateway API、SOPS+age、三环境、副本/资源/伸缩、gateway-canary 灰度）。
+- ~~goctl/go-zero 版本：仓库基线 1.9.2，本机 goctl 1.11.0 / Go 1.24.10 与文档基线不一致，落地前需确认版本策略（见调研 §1.2）。~~ → 已由 #16 定稿：ADR-0018（Go 1.26.12、goctl/go-zero v1.11.0）。

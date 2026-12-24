@@ -21,12 +21,14 @@
 | PG 不可用 | PG 可用性告警；目录/配额/调用记录查询失败 | 看连接池、慢查询、主从状态 | 恢复 PG；网关用缓存快照继续（目录/配额 30s 刷新失败沿用上次缓存） | 基础设施 on-call |
 | 计量消费者积压 | lag > 10min | 看 `usage` 消费者实例是否存活、PG 写入是否慢、pending 数 | 重启/扩容 `usage`；确认 `XAUTOCLAIM` 回收正常 | 平台 on-call |
 | 死信 stream 非空 | 死信 > 0 | 取死信载荷，按 `request_id` 对照；看 `usage_note`/错误 | 修复原因后从死信重放（按 `request_id` 幂等） | 平台 on-call |
-| `XADD` 失败 / spool 文件增长 | `XADD` 失败 > 0；spool > 0 | 看 Redis 连接与 spool 目录；确认直写 PG 路径 | 恢复 Redis；spool 重放任务确认消费完并清理 | 平台 on-call |
+| `XADD` 失败 / spool 文件增长 | `XADD` 失败 > 0；spool > 0 | 看 Redis 连接与 spool 目录；确认直写 PG 路径；**注意**：gateway 的 spool 在 Pod `emptyDir` 上，Pod 重启会丢弃未重放文件（#18），先确认 Pod 是否被重启/驱逐并对照日志与 PG 计数 | 恢复 Redis；spool 重放任务确认消费完并清理；被重启丢弃的按 `request_id` 从日志补齐或标记差异 | 平台 on-call |
 | 磁盘满 | 磁盘指标 | 看日志、spool、PG 分区占用 | 清理过期日志/分区；处理 spool | 基础设施 on-call |
-| 证书过期 | 外部探测/TLS 错误 | 看证书有效期 | 续期并重新加载 | 基础设施 on-call |
+| 证书过期 | 外部探测/TLS 错误 | 看证书有效期（Higress Gateway 引用的证书 Secret） | cert-manager 自动续期；手动证书在到期前 30 天更新 Secret 并触发 Gateway 重新加载（`docs/operations/deployment.md` §3.3） | 基础设施 on-call |
 | 模型目录与 Router 漂移 | 每日探测不一致告警 | 看探测结果：Router 是否有该模型、是否拒调用 | 改目录（`/ops` 置 disabled）或修 Router；查最近目录变更 | 平台 + Router |
 | 配额对账差异 | 每日对账差异 > 0.1% | 看差异 Project 的 UsageEvent 与 Redis `quota:month` 计数 | 以 UsageEvent 为准修正 Redis；查是否发生 Redis fail-open 窗口 | 平台 on-call |
-| 发布回滚 | 灰度期错误率/延迟异常 | 看 `v1-canary` 指标对比 | 镜像回退（无状态）；`canary_projects` 清空；确认旧版本接回 | 平台 on-call |
+| 发布回滚 | 灰度期错误率/延迟异常 | 看 `gateway-canary` 与稳定 gateway 指标对比 | 清空 Redis Set `canary:projects`（`opsctl canary remove` 或 `DEL`）+ 回退 `gateway-canary` 镜像；或 `helm rollback` / 重跑上一 SHA 的 deploy（`docs/operations/deployment.md` §6）；确认旧版本接回 | 平台 on-call |
+| 迁移失败 / 发布卡在 migrate | Helm pre-upgrade hook `migrate` Job 失败/超时 | `kubectl -n <ns> logs job/migrate`；看 advisory lock 与失败语句 | Helm 升级中止（镜像与 DB 未继续变更）；已应用的语句需人工确认后修复并重新发布；向前兼容窗口内回滚镜像 | 平台 on-call |
+| 密钥轮换 | — | 确认新旧密钥过渡期（`X-Platform-Service-Token` 与 Router 双值并存；PG/Redis 密码） | 更新 `deploy/secrets/<env>.enc.yaml` → PR 合并 → 重新部署滚动重启（`docs/operations/deployment.md` §3.3） | 平台 on-call |
 
 ## 2. 通用原则
 

@@ -4,7 +4,7 @@
 
 ## 1. 基础约定
 
-- Base URL：`https://api.<platform-domain>/v1`（环境域名待部署票确定）
+- Base URL：`https://api.<platform-domain>/v1`（prod `api.<domain>`、staging `api.staging.<domain>`；域名占位与入口见 `docs/operations/deployment.md` §1/§2）
 - 认证：`Authorization: Bearer sk-...`（API Key，见 #3）
 - 请求体：`Content-Type: application/json`
 - 响应体：`application/json`（流式为 `text/event-stream`）

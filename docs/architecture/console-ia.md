@@ -165,6 +165,6 @@
 ## 11. 悬挂点
 
 - #12：前端错误上报/追踪字段的接入（request_id 展示已有，前端日志接入待 #12）。
-- 部署票（未建）：`CONSOLE_API_URL` 各环境取值、`web/` 的部署方式。
+- ~~部署票（未建）：`CONSOLE_API_URL` 各环境取值、`web/` 的部署方式。~~ → 已由 #18 定稿：`docs/operations/deployment.md`（`web` 经 `console.<domain>` 公网 Gateway，`console-api` 仅集群内、`CONSOLE_API_URL` 为集群内 Service 地址；`ops.<domain>` 走内网 Gateway）。
 - 已由 #19 定稿：运维 `/ops` 页面（`web/` 的 `(ops)` 路由组 + 独立部署单元 `ops-api`，见 `docs/architecture/ops-console.md`）；控制台新增 `(auth)` 路由 `/reset/[token]`。
 - 后续：暗色模式、i18n（中/英）。

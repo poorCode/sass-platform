@@ -25,8 +25,8 @@
 
 ## 2. 部署单元与边界
 
-- **`ops-api`**：独立 Go 二进制/镜像与 `etc/ops-api.yaml`，与 `gateway`/`console-api`/`usage` 同 PG/Redis；进程隔离于公网 `console-api`。**仅在内部网络可达**：不分配公网入口，LB/Ingress 对公网拦截 `/ops` 与 `/ops/api`（仅内网/VPN 可达）；`/metrics` 内网端口与 `/healthz`、`/readyz` 同其余服务（具体 Host/域名/端口由「部署拓扑、环境划分、密钥与配置管理、发布/灰度载体」票 #18 定）。
-- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文、仅 light（沿用 #11 约定）。
+- **`ops-api`**：独立 Go 二进制/镜像与 `etc/ops-api.yaml`，与 `gateway`/`console-api`/`usage` 同 PG/Redis；进程隔离于公网 `console-api`。**仅在内部网络可达**：无任何公网入口；`web` 经内网 Higress Gateway `ops.<domain>`（不分配公网 IP）访问，`/ops/api` 由 `web` 反代到集群内 `ops-api` Service；`ops-api` 自身只暴露集群内 `*-metrics:6060`（`DevServer` pprof 关闭）与 `/healthz`、`/readyz`。Host/入口/`OPS_API_URL`/副本与资源见 `docs/operations/deployment.md` §2、§5 与 ADR-0021。
+- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文、仅 light（沿用 #11 约定）。`OPS_API_URL` 各环境取值见 `docs/operations/deployment.md` §3。
 - 部署单元总数由三个变为四个：`gateway`、`console-api`、`usage`、`ops-api`。
 
 ## 3. 账号、登录与会话
@@ -189,11 +189,11 @@
 - `docs/architecture/console-ia.md` §11：「运维 `/ops` 页面」改为已由本文件定稿；新增控制台 `(auth)` 路由 `/reset/[token]`（§2.1 路由清单同步）。
 - `docs/operations/testing-strategy.md` §3 追加 §6 的 `T-OPS-*` 表；§3.9 审计隐私条目保持待 #20。
 - `docs/operations/runbook.md` 中「`/ops` 置 `disabled`」的路径明确为 `web/` `/ops/models/[id]`。
-- 部署文档（#18）把部署单元写为四个并提供 `OPS_API_URL` 与 `ops-api` 内网入口。
+- 部署文档（#18）：`docs/operations/deployment.md` 已定五个 workload（含 `web`）、`OPS_API_URL`、`ops-api` 仅集群内 Service 经内网 Higress Gateway `ops.<domain>` → `web` 反代（公网无此 listener）。
 
 ## 8. 悬挂点
 
-- `ops-api` 的具体 Host/域名/端口、内网入口（LB/Ingress 规则）、`OPS_API_URL` 各环境取值、`ops-api` 副本与资源——由 #18 定。
+- ~~`ops-api` 的具体 Host/域名/端口、内网入口（LB/Ingress 规则）、`OPS_API_URL` 各环境取值、`ops-api` 副本与资源——由 #18 定。~~ → 已由 `docs/operations/deployment.md` 定稿。
 - `ops_audit_events` 与租户 `audit_events` 的字段级脱敏/可见性、`last_login_at` 可见性、保留策略——由 #20 定。
 - 审计 SQL 查询模板（运维日常用）——实现阶段补或 #12 runbook 增补。
 - 覆盖率关键包清单在实现切片（#21）中细化 `ops-api` 相关包名。

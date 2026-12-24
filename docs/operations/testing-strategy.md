@@ -223,6 +223,6 @@ GitHub Actions（`ubuntu-latest`，仓库已启用 Actions）；两个必跑 job
 ## 8. 悬挂点
 
 - `T-AUD-*` 审计与隐私断言待「审计与隐私合规细化」票（#20）落定后补充。
-- 部署/环境细节（Compose 以外的预发/生产依赖）由「部署拓扑、环境划分、密钥与配置管理、发布/灰度载体」票（#18）定；本文件只定测试所需的最小 Compose 形态。
+- 部署/环境细节已由 `docs/operations/deployment.md`（#18）定：预发/生产为 Kubernetes + Helm + Higress Gateway API（ADR-0021）；CI 仍只起 Compose 测试栈。
 - 性能基线阈值待负载脚本首次执行后再评估是否升级为自动门槛（v1 不做）。
 - 覆盖率关键包清单在实现票拆分时按包名细化（见「实现切片与里程碑」票 #21）。
