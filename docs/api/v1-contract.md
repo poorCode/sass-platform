@@ -35,7 +35,7 @@
 
 ### 2.3 `GET /v1/models`
 
-- 返回 `object: "list"`，`data[]` 为 `{id, object: "model", created, owned_by}`，只列当前启用的目录模型。
+- 返回 `object: "list"`，`data[]` 为 `{id, object: "model", created, owned_by}`；列出 `active` 与 `deprecated` 的目录模型（`disabled` 与 `retired` 不列出，见 #6）。
 - 分页：`limit`（默认/最大 10000）、`order`（`desc` 默认）、`after`；响应带 `first_id`、`last_id`、`has_more`。
 - `id` 即对外模型名（业务标识），`created` 为 Unix 秒，`owned_by` 为 Provider 标识。
 
@@ -136,7 +136,7 @@ x-ratelimit-reset-tokens
 - `/v1` 只做**向后兼容的加法**：新增可选请求字段、响应中新增字段、新增错误码、新增端点
 - 破坏性变更（改名/删除字段、改语义、改默认值、改状态码含义）只能通过 `/v2` 引入；`/v1` 与 `/v2` 并行运行
 - 弃用流程：至少提前 **6 个月**在文档 changelog 公告，响应头带 `Deprecation` 与 `Sunset`，并通知受影响 **Organization** 的 Owner
-- 模型下架/弃用是独立流程（见 #6）；下架模型在 `/v1/models` 中消失，调用返回 404 `model_not_found`
+- 模型下架/弃用是独立流程（见 #6）：`deprecated` 仍可调用并列在 `/v1/models`（目录文档标注弃用日期），`retired`/`disabled` 不在 `/v1/models` 中列出，调用返回 404 `model_not_found`
 - 不改动的常量：`object` 常量（`chat.completion`、`chat.completion.chunk`、`list`、`model`、`embedding`）、`data: [DONE]`、`choices[].index/delta/finish_reason`、HTTP 状态类语义、`Authorization: Bearer`、错误 envelope 形状
 
 ## 8. 示例

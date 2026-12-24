@@ -45,11 +45,11 @@ _Avoid_: 刷新, 重生成
 ### 模型目录与定价
 
 **Model**（模型）:
-平台目录中的可调用模型条目：对外模型名（如 `gpt-x`，作为业务标识与 `/v1/models` 的 `id`）、Provider、Router 侧标识、模态与上下文窗口、启停状态；模型能力以 Router 为准。
+平台目录中的可调用模型条目：对外模型名（如 `gpt-x`，全局唯一且不可变，作为业务标识与 `/v1/models` 的 `id`）、Provider、Router 侧标识、模态、上下文窗口、默认输出上限与状态；**平台目录是对外承诺的唯一来源**，Router 能力每日探测对齐，不一致时对外以目录为准。
 _Avoid_: 模型配置, 模型信息
 
 **ModelPrice**（模型价格）:
-**Model** 下带生效区间的版本化价格，按输入/输出/缓存 token 分项、每 1M token 计价；**UsageEvent** 按其事件时间匹配价格版本。
+**Model** 下带生效区间 `[effective_from, effective_to)` 的不可变版本价格，按输入/输出/缓存 token 分项、每 1M token 以整数微单位计价；**UsageEvent** 按其事件时间匹配价格版本。
 _Avoid_: 费率, 定价表
 
 ### 配额与计量
