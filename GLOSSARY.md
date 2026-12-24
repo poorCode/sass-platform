@@ -82,6 +82,10 @@ _Avoid_: 请求日志, 审计日志
 上游未返回 usage 时由平台估算 token 并在 **UsageEvent** 上打的标记。
 _Avoid_: 近似值, 预估
 
+**Request ID**:
+平台为每次对外 API 调用生成的追踪标识（`req_` + ULID）；所有响应头以 `x-request-id` 返回，是 **CallRecord** 与 **UsageEvent** 的关联键；客户端可传 `X-Client-Request-Id` 请求头做关联，平台原样回显。
+_Avoid_: trace id, 请求号
+
 ## Relationships
 
 - **Organization** 1—N **Project** 1—N **API Key**；**User** 0..N **Organization**（经 **Membership**，每组织一个 **Role**）
