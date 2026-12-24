@@ -15,7 +15,7 @@
 | 场景 | 告警信号 | 确认步骤 | 缓解动作 | 升级路径 |
 |---|---|---|---|---|
 | Router 全挂 / 熔断全开 | 5xx 率 / 路由熔断；503 `service_unavailable` 激增 | 看 Router 健康探测与各实例熔断状态；查 `router.forward` 错误分类 | 确认 Router 侧状态；临时扩容/摘除坏实例；恢复后确认熔断器关闭 | Router 团队 on-call |
-| 上游超时 | TTFT P95 / 504 `upstream_timeout` 上升 | 看 `router.forward` 耗时分布；确认是 Router 还是推理后端慢 | 联系 Router；必要时按 Project 灰度关掉问题模型（`/ops` 置 `disabled`） | Router 团队 |
+| 上游超时 | TTFT P95 / 504 `upstream_timeout` 上升 | 看 `router.forward` 耗时分布；确认是 Router 还是推理后端慢 | 联系 Router；必要时按 Project 灰度关掉问题模型（`/ops/models/[id]` 置 `disabled`） | Router 团队 |
 | 鉴权 Redis 不可用 | Redis 不可用告警；鉴权 Redis 回源次数激增 | 看 PKG 回源 QPS 与 PG 负载；鉴权失败是否上升 | Redis 恢复（fail-closed：回源 PG，若 PG 也挂则 503）；确认无凭据泄漏日志 | 基础设施 on-call |
 | 限流 Redis 不可用 | 同 Redis 不可用；限流 fail-open 指标 | 确认限流中间件走 fail-open（放行）并告警已触发 | 恢复 Redis；恢复后看月度额度对账任务是否修正计数 | 基础设施 on-call |
 | PG 不可用 | PG 可用性告警；目录/配额/调用记录查询失败 | 看连接池、慢查询、主从状态 | 恢复 PG；网关用缓存快照继续（目录/配额 30s 刷新失败沿用上次缓存） | 基础设施 on-call |

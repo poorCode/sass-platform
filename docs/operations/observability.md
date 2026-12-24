@@ -9,6 +9,7 @@
 | 数据面 | `gateway` | 请求处理、鉴权限流、流式转发、计量 `XADD` |
 | 计量 | `usage` | 消费 `metering:events`、落 PG、聚合、对账、清理 |
 | 控制面 | `console-api` | 会话、组织/项目/成员/Key、用量与调用记录查询、审计 |
+| 运维面 | `ops-api` | `/ops/api`：模型目录/价格/配额/Org 开通/User 运维（仅内网；#19） |
 
 ## 2. 日志规范
 

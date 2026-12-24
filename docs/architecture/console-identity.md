@@ -65,15 +65,15 @@
 - **至少一名 active Owner**：降级/移除最后一名 Owner 被拒绝 `409 last_owner`。
 - **Owner 转移**：Owner 在成员页把另一名成员设为 Owner 后再自行降级（无单独转移接口）。
 - **退出**：可自行退出（`removed`）；若是最后一名 Owner 则拒绝。
-- **账号停用**：平台运维（内部操作，不在公开控制面 API）将 User 置 `disabled`，撤销全部会话，Membership 保留展示，登录拒绝。
+- **账号停用**：平台运维经 `/ops`（`ops-api`，`POST /ops/api/users/:id/disable`，见 `docs/architecture/ops-console.md`）将 User 置 `disabled`，撤销全部会话，Membership 保留展示，登录拒绝；可用 `/ops` 启用恢复。
 - 成员操作权限（Owner/Admin/Developer/Viewer 的矩阵）在 #9 定稿；本节只定生命周期语义。
 
 ## 7. 登录安全、二次确认与审计
 
 - **登录失败计数**：同一「邮箱 + IP」组合 **15 分钟内最多 10 次失败**，超限 429 `too_many_attempts` + `Retry-After`（Redis 计数；成功登录清零；不锁定账号，避免被恶意锁死）。
 - **敏感操作二次确认**：改密码、删除 Project、移除成员、降级/移除 Owner 要求输入当前密码确认；禁用/吊销 Key、归档 Project 等不要求。
-- **忘记密码**：v1 不提供自助流程（不引入邮件通道）；由平台运维内部重置（内部操作，写审计）；`POST /console/auth/forgot-password` 端点预留但不启用。接口层预留扩展点。
-- **审计事件** `audit_events`：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、密码修改、会话切换组织、Project 创建/归档/删除、配额变更（#4）等；字段 `actor`（user id 或 system）、`org_id`、动作、目标、前后值、IP、UA、时间。
+- **忘记密码**：v1 不提供自助流程（不引入邮件通道）；平台运维经 `/ops` 生成一次性重置链接（`POST /ops/api/users/:id/reset-password`，1 小时有效、只存哈希，ops 不见明文密码），用户落控制台 `/reset/[token]` 页面设新密码（`POST /console/api/auth/reset-password`，未登录、按 IP 限流），设密后撤销该用户全部会话并写审计；`POST /console/auth/forgot-password` 端点预留但不启用。见 `docs/architecture/ops-console.md` §4.4。
+- **审计事件** `audit_events`：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、密码修改、会话切换组织、Project 创建/归档/删除、配额变更（#4）等；字段 `actor`（user id 或 `system` 或 `ops_admin:<opu_id>`）、`org_id`、动作、目标、前后值、IP、UA、时间。影响租户的内部操作经 `/ops` 执行时双写本表与 `ops_audit_events`（#19）。
 
 ## 8. 第三方登录 / SSO 扩展点
 

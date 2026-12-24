@@ -73,7 +73,7 @@
 
 ## 8. 无状态扩展、部署与优雅关闭
 
-- 三个部署单元（#2）：`gateway`（公网 `/v1`）、`console-api`（公网 `/console`）、`usage`（内网消费者 + 清理/对账定时任务）；各自独立镜像与伸缩。
+- 部署单元（#2、#19）：`gateway`（公网 `/v1`）、`console-api`（公网 `/console`）、`usage`（内网消费者 + 清理/对账定时任务）、`ops-api`（内网 `/ops/api`，见 `docs/architecture/ops-console.md`）；各自独立镜像与伸缩。
 - **优雅关闭**：SIGTERM → 先从负载均衡摘除 → 已有请求最多 **60s** 完成；流式长请求 60s 后强制取消并写 `interrupted` 计量事件；处理完再退出（`proc.ShutdownConf.WaitTime` 相应调大）。
 - 健康检查：`/healthz`（进程存活）、`/readyz`（预热完成 + Redis/PG 可达）。
 - go-zero `DevServer` 的 pprof 生产关闭或仅内网端口暴露。

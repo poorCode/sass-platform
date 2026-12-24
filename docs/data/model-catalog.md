@@ -47,7 +47,7 @@ v1 提供一个**最小内部运维页面**（运维后台，仅平台内部人�
 - **账号**：平台员工账号，独立于租户 **User**；所有写操作要求 `ops_admin`。
 - **审计**：所有变更写审计事件（actor=平台员工账号、动作、目标 model id / price id、前值/后值、时间）。
 - 初始目录可用一次性种子文件（如 `configs/models.yaml`）导入，日常维护走该页面。
-- 页面所在位置与 UI 细节由前端票（#11 或后续运维页票）定；本票只定功能范围与字段。
+- 页面位置与内部 API 已由 #19 定稿：`web/` 的 `(ops)` 路由组 `/ops/*`，由独立部署单元 `ops-api` 提供 `/ops/api`（见 `docs/architecture/ops-console.md`、ADR-0020）；账号由 `opsctl` 管理。
 
 ## 4. 对外展示
 
@@ -83,5 +83,5 @@ active → deprecated → active (恢复) 或 → retired (终态)
 ## 7. 悬挂点
 
 - #10：每日探测与运维告警的实现位置；数据面路由时如何读取目录（缓存/刷新）。
-- #11：开发者控制台模型/价格展示页；运维页面的 UI 与路由（`/ops`）细节。
+- #11：开发者控制台模型/价格展示页；运维页面的 UI 与路由（`/ops`）细节 → 已由 #19 定稿（`docs/architecture/ops-console.md`）。
 - #6 之外：`cache_write_price` / `reasoning_price` 何时启用（等计量事件出现对应 token 分项）。

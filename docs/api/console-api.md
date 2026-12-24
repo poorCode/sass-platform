@@ -25,6 +25,7 @@
 | GET | `/session` | 当前用户 + 当前 Org + 角色 + CSRF 令牌 + Org 列表（切换用） |
 | POST | `/session/org` | 切换当前 Org（校验 active Membership；写审计） |
 | POST | `/auth/forgot-password` | 预留，v1 不启用（#8：忘记密码走内部运维重置） |
+| POST | `/auth/reset-password` | 未登录、不需 CSRF、按 IP 限流；`{token, new_password}` 校验一次性重置令牌（1 小时）→ 设新密码、撤销该用户全部会话、写审计；无效/过期/已用统一 400 `invalid_request`（#19，见 `docs/architecture/ops-console.md` §4.4） |
 | POST | `/client-errors` | **不需要登录**（按 IP/会话限流）；控制台前端错误上报 `{route, message, stack?, request_id?, user_agent}`；写结构化日志 + 计数器指标，不落库、不存 PII；失败静默（#12 §6） |
 
 ### 2.2 组织 / 成员 / 邀请
@@ -96,7 +97,7 @@
 | GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；不暴露 `router_model_id` |
 | GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
 
-> 内部运维页面（`/ops`，模型/价格/配额等管理，见 #6）走单独的内部 API 与账号体系，不在 `/console/api` 内。
+> 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
 
 ## 3. RBAC 权限矩阵
 
@@ -183,4 +184,4 @@
 - #11：控制台信息架构与页面规格（哪些端点对应哪些页面、概览页取数）。
 - 用量导出与大范围调用记录查询的性能与上限参数（实现阶段实测后调）。
 - `GET /members` 中的 `last_login_at` 是否暴露给 Viewer（隐私细节）——默认只对 Owner/Admin 展示。
-- 内部运维 `/ops` 的路径前缀与 API 契约（#6 只定功能范围，待实现票）。
+- 内部运维 `/ops` 的路径前缀与 API 契约 → 已由 #19 定稿：`/ops/api`（独立 `ops-api`、独立 `ops_admin` 账号），见 `docs/architecture/ops-console.md`。
