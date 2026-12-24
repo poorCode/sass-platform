@@ -1,0 +1,168 @@
+# 开发者控制台信息架构与页面规格
+
+#11「开发者控制台信息架构与页面规格」的产出。上游依赖：#3 API Key 生命周期、#7 `/v1` 契约、#8 控制台身份/会话/邀请、#9 控制面 API 与 RBAC；前端基线与组件映射依据 `docs/research/heroui-template-structure.md` 与其后的模板重构（可复用资产见 §6）。
+
+## 1. 基线与技术栈
+
+- `web/` 从 `heroui-template` 当前重构后的 `feat/template-core` HEAD 复制（App Shell、Primitives 收拢到 `components/ui`、Charts、Route Config、默认 Server Component 约定、测试脚手架）。
+- 技术栈：Next.js 16.5 App Router、React 19.3、HeroUI v3（`@heroui/react` 3.2.9 + `@heroui/styles` 3.2.9）、Tailwind CSS v4、Recharts 3、pnpm 10、TypeScript、Vitest、Playwright（desktop 1440×900 + mobile 390×844）。
+- **界面语言：仅中文**（模板/代码/路由路径用英文，可见文案全部中文；v1 不引入 i18n 框架）。
+- **暗色模式：v1 不做**（模板 light only，`data-theme="light"`）。
+- 复制后删除模板的 Sample Page 组合（`src/components/dashboard/*`、`src/lib/dashboard*.ts`、`src/lib/employees.ts`）与 `/example` 示例页；保留其 shell / ui / charts / route config / layout 常量 / 测试底座。
+
+## 2. 路由与页面清单
+
+扁平路由（不按项目嵌套 URL；项目是查询上下文 `?project=<project_id>`）。
+
+### 2.1 认证路由组 `(auth)`（无 AppShell）
+
+| 路由 | 页面 |
+|---|---|
+| `/login` | 登录 |
+| `/invite/[token]` | 邀请接受 |
+
+### 2.2 应用路由组 `(app)`（套 AppShell）
+
+| 路由 | 页面 | Route Config `id` | 容器宽度 |
+|---|---|---|---|
+| `/` | 概览 | `overview` | wide |
+| `/keys` | API Key 管理 | `keys` | wide |
+| `/usage` | 用量查询 | `usage` | wide |
+| `/logs` | 调用记录 | `logs` | wide |
+| `/projects` | 项目 | `projects` | narrow |
+| `/members` | 成员与组织 | `members` | narrow |
+| `/docs` | 接入文档与错误码 | `docs` | narrow |
+
+- Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
+- 文档标题模板：`%s · 模型开放平台`（根 `layout.tsx` 的 metadata title template）；每页导出 `metadata`（用 `getRouteById(id)?.title`）。
+- 未匹配路由落到 `not-found.tsx`。
+
+## 3. 导航与外壳
+
+- **侧栏**（沿用模板 `Sidebar`）：
+  - 顶部 **User Block**：首字母头像 + 姓名 + 角色徽章（`AppShell` 的 `user` prop：`{initials, name, role}`），下方显示当前 **Organization** 名；点击展开 Dropdown 菜单：切换组织、成员与设置（跳 `/members`）、退出登录。
+  - 主导航按 Route Config `main` 组渲染；footer 组渲染接入文档与退出登录。
+- **顶栏 `AppHeader`**：左侧 h1（路由标题）；右侧在 `/keys`、`/usage`、`/logs` 显示 **Project 选择器**（HeroUI `Select`），变更写入 URL query `?project=` 并刷新页面数据。无 Project 时显示禁用态「暂无项目」。
+  - 未指定 `?project=` 时默认取当前 Org 下按创建时间最早的 active 项目。
+- 移动端（<768px）：侧栏进 312px `Sheet` 抽屉（模板既有行为）。
+- `/members` 与 User Block 菜单都能切换 Org；切换后回到 `/` 并刷新（见 #9 `POST /session/org`）。
+
+## 4. 数据获取方式
+
+- **Next.js BFF 同源反代**：`next.config.ts` 的 `rewrites` 把 `/console/api/:path*` 反代到 `console-api`（`CONSOLE_API_URL` 环境变量），浏览器只访问同源，cookie 同源透传（`__Host-` cookie 要求 host-only）。
+- **Server Component 取数**：路由页服务端 `fetch`（转发 `cookie` 头、生成 `x-request-id`）；`(app)/layout.tsx` 先调 `GET /session`，401 → `redirect('/login')`；`(auth)` 页同理（已登录访问 `/login` → 跳 `/`）。
+- **Client Component 做交互动作**：写操作/切换/弹窗内提交调用同源 `/console/api/*`（默认带 cookie），写请求附带 `X-CSRF-Token`（从 `/session` 响应取，放到只读的 `SessionProvider` context；也放非 HttpOnly cookie 供客户端读取）。
+- **不引入客户端数据缓存库**（无 TanStack Query/SWR）；列表/筛选/分页/时间范围由 **URL query 驱动**（`?project=`、`?range=`、`?cursor=`、`?request_id=` 等），Server Component 重新取数；写操作成功后 `router.refresh()` 刷新当前路由。
+- 错误：`error.message` 直接展示，附可复制的 `request_id`；401 → 跳登录；403 → 无权限提示。
+
+## 5. 页面规格
+
+### 5.1 概览 `/`
+- 数据：`GET /usage/summary`、`GET /call-records?status=error&limit=5`。
+- 内容块：4 个 KPI 卡（近 24h/7d 请求数、token 总量、错误率、平均延迟）+ 用量曲线卡（请求数/token 切换，点击跳 `/usage`）+ 最近 5 条异常调用（行点击跳 `/logs?request_id=...`）。
+- 主交互：时间范围切换（24h / 7d / 30d，受控 RangeSelector 或 Tabs，写入 `?range=`）。
+- 状态：加载骨架（KPI 与图表占位）、空（新 Org 无调用时显示引导「创建 API Key →」）、错误内联卡 + 重试。
+
+### 5.2 API Key `/keys`
+- 数据：`GET /projects/:id/keys`、`GET /keys/:id/events`（详情/事件可选展开）。
+- 内容块：当前项目提示 + 工具条（搜索 + 状态筛选 active/disabled/revoked）+ 表格（名称、掩码 `sk-…xxxx`、状态 Chip、创建人、创建时间、最后使用时间、操作）+ 分页（游标 / Load more）。
+- 主交互：
+  - **创建 Key** 弹窗（名称 + 可选过期时间，日期选择）→ 成功后 **一次性明文 Modal**（`sk-...` 展示 + 复制按钮 + 强制「我已保存」确认后才关闭）。
+  - **轮换**确认弹窗 → 返回新 Key 一次性明文（同样强制确认）。
+  - 重命名（行内/弹窗）、禁用/启用、**吊销** AlertDialog 确认（不可恢复提示）。
+  - 操作按 RBAC（#9）：写操作 Owner/Admin/Developer；Viewer 只读（按钮隐藏/禁用）。
+- 状态：空 → EmptyState「创建第一把 API Key」+ 主按钮；无项目 → 引导去 `/projects` 创建；归档项目 → 只读横幅；错误内联 + 重试。
+
+### 5.3 用量 `/usage`
+- 数据：`GET /usage`（granularity=hour|day，维度 project/key/model，时间范围）、`POST /usage/exports`、`GET /usage/exports/:id`。
+- 内容块：筛选条（时间范围预设 7d/30d/90d/自定义 ≤366 天 + 粒度 小时/天 + Key/模型筛选）+ KPI 行（请求数、输入/输出/缓存 tokens、错误率）+ 趋势图（MultiLineChart）+ 按模型排行（HorizontalBarChart）+ 明细表 + 「导出 CSV」按钮（异步导出：提交后显示进度，完成后出现下载链接）。
+- 状态：空序列图表空态、加载骨架、导出失败 Toast。
+
+### 5.4 调用记录 `/logs`
+- 数据：`GET /call-records`（过滤 project/key/model/status 类/error_code/request_id/from/to，默认最近 24h）、`GET /call-records/:request_id`。
+- 内容块：筛选条（项目、Key、模型、状态码类 2xx/4xx/5xx、error_code、request_id 搜索框、时间范围）+ 游标分页表格（时间、request id（复制）、模型、状态、错误码、耗时、TTFT、tokens、是否计量）。
+- 行点击 → **详情抽屉**（桌面右侧 Sheet，移动端全屏 Sheet），URL 写入 `?request_id=` 深链；内容：request id（复制）、状态码与错误码/消息、耗时/TTFT、token 快照、是否计量与 `usage_note`、上游错误摘要、`request_id` 对应 UsageEvent 的定位说明。
+- 状态：空（无调用）、加载骨架、错误内联；未知 request_id → 抽屉内提示未找到。
+
+### 5.5 项目 `/projects`
+- 数据：`GET /projects`、`POST /projects`、`PATCH /projects/:id`、archive/unarchive、`DELETE /projects/:id`。
+- 内容块：项目表格/卡片（名称、状态徽章、创建时间）+ 「新建项目」按钮。
+- 主交互：新建（名称）、改名、**归档/恢复**确认、**删除**（要求输入当前密码，#8 二次确认）；归档项目显示「已归档 · 只读」徽标。
+- 权限：写操作 Owner/Admin；Developer/Viewer 只读。
+
+### 5.6 成员与组织 `/members`
+- 数据：`GET /members`、`GET /invitations`、`PATCH/DELETE /members/:id`、`POST /members/leave`、 invitations CRUD、`GET/PATCH /org`、`POST /session/org`。
+- 内容块：Tab 或分节——**成员**（头像、姓名、邮箱、角色 Select、状态、加入时间、操作）+ **邀请**（邮箱、角色、状态、过期时间、重发/撤销）+ **组织**（名称编辑、当前组织切换）。
+- 主交互：邀请弹窗（邮箱 + 角色）→ 成功后显示**邀请链接+一次性令牌**（复制按钮，说明需自行发给对方，不发邮件）；成员角色变更（Select，Owner 角色仅 Owner 可改）；移除成员确认（输当前密码）；退出组织确认；Org 改名。
+- 权限：成员/邀请/组织管理 Owner/Admin；Owner 角色授予/撤销仅 Owner。
+
+### 5.7 接入文档与错误码 `/docs`
+- 纯静态 Server Component（模型与价格摘要可读 `GET /models`）。
+- 内容块：基础信息（Base URL、Bearer 认证、`x-request-id`、`X-Client-Request-Id`）+ 快速开始（curl / Python / Node 三个 Tab + 代码块 + 复制）+ 流式 SSE 示例 + 模型与价格表 + 错误码表（按分类，来自 `/v1` 契约 #7）+ 限流/`Retry-After`/`x-should-retry` 说明。
+- 主交互：代码块复制、错误码锚点/搜索。
+
+### 5.8 登录 `/login` 与邀请接受 `/invite/[token]`
+- `/login`：卡片（品牌 + 标题 + 邮箱 + 密码 + 登录按钮）；错误统一显示「邮箱或密码错误」；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/`；无「忘记密码」入口（#8）。
+- `/invite/[token]`：校验令牌后展示（Org 名、邀请人、角色、过期/撤销状态）：无账号 → 设置密码 + 确认密码 → 提交建号并登录 → 跳 `/`；已有账号未登录 → 提示先登录（登录后回到本页自动接受）；无效/过期 → 状态页 + 提示联系邀请人。
+- 认证端点不需要 CSRF（未登录）。
+
+（以上页面与 #9 端点一一对应；具体字段以 `docs/api/console-api.md` 为准。）
+
+## 6. 与 heroui-template 的复用 / 改造 / 新增映射
+
+### 复用（直接复制，改 import/文案）
+- `components/shell/`：`AppShell`（已有 `user` prop）、`AppHeader`、`Sidebar`、`PageContainer`（wide/narrow）
+- `components/ui/`：`Kpi`/`KpiGroup`、`TrendChip`、`TitledCard`（TitledCard / TitledTermCard）、`SortableTable`、`RowActionButtons`、`InitialsAvatar`
+- `components/charts/`：`VerticalBarChart`、`MultiLineChart`、`Sparkline`、`DonutChart`、`HorizontalBarChart`、`ChartLegend`、`ChartTooltipContent`、`theme.ts`
+- `lib/`：`routes.tsx` 模式（Route Config + helpers）、`layout.ts` 宽度/间距常量、`avatarTone.ts`、`sort.ts`、`trend.ts`
+- `icons.tsx`、`globals.css` tokens、`not-found.tsx`、`layout.tsx` metadata 模板
+- 测试脚手架：`vitest.config.ts`、`playwright.config.ts` 双 viewport、`e2e/helpers.ts`
+
+### 改造
+- `Sidebar` User Block：加 Org 名与 Dropdown 菜单（切换组织/成员设置/退出登录）
+- `AppHeader`：右侧加 Project 选择器（仅 `/keys` `/usage` `/logs`）
+- `SortableTable`：加服务端游标分页/排序回调、行点击、加载/空/错误态、列宽控制
+- `AppShell`：`user` 传真实用户（姓名首字母、姓名、角色）
+- `routes.tsx`：换成本平台 8 条路由
+
+### 新增（基于 `@heroui/react` 3.2.9 已装原语，封装到 `web/src/components/ui/`）
+- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`Pagination` / Load more、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）
+- 数据层：`lib/session.ts`（服务端取 session/redirect）、`lib/api.ts`（同源 fetch 封装 + 错误 envelope 解析 + request_id）、`SessionProvider`（client context 提供 CSRF token）
+- 认证页：`/login`、`/invite/[token]` 与 `(auth)` layout
+
+### 删除
+- `src/components/dashboard/*`、`src/lib/dashboard*.ts`、`src/lib/employees.ts`、`/example` 示例页
+
+## 7. 状态与反馈约定
+
+- 加载：列表/图表用骨架（Skeleton）占位。
+- 空：EmptyState + 主行动按钮（如「创建第一把 API Key」）。
+- 错误：内联错误卡（message + 可复制 request_id）+ 重试。
+- 401 → 重定向 `/login`；403 → 无权限说明页/卡；404（未知 request_id）→ 空态说明。
+- 写操作：成功 Toast；失败 Toast/内联显示 `error.message` 与可复制的 `request_id`；提交中按钮 Spinner + 禁用。
+- 敏感操作确认（#8）：改密码、删除项目、移除成员、降级/移除 Owner 要求输入当前密码。
+
+## 8. 响应式、本地化与主题
+
+- 响应式：≥768px 桌面侧栏；<768px 顶部菜单 + 312px `Sheet` 抽屉；KPI 网格 `sm:2/lg:4`；图表两列 `lg:2`；表格横向滚动（`Table.ScrollContainer`）；调用详情在移动端全屏 Sheet。E2E 覆盖 1440×900 与 390×844。
+- 本地化：界面**仅中文**；不引入 i18n 框架；代码、路由路径、API 字段英文。
+- 主题：仅 light（`data-theme="light"`）；暗色模式列为后续，不在 v1。
+
+## 9. 测试
+
+- Vitest（纯逻辑）：Route Config（路由表/标题/激活态）、格式化函数（token/时间/耗时/金额）、筛选查询串构造、错误 envelope 解析。
+- Playwright（双 viewport）：登录/邀请流程、`(app)` shell 会话守卫（未登录跳 `/login`）、每页空态/主交互（创建 Key 一次性明文、吊销确认、调用记录深链、项目创建/归档）、导航激活态与文档标题。
+- 替换模板的 replica 断言与 sample data 测试。
+
+## 10. 原型待定问题清单（不开 prototype ticket）
+
+可在实现阶段用截图/Storybook 快速确认，无需单开原型票：
+1. 调用记录详情：桌面右侧 Sheet vs Modal 的取舍（规格默认右侧 Sheet、移动端全屏）。
+2. 概览页小屏下 KPI 堆叠与图表高度。
+3. 创建 Key 成功后的明文展示交互细节（强制「我已保存」确认的文案与禁用逻辑）。
+
+## 11. 悬挂点
+
+- #12：前端错误上报/追踪字段的接入（request_id 展示已有，前端日志接入待 #12）。
+- 部署票（未建）：`CONSOLE_API_URL` 各环境取值、`web/` 的部署方式。
+- 后续：暗色模式、i18n（中/英）、运维 `/ops` 页面（#6 最小运维页面的 UI 另行设计）。
