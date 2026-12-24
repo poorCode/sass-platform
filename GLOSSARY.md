@@ -1,0 +1,91 @@
+# 模型开放平台
+
+面向外部开发者的模型开放平台：客户在控制台自助管理组织、项目与 API Key，经 OpenAI-compatible 网关调用模型、查询用量并在失败时获得清晰反馈。
+
+## Language
+
+### 租户与身份
+
+**Organization**（组织）:
+租户与身份边界，也是成员、项目与计费的主体；成员凭 **Membership** 进入。全局唯一性只有 **Org ID**。
+_Avoid_: 租户, 公司, 账户, Account, Tenant
+
+**Org ID**:
+**Organization** 的带前缀 ULID 标识（`org_...`），是其唯一对外标识；没有 slug。
+_Avoid_: slug, 短名
+
+**Project**（项目）:
+**Organization** 下的资源、隔离与配额单元；**API Key**、**Quota**、**UsageEvent** 与 **CallRecord** 都归属它。名称在同 **Organization** 的活动项目内唯一，ID 创建后不可变，不可跨组织迁移。
+_Avoid_: 应用, 工作空间, Workspace, App
+
+**User**（用户）:
+全局账号（邮箱 + 密码），通过 **Membership** 加入 0..N 个 **Organization**。
+_Avoid_: 账号, Account
+
+**Membership**（成员）:
+**User** 与 **Organization** 的关联，携带该用户在组织内的唯一 **Role**。
+_Avoid_: 成员关系, 授权
+
+**Role**（角色）:
+组织级 RBAC 角色：**Owner**、**Admin**、**Developer**、**Viewer**；项目级权限 v1 不做。
+_Avoid_: 权限组, 岗位
+
+**Invitation**（邀请）:
+**Organization** 授予某个邮箱加入的凭据；**User** 接受后产生 **Membership**。平台内部开通 **Organization** 时向首任 Owner 发出邀请；控制台不提供创建组织入口。
+_Avoid_: 邀请码, 申请
+
+**API Key**:
+**Project** 下的调用凭据；只在创建时明文展示一次，平台只存哈希。生命周期与鉴权协议见独立设计。
+_Avoid_: Token, Secret, 密钥
+
+### 模型目录与定价
+
+**Model**（模型）:
+平台目录中的可调用模型条目：对外模型名（如 `gpt-x`，作为业务标识与 `/v1/models` 的 `id`）、Provider、Router 侧标识、模态与上下文窗口、启停状态；模型能力以 Router 为准。
+_Avoid_: 模型配置, 模型信息
+
+**ModelPrice**（模型价格）:
+**Model** 下带生效区间的版本化价格，按输入/输出/缓存 token 分项、每 1M token 计价；**UsageEvent** 按其事件时间匹配价格版本。
+_Avoid_: 费率, 定价表
+
+### 配额与计量
+
+**Quota**（配额）:
+挂在 **Project** 上的硬限制集合：RPM、TPM、并发数、月度 token 额度；未设置时取平台默认值。Redis 中的计数只是执行态派生数据，不是事实源。
+_Avoid_: 限额, Limit
+
+**RPM / TPM**:
+每分钟请求数 / 每分钟 token 数的滑动窗口限制；并发数为同时进行中的请求数上限。
+_Avoid_: QPS, 速率
+
+**Quota Period**（月度周期）:
+全局统一按 UTC 自然月（每月 1 日 00:00 UTC 重置）；展示层可再换算为本地时间。
+_Avoid_: 账单月, 计费周期
+
+**UsageEvent**（用量事件）:
+一次请求的计量事实：以 request id 幂等，含 **Organization** / **Project** / **API Key** / **Model**、输入/输出/缓存 token 数、`estimated` 标记；只记录已确定计量结果的调用，append-only，保留 24 个月。
+_Avoid_: 用量明细, 用量日志
+
+**UsageAggregate**（用量汇总）:
+由 **UsageEvent** 聚合出的小时级与天级汇总，维度为 **Project** / **API Key** / **Model**，append-only，保留 24 个月。
+_Avoid_: 统计表, 报表
+
+**CallRecord**（调用记录）:
+一次对外 API 调用（含失败）的排障记录：request id、状态码、错误码、耗时、上下游错误、是否计量与 token 快照；与 **UsageEvent** 用 request id 互相定位，append-only，保留 90 天。
+_Avoid_: 请求日志, 审计日志
+
+**Estimated**（估算标记）:
+上游未返回 usage 时由平台估算 token 并在 **UsageEvent** 上打的标记。
+_Avoid_: 近似值, 预估
+
+## Relationships
+
+- **Organization** 1—N **Project** 1—N **API Key**；**User** 0..N **Organization**（经 **Membership**，每组织一个 **Role**）
+- **Project** 1—1 **Quota**；**Project** *—N **UsageEvent** / **CallRecord** / **UsageAggregate**
+- **Model** 1—N **ModelPrice**（按生效区间）；**UsageEvent** 引用 **Model** 并按事件时间匹配价格版本
+
+## Lifecycle
+
+- **Organization**: `active` → `suspended`（禁止控制台登录与全部 API 调用，可恢复）→ `active`；`deleted`（终态）
+- **Project**: `active` → `archived`（只读；其下 API Key 一律鉴权失败，可恢复）→ `active`；`deleted`（终态）
+- 删除均为软删（`deleted_at`），30 天后由清理任务硬删；**UsageEvent** / **UsageAggregate** / **CallRecord** 不随租户删除，只受保留期约束（90 天 / 24 个月）
