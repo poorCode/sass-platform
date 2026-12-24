@@ -1,0 +1,185 @@
+# 控制面 API 契约（`/console/api`）草案
+
+#9「控制面 API 契约与 RBAC 权限矩阵」的产出。上游依赖：#2 领域模型与隔离、#3 API Key、#4 配额、#5 用量/调用记录、#6 模型目录、#7 错误 envelope 风格、#8 控制台身份/会话/邀请。
+
+## 1. 基础约定
+
+- **路径前缀 `/console/api`**，无 URL 版本号：控制台前端与 `console-api` 同版本发布，与对外 `/v1` 分离发布线。
+- 仅接受 `application/json`（拒绝表单/文本），CORS 默认不开放跨域。
+- 鉴权：**只认控制台会话 cookie**（#8：`__Host-` 前缀、`HttpOnly; Secure; SameSite=Lax`，服务端只存令牌哈希）。**不提供 API Key 或个人访问令牌**调用控制面 API（见 ADR-0015）。未登录 → 401 `unauthenticated`。
+- 写操作（POST/PATCH/PUT/DELETE，登录/接受邀请等未登录端点除外）要求 `X-CSRF-Token` + `Origin`/`Referer` 校验（#8、ADR-0014），失败 403 `csrf_failed`。
+- 每个响应（含错误）带 `x-request-id`（`req_` + ULID）。
+- 错误 envelope 沿用 #7：`{"error":{"message","type","param","code","request_id"}}`。
+- 所有作用于**会话当前 Org**，`org_id` 不出现在 URL（ADR-0014）；切换组织走 `POST /session/org`。
+
+## 2. 端点清单
+
+### 2.1 认证 / 会话
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/auth/login` | 邮箱+密码登录；成功建会话（Set-Cookie）并返回 `{user, orgs, current_org_id, csrf_token}` |
+| POST | `/auth/logout` | 删除当前会话 |
+| POST | `/auth/accept-invite` | 携带邀请令牌：无账号则设密码建号并登录；已有账号需已登录后接受 |
+| POST | `/auth/change-password` | 二次确认（当前密码）；撤销该用户全部会话并重新登录当前会话 |
+| GET | `/session` | 当前用户 + 当前 Org + 角色 + CSRF 令牌 + Org 列表（切换用） |
+| POST | `/session/org` | 切换当前 Org（校验 active Membership；写审计） |
+| POST | `/auth/forgot-password` | 预留，v1 不启用（#8：忘记密码走内部运维重置） |
+
+### 2.2 组织 / 成员 / 邀请
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/org` | 当前 Org 信息（id、name、status、created_at） |
+| PATCH | `/org` | 改 Org 名称 |
+| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at） |
+| PATCH | `/members/:id` | 改角色（非 Owner 目标；Owner 只能由 Owner 授予/撤销） |
+| DELETE | `/members/:id` | 移除成员（最后一名 active Owner 拒绝） |
+| POST | `/members/leave` | 当前用户退出当前 Org（最后一名 Owner 拒绝） |
+| GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by） |
+| POST | `/invitations` | 创建邀请（email、role）；响应含邀请链接与一次性令牌 |
+| POST | `/invitations/:id/resend` | 重发（覆盖令牌；最多 3 次） |
+| DELETE | `/invitations/:id` | 撤销邀请 |
+
+### 2.3 项目
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects` | 项目列表（含 status、归档/创建时间） |
+| POST | `/projects` | 创建项目（name，同 Org 活动项目内唯一） |
+| GET | `/projects/:id` | 项目详情 |
+| PATCH | `/projects/:id` | 改名 |
+| POST | `/projects/:id/archive` | 归档（只读；Key 鉴权立即失效） |
+| POST | `/projects/:id/unarchive` | 恢复 active |
+| DELETE | `/projects/:id` | 软删（同时软删其 Key 并使其立即失效） |
+
+### 2.4 API Key（挂在项目下）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects/:id/keys` | Key 列表（元数据：id、name、last4、status、expires_at、last_used_at、created_by、created_at；**不含明文**） |
+| POST | `/projects/:id/keys` | 创建 Key（name、可选 expires_at）；**响应返回明文一次**；单 Project 非吊销 Key 上限 20 |
+| PATCH | `/keys/:id` | 重命名 |
+| POST | `/keys/:id/disable` | 禁用（立即生效，#3） |
+| POST | `/keys/:id/enable` | 启用 |
+| POST | `/keys/:id/rotate` | 轮换：原子创建新 Key（返回明文）+ 吊销旧 Key |
+| DELETE | `/keys/:id` | 吊销（终态） |
+| GET | `/keys/:id/events` | 该 Key 的审计事件（游标分页） |
+
+### 2.5 配额
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects/:id/quota` | 当前生效配额（RPM/TPM/并发/月度 token 额度）+ 近 30 天峰值用量。**v1 只读**：修改仅平台内部操作（#4） |
+
+### 2.6 用量
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/usage` | 按维度（project / key / model）+ 时间范围聚合；`granularity=hour\|day`；读 #5 的小时/天桶 |
+| GET | `/usage/summary` | 概览 KPI（请求数、token 合计、错误率、近 N 天曲线） |
+| POST | `/usage/exports` | 异步 CSV 导出（UsageEvent 级明细，上限约 100 万行），返回导出任务 id |
+| GET | `/usage/exports/:id` | 导出任务状态 + 下载链接 |
+
+### 2.7 调用记录
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/call-records` | 分页列表；过滤 `project`/`key`/`model`/`status`/`error_code`/`request_id`/`from`/`to`；默认最近 24h |
+| GET | `/call-records/:request_id` | 详情（含 `UsageEvent` 定位链接、上游错误摘要、`usage_note`） |
+
+### 2.8 模型目录与审计
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；不暴露 `router_model_id` |
+| GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
+
+> 内部运维页面（`/ops`，模型/价格/配额等管理，见 #6）走单独的内部 API 与账号体系，不在 `/console/api` 内。
+
+## 3. RBAC 权限矩阵
+
+| 操作 | Owner | Admin | Developer | Viewer |
+|---|---|---|---|---|
+| 读取 org / 成员 / 项目 / Key 元数据 / 配额 / 用量 / 调用记录 / 模型 / 接入文档 | ✓ | ✓ | ✓ | ✓ |
+| API Key 全部写操作（创建、重命名、禁用、启用、轮换、吊销） | ✓ | ✓ | ✓ | — |
+| 项目创建 / 改名 / 归档 / 恢复 / 删除 | ✓ | ✓ | — | — |
+| 邀请创建 / 重发 / 撤销；成员移除；改非 Owner 角色 | ✓ | ✓ | — | — |
+| 改 Org 名称 | ✓ | ✓ | — | — |
+| 授予 / 撤销 Owner 角色（含 Owner 转移） | ✓ | — | — | — |
+| 查看审计事件 | ✓ | ✓ | — | — |
+| 改自己密码 / 退出 Org / 切换 Org | ✓ | ✓ | ✓ | ✓ |
+
+- 无权限 → 403 `forbidden`。
+- `memberships` 的角色变更**实时生效**：权限始终按最新 Membership 判定，不依赖会话里的旧角色快照。
+
+## 4. 分页、过滤、排序
+
+- 列表一律**游标分页**：`limit`（默认 50，最大 100）+ `cursor`（不透明 base64url）；响应 `{"items": [...], "next_cursor": "..." | null}`。
+- 默认按创建/事件时间倒序；`call-records` 可按事件时间或耗时排序（**白名单字段**，非法字段 400 `validation_failed`）。
+- 时间参数 `from`/`to` 为 RFC 3339 UTC；`usage` 范围最长 **366 天**；`call-records` 默认最近 24 小时。
+- 用量聚合返回时间桶数组（不是分页列表），桶按 `bucket_start` 升序。
+
+## 5. 错误码
+
+在 #7 envelope 基础上补控制面取值：
+
+| HTTP | `type` | `code` | 含义 |
+|---|---|---|---|
+| 400 | `invalid_request_error` | `validation_failed` | 字段校验失败；`param` 指出字段 |
+| 400 | `invalid_request_error` | `invalid_request` | 请求格式错误 |
+| 401 | `authentication_error` | `unauthenticated` | 未登录或会话失效 |
+| 401 | `authentication_error` | `invalid_credentials` | 登录邮箱或密码错误（不区分） |
+| 403 | `permission_error` | `forbidden` | 角色权限不足 |
+| 403 | `permission_error` | `csrf_failed` | CSRF 头或 Origin 校验失败 |
+| 403 | `permission_error` | `organization_suspended` | 当前 Org 被挂起 |
+| 404 | `not_found_error` | `not_found` | 资源不存在（含跨 Org 的 ID，不泄露存在性） |
+| 409 | `invalid_request_error` | `conflict` | 唯一性/并发冲突（如项目重名） |
+| 409 | `invalid_request_error` | `last_owner` | 不能降级/移除最后一名 active Owner |
+| 409 | `invalid_request_error` | `project_archived` | 对已归档 Project 的写操作 |
+| 409 | `invalid_request_error` | `invite_expired` | 邀请已过期/已被撤销 |
+| 409 | `invalid_request_error` | `idempotency_conflict` | 同 `Idempotency-Key` 不同请求体 |
+| 429 | `rate_limit_error` | `too_many_attempts` | 登录失败过多（+ `Retry-After`） |
+| 500 | `server_error` | `internal_error` | 内部错误 |
+
+- 成功：读 200；创建 201；写操作**返回更新后的资源对象**（DELETE 吊销/移除返回 200 + 结果摘要）。
+- 301/302 不做；未登录前端路由处理由 #11 定。
+
+## 6. 幂等键
+
+- 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
+- Redis 存 `(org_id, 端点, key)` → 请求体哈希 + 响应（含状态码），TTL **24 小时**；同 key 同 body 重放原响应；同 key 不同 body → 409 `idempotency_conflict`。
+- 不带 `Idempotency-Key` 则不去重（前端防重复提交自行处理）。
+- **v1 不做批量端点**。
+
+## 7. 租户隔离与状态语义
+
+- 认证中间件（每个端点前）：会话校验 → 取 `current_org_id` → 校验 active Membership → 角色与租户上下文写入 ctx；数据访问一律用该上下文构造的 tenant-scoped 仓储（ADR-0001）。
+- 资源 ID 按「当前 Org 作用域内」解析：**跨 Org 的 ID 一律 404 `not_found`**（不泄露存在性）。
+- 角色权限不足 → 403 `forbidden`。
+- Org `suspended` → 除登录/登出/`GET /session` 外，全部 403 `organization_suspended`。
+- 归档 Project 的写操作（PATCH/归档/删 Key/改配额等）→ **409 `project_archived`**（控制面语义；数据面仍按 #7 返回 403 `project_archived`）。
+- 成员被移除/角色被降级：会话仍有效，但权限按最新 Membership 实时判定；若 current_org 的 Membership 被移除 → 强制切换或会话失效（#8）。
+- 会话失效/被撤销 → 401 `unauthenticated`。
+
+## 8. 控制台会话对接
+
+- 登录成功：`Set-Cookie`（会话令牌）+ 响应体返回 `{user, orgs, current_org_id, csrf_token}`。
+- 前端随后每个请求：cookie 自动带 + 写请求带 `X-CSRF-Token`。
+- `GET /session` 用于刷新页面时取当前用户/Org/角色/CSRF 令牌；401 时前端跳转登录页。
+- 切换 Org：`POST /session/org` 更新会话 `current_org_id`，返回新的 `{current_org_id, role}`；前端刷新全部数据。
+- 登出：删会话 + 清 cookie。
+
+## 9. 审计事件
+
+- `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。
+- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、配额变更、Org 改名。
+- 事件字段：`event_id`、`org_id`、`actor`（user id 或 `system`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
+- **append-only、不可修改**；保留期 **24 个月**。
+
+## 10. 待定悬挂点
+
+- #11：控制台信息架构与页面规格（哪些端点对应哪些页面、概览页取数）。
+- 用量导出与大范围调用记录查询的性能与上限参数（实现阶段实测后调）。
+- `GET /members` 中的 `last_login_at` 是否暴露给 Viewer（隐私细节）——默认只对 Owner/Admin 展示。
+- 内部运维 `/ops` 的路径前缀与 API 契约（#6 只定功能范围，待实现票）。
