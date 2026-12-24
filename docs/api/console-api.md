@@ -25,6 +25,7 @@
 | GET | `/session` | 当前用户 + 当前 Org + 角色 + CSRF 令牌 + Org 列表（切换用） |
 | POST | `/session/org` | 切换当前 Org（校验 active Membership；写审计） |
 | POST | `/auth/forgot-password` | 预留，v1 不启用（#8：忘记密码走内部运维重置） |
+| POST | `/client-errors` | **不需要登录**（按 IP/会话限流）；控制台前端错误上报 `{route, message, stack?, request_id?, user_agent}`；写结构化日志 + 计数器指标，不落库、不存 PII；失败静默（#12 §6） |
 
 ### 2.2 组织 / 成员 / 邀请
 
