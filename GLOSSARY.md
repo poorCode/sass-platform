@@ -67,7 +67,7 @@ _Avoid_: QPS, 速率
 _Avoid_: 账单月, 计费周期
 
 **UsageEvent**（用量事件）:
-一次请求的计量事实：以 request id 幂等，含 **Organization** / **Project** / **API Key** / **Model**、输入/输出/缓存 token 数、`estimated` 标记；只记录已确定计量结果的调用，append-only，保留 24 个月。
+一次请求的计量事实：以 **Request ID** 幂等，含 **Organization** / **Project** / **API Key** / **Model**、输入/输出/缓存 token 数、`status`（`success` / `interrupted`）、**Estimated** 标记与上游原始 usage；平台侧拒绝与首 token 前失败不产生，append-only，保留 24 个月。
 _Avoid_: 用量明细, 用量日志
 
 **UsageAggregate**（用量汇总）:
