@@ -35,8 +35,12 @@ _Avoid_: 权限组, 岗位
 _Avoid_: 邀请码, 申请
 
 **API Key**:
-**Project** 下的调用凭据；只在创建时明文展示一次，平台只存哈希。生命周期与鉴权协议见独立设计。
+**Project** 下的调用凭据，格式为 `sk-` 加 43 位 base62 的不透明密钥；平台只存 SHA-256 哈希与末 4 位，明文仅在创建或轮换时展示一次。状态 `active` ↔ `disabled`，`revoked` 为终态；可选 `expires_at`（最长 1 年）。无 Key 级作用域，每个 **Project** 最多 20 个非吊销 Key。
 _Avoid_: Token, Secret, 密钥
+
+**Key Rotation**（轮换）:
+对 **API Key** 的原子操作：创建新 Key（返回明文）并立即吊销旧 Key，无宽限期。
+_Avoid_: 刷新, 重生成
 
 ### 模型目录与定价
 
@@ -88,4 +92,5 @@ _Avoid_: 近似值, 预估
 
 - **Organization**: `active` → `suspended`（禁止控制台登录与全部 API 调用，可恢复）→ `active`；`deleted`（终态）
 - **Project**: `active` → `archived`（只读；其下 API Key 一律鉴权失败，可恢复）→ `active`；`deleted`（终态）
+- **API Key**: `active` ↔ `disabled`；`revoked`（终态）；`expires_at` 到期后鉴权失败但不改状态字段
 - 删除均为软删（`deleted_at`），30 天后由清理任务硬删；**UsageEvent** / **UsageAggregate** / **CallRecord** 不随租户删除，只受保留期约束（90 天 / 24 个月）
