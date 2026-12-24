@@ -58,6 +58,7 @@
 | `request_id` | text, PK | 与 UsageEvent 关联键 |
 | `org_id`, `project_id`, `api_key_id` | text | 冗余 |
 | `client_request_id` | text, null | `X-Client-Request-Id` 回显值 |
+| `upstream_request_id` | text, null | Router 响应中的 `x-request-id`（若存在），供跨服务对账 |
 | `endpoint` | text | `/v1/chat/completions` 等 |
 | `stream` | boolean | 是否流式 |
 | `model` | text, null | 请求的模型名（校验前可空） |

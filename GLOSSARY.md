@@ -86,6 +86,16 @@ _Avoid_: 近似值, 预估
 平台为每次对外 API 调用生成的追踪标识（`req_` + ULID）；所有响应头以 `x-request-id` 返回，是 **CallRecord** 与 **UsageEvent** 的关联键；客户端可传 `X-Client-Request-Id` 请求头做关联，平台原样回显。
 _Avoid_: trace id, 请求号
 
+### 平台组件
+
+**Gateway**（数据面网关）:
+对外 `/v1` 的唯一入口：校验 **API Key**、执行 **Quota**、把请求转发给 **Router**，并把每次调用写成 **CallRecord** 与 **UsageEvent**。
+_Avoid_: 接入层, 代理层
+
+**Router**（路由/推理接入服务）:
+平台外部的上游服务（由 Router 团队提供），以 OpenAI-compatible 协议承接模型调用并实际路由到推理后端；平台目录是对外承诺，Router 是实际能力来源。
+_Avoid_: 模型网关, 推理网关
+
 ## Relationships
 
 - **Organization** 1—N **Project** 1—N **API Key**；**User** 0..N **Organization**（经 **Membership**，每组织一个 **Role**）
