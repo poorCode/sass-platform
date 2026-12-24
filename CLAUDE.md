@@ -19,3 +19,6 @@ Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/
 
 For detailed go-zero references, read `.ai-context/zero-skills/SKILL.md` and the
 relevant reference files when needed. Preserve this project's existing conventions.
+
+Toolchain versions: Go 1.26.12 (`toolchain go1.26.12`), goctl v1.11.0, go-zero v1.11.0 —
+this overrides the 1.9.2 / Go 1.26.3 baseline in the submodule docs (see ADR-0018).
