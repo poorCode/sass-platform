@@ -1,0 +1,188 @@
+import { test, expect } from "@playwright/test";
+import { isDesktop } from "./helpers";
+import { ROUTES } from "./routes";
+
+for (const route of ROUTES) {
+  test.describe(`route ${route.path}`, () => {
+    test("renders its page heading and document title", async ({ page }) => {
+      await page.goto(route.path);
+
+      const header = page.getByRole("banner");
+      await expect(header.getByRole("heading", { level: 1 })).toHaveText(route.heading);
+      await expect(page).toHaveTitle(route.documentTitle);
+      // The h1 lives in the header; main content never carries one.
+      await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveCount(0);
+
+      // The current route's sidebar link is highlighted as current.
+      if (!isDesktop({ viewport: page.viewportSize() })) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+      }
+      const nav = page.getByRole("navigation", { name: "主导航" });
+      await expect(nav.getByRole("link", { name: route.navLabel, exact: true })).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
+    });
+  });
+}
+
+test.describe("shared shell", () => {
+  test("header shows only the route h1 and the navigation button (no Search, Notifications or Invite)", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const header = page.getByRole("banner");
+    await expect(header.getByRole("heading", { level: 1 })).toHaveText("概览");
+    for (const name of ["Search", "Notifications", "Invite"]) {
+      await expect(header.getByRole("button", { name })).toHaveCount(0);
+    }
+    // Only the sidebar toggle (desktop) / Open navigation button (mobile) remains.
+    await expect(header.getByRole("button")).toHaveCount(1);
+  });
+
+  test("header is 64px, sticky and opaque #f5f5f5 with no border or shadow", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const header = page.getByRole("banner");
+    const metrics = await header.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        position: style.position,
+        top: style.top,
+        height: el.getBoundingClientRect().height,
+        backgroundColor: style.backgroundColor,
+        boxShadow: style.boxShadow,
+        borderTopWidth: style.borderTopWidth,
+        borderBottomWidth: style.borderBottomWidth,
+        borderLeftWidth: style.borderLeftWidth,
+        borderRightWidth: style.borderRightWidth,
+      };
+    });
+
+    expect(metrics.position).toBe("sticky");
+    expect(metrics.top).toBe("0px");
+    expect(metrics.height).toBe(64);
+    expect(metrics.backgroundColor).toBe("rgb(245, 245, 245)");
+    expect(metrics.boxShadow).toBe("none");
+    expect(metrics.borderTopWidth).toBe("0px");
+    expect(metrics.borderBottomWidth).toBe("0px");
+    expect(metrics.borderLeftWidth).toBe("0px");
+    expect(metrics.borderRightWidth).toBe("0px");
+  });
+
+  test("stays light when the OS prefers dark mode", async ({ browser }) => {
+    const context = await browser.newContext({ colorScheme: "dark" });
+    const page = await context.newPage();
+    await page.goto("/");
+
+    const colors = await page.evaluate(() => ({
+      bg: getComputedStyle(document.body).backgroundColor,
+      fg: getComputedStyle(document.body).color,
+      dark: document.documentElement.classList.contains("dark"),
+    }));
+    expect(colors.bg).toBe("rgb(245, 245, 245)");
+    expect(colors.fg).toBe("rgb(24, 24, 27)");
+    expect(colors.dark).toBe(false);
+    await context.close();
+  });
+
+  test("hovering header controls shows no global tooltip", async ({ page }) => {
+    await page.goto("/");
+
+    const header = page.getByRole("banner");
+    const buttons = header.getByRole("button");
+    await expect(buttons).toHaveCount(1);
+    await buttons.first().hover();
+    await page.waitForTimeout(300);
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+  });
+
+  test("page uses the system sans stack on a #f5f5f5 background", async ({ page }) => {
+    await page.goto("/");
+
+    const app = await page.evaluate(() => {
+      const html = getComputedStyle(document.documentElement);
+      const body = getComputedStyle(document.body);
+      return {
+        bg: body.backgroundColor,
+        htmlBg: html.backgroundColor,
+        font: body.fontFamily,
+        fontVar: getComputedStyle(document.documentElement)
+          .getPropertyValue("--font-sans")
+          .trim(),
+        color: body.color,
+        darkClass: document.documentElement.classList.contains("dark"),
+        theme: document.documentElement.dataset.theme,
+      };
+    });
+
+    expect(app.bg).toBe("rgb(245, 245, 245)");
+    expect(app.htmlBg).toBe("rgb(245, 245, 245)");
+    expect(app.color).toBe("rgb(24, 24, 27)");
+    expect(app.darkClass).toBe(false);
+    expect(app.theme).toBe("light");
+    // Chromium normalises BlinkMacSystemFont to system-ui in the computed stack.
+    expect(app.font).toBe(
+      '-apple-system, "system-ui", "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif',
+    );
+    expect(app.fontVar).toContain("BlinkMacSystemFont");
+  });
+
+  test("token variables resolve to the template's light colour values", async ({
+    page,
+  }) => {
+    await page.goto("/");
+
+    const tokens = await page.evaluate(() => {
+      const probe = (name: string) => {
+        const el = document.createElement("div");
+        el.style.color = `var(${name})`;
+        document.body.appendChild(el);
+        const resolved = getComputedStyle(el).color;
+        el.remove();
+        return resolved;
+      };
+      return {
+        background: probe("--background"),
+        surface: probe("--surface"),
+        foreground: probe("--foreground"),
+        muted: probe("--muted"),
+        default: probe("--default"),
+        accent: probe("--accent"),
+        success: probe("--success"),
+        danger: probe("--danger"),
+        warning: probe("--warning"),
+        separator: probe("--separator"),
+        border: probe("--border"),
+      };
+    });
+
+    expect(tokens).toEqual({
+      background: "rgb(245, 245, 245)",
+      surface: "rgb(255, 255, 255)",
+      foreground: "rgb(24, 24, 27)",
+      muted: "rgb(113, 113, 122)",
+      default: "rgb(235, 235, 236)",
+      accent: "rgb(4, 133, 247)",
+      success: "rgb(23, 201, 100)",
+      danger: "rgb(255, 56, 60)",
+      warning: "rgb(245, 165, 36)",
+      separator: "rgb(228, 228, 231)",
+      border: "rgb(221, 222, 224)",
+    });
+  });
+});
+
+test.describe("unknown paths", () => {
+  test("an unknown path returns 404 with the default platform document title", async ({
+    page,
+  }) => {
+    const response = await page.goto("/this-route-does-not-exist");
+    expect(response?.status()).toBe(404);
+    await expect(page).toHaveTitle("模型开放平台");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("页面不存在");
+  });
+});

@@ -1,0 +1,16 @@
+syntax = "v1"
+
+// Placeholder contract for the internal ops service.
+// The full /ops/api contract is authored in IMP-04.
+type HealthResp {
+	Status string `json:"status"`
+}
+
+@server (
+	group: health
+)
+service ops-api {
+	@handler healthz
+	get /healthz returns (HealthResp)
+}
+

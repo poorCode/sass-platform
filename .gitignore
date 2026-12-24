@@ -1,2 +1,6 @@
 .DS_Store
 .claude/settings.local.json
+
+# Go test coverage output
+backend/coverage.out
+coverage.out

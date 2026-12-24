@@ -1,0 +1,62 @@
+name: backend
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Go 1.26.12 (ADR-0018)
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.12"
+          check-latest: false
+
+      - name: Install goctl v1.11.0
+        run: |
+          go install github.com/zeromicro/go-zero/tools/goctl@v1.11.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          goctl --version
+
+      - name: gofmt (fail if any file needs formatting)
+        working-directory: backend
+        run: |
+          out="$(gofmt -l .)"
+          if [ -n "$out" ]; then
+            echo "gofmt needed:"
+            echo "$out"
+            exit 1
+          fi
+
+      - name: go vet
+        working-directory: backend
+        run: go vet ./...
+
+      - name: go build
+        working-directory: backend
+        run: go build ./...
+
+      - name: Start PostgreSQL and Redis (test compose)
+        run: docker compose -f backend/docker-compose.test.yml up -d --wait
+
+      - name: go test -race
+        working-directory: backend
+        env:
+          TEST_DATABASE_URL: postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable
+          TEST_REDIS_ADDR: 127.0.0.1:16379
+        run: |
+          go test -race -coverprofile=coverage.out ./...
+          ../scripts/ci/check-coverage.sh coverage.out
+
+      - name: Stop test compose
+        if: always()
+        run: docker compose -f backend/docker-compose.test.yml down -v

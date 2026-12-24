@@ -1,0 +1,12 @@
+Name: ops-api
+Host: 0.0.0.0
+Port: 8082
+Mode: pro
+Log:
+  Mode: console
+  Level: info
+  Encoding: json
+DevServer:
+  Port: 6061
+  EnableMetrics: true
+  EnablePprof: false

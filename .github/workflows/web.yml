@@ -1,0 +1,52 @@
+name: web
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        working-directory: web
+        run: pnpm lint
+
+      - name: Typegen + typecheck
+        working-directory: web
+        run: |
+          pnpm exec next typegen
+          pnpm typecheck
+
+      - name: Unit tests (Vitest)
+        working-directory: web
+        run: pnpm test
+
+      - name: Install Playwright Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build + E2E (desktop 1440×900, mobile 390×844)
+        working-directory: web
+        run: pnpm test:e2e

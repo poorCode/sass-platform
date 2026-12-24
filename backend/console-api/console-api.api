@@ -1,0 +1,16 @@
+syntax = "v1"
+
+// Placeholder contract for the console control-plane service.
+// The full /console/api contract is authored in IMP-04.
+type HealthResp {
+	Status string `json:"status"`
+}
+
+@server (
+	group: health
+)
+service console-api {
+	@handler healthz
+	get /healthz returns (HealthResp)
+}
+

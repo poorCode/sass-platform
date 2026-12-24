@@ -1,0 +1,12 @@
+Name: console-api
+Host: 0.0.0.0
+Port: 8081
+Mode: pro
+Log:
+  Mode: console
+  Level: info
+  Encoding: json
+DevServer:
+  Port: 6060
+  EnableMetrics: true
+  EnablePprof: false
