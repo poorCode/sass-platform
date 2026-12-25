@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/poorCode/sass-platform/backend/internal/validate"
+	"github.com/zeromicro/go-zero/core/proc"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -78,7 +79,23 @@ func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock
 	srv.Use(otelx.RequestIDAttr())
 	srv.Use(svc.logMiddleware())
 	srv.AddRoutes(svc.routes())
+
+	// Graceful shutdown (data-plane-gateway §8, T-GW-11): wrap-up stops
+	// accepting new traffic (new /v1 requests and /readyz → 503); the shutdown
+	// listener drains in-flight requests, force-cancels streams still running
+	// after Graceful.DrainTimeout (they record interrupted metering), then
+	// stops the snapshot refresh loop.
+	proc.AddWrapUpListener(func() { svc.drainer.begin() })
+	proc.AddShutdownListener(func() {
+		svc.drainer.waitForStreams()
+		svc.shutdown()
+	})
 	return srv
+}
+
+// shutdown stops background loops. It is called by the shutdown listener.
+func (s *service) shutdown() {
+	s.catalog.Stop()
 }
 
 // routes are the gateway's explicit per-route handlers
@@ -133,7 +150,7 @@ func (s *service) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 func (s *service) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.metrics.RecordInfraHealth(ctx, s.db, s.rds)
-	if !s.catalog.Loaded() {
+	if s.drainer.Draining() || !s.catalog.Loaded() {
 		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}

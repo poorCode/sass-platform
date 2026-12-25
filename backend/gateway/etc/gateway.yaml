@@ -19,6 +19,11 @@ Router:
   StreamFirstByteTimeout: 60s
   StreamIdleTimeout: 120s
   StreamTotalTimeout: 30m
+  # Retry once on another instance only when no response bytes were received.
+  MaxRetries: 1
+  MaxIdleConnsPerHost: 100
+  MaxConnsPerHost: 500
+  IdleConnTimeout: 90s
 Metering:
   Stream: metering:events
   MaxLen: 100000
@@ -29,6 +34,19 @@ Metering:
 Catalog:
   RefreshInterval: 30s
   VersionPollInterval: 1s
+# Platform default quota for projects without a quotas row (snapshot-carried).
+DefaultQuota:
+  RPM: 600
+  TPM: 200000
+  Concurrency: 50
+  MonthlyTokenQuota: 10000000
+# SIGTERM: stop taking new traffic, drain up to 60s, then force-cancel streams.
+Graceful:
+  DrainTimeout: 60s
+# go-zero force-kill wait must exceed WrapUpTime (1s) + DrainTimeout (60s);
+# keep below the pod terminationGracePeriodSeconds of 75.
+Shutdown:
+  WaitTime: 70s
 # The gateway applies its own timeouts, body limit and rate limiting; go-zero's
 # default middleware stack would conflict with raw 8MB body reads and long
 # upstream calls.

@@ -46,6 +46,10 @@ func toModelObject(m catalog.Model) modelObject {
 // (active + deprecated) catalog models with limit/order/after pagination
 // (T-CAT-01, T-GW-08).
 func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
+	if s.drainer.Draining() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	if _, ok := s.clientRequestID(w, r); !ok {
 		return
 	}
@@ -99,6 +103,10 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 // handleModel serves GET /v1/models/:id: a single callable model or 404
 // model_not_found (T-CAT-01).
 func (s *service) handleModel(w http.ResponseWriter, r *http.Request) {
+	if s.drainer.Draining() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	if _, ok := s.clientRequestID(w, r); !ok {
 		return
 	}

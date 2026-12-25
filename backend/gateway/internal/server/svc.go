@@ -38,6 +38,7 @@ type service struct {
 	forwarder *proxy.Forwarder
 	metering  metering.Enqueuer
 	metrics   *metrics.Registry
+	drainer   *drainer
 }
 
 func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *service {
@@ -45,6 +46,13 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 		clk = clock.System{}
 	}
 	est := estimator.New()
+	defQuota := quotaFromConfig(c)
+	snapCfg := catalog.Config{
+		RefreshInterval:     c.Catalog.RefreshInterval,
+		VersionPollInterval: c.Catalog.VersionPollInterval,
+		DefaultQuota:        defQuota,
+	}
+	snap := catalog.NewSnapshotterWithConfig(db, rds, snapCfg)
 	s := &service{
 		cfg:     c,
 		db:      db,
@@ -52,40 +60,68 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 		clk:     clk,
 		metrics: metrics.Default(),
 		est:     est,
+		drainer: newDrainer(c.Graceful.DrainTimeout),
 	}
 	s.auth = auth.New(db, rds, auth.Config{
 		CacheTTL:     c.Auth.CacheTTL,
 		NegativeTTL:  c.Auth.NegativeTTL,
 		FallbackHook: s.metrics.AuthRedisFallback,
 	}, clk)
-	s.catalog = catalog.NewSnapshotter(db)
+	s.catalog = snap
 	s.forwarder = proxy.NewForwarder(c.Router, est)
 	s.forwarder.SetObserver(s.metrics.RouterForward)
-	observer := metering.ObserverFunc(func(sig metering.Signal) {
-		observeMeteringSignal(sig)
-		observeMeteringMetric(s.metrics, sig)
-	})
 	s.metering = metering.NewFallbackEnqueuer(metering.FallbackConfig{
 		Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
 		DB:       db,
 		SpoolDir: c.Metering.SpoolDir,
 		Retries:  c.Metering.PGRetries,
-		Observer: observer,
+		Observer: metering.ObserverFunc(func(sig metering.Signal) {
+			observeMeteringSignal(sig)
+			observeMeteringMetric(s.metrics, sig)
+		}),
 	})
-	quotaSource := ratelimit.NewPGQuotaSource(db, rds, ratelimit.DefaultQuota(), 10*time.Second)
-	s.limiter = ratelimit.New(rds, quotaSource, ratelimit.Config{})
+	// The rate limiter reads per-project quotas and the default quota from
+	// the in-process snapshot (ADR-0012): no PG round trip on the hot path,
+	// and a missing snapshot fails with 503 service_unavailable.
+	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{DefaultQuota: defQuota})
 
 	if db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := s.catalog.Refresh(ctx); err != nil {
+		if err := snap.Bootstrap(ctx); err != nil {
 			logc.Errorw(ctx, "gateway: initial catalog snapshot load failed", logc.Field("error", err))
 		}
+		snap.Start()
 	}
 	if db != nil && c.Metering.SpoolDir != "" && c.Metering.ReplayInterval > 0 {
 		s.startSpoolReplay()
 	}
 	return s
+}
+
+// quotaFromConfig returns the configured platform default quota with zero
+// fields filled from ratelimit.DefaultQuota().
+func quotaFromConfig(c config.Config) ratelimit.Quota {
+	def := ratelimit.DefaultQuota()
+	q := ratelimit.Quota{
+		RPM:               c.DefaultQuota.RPM,
+		TPM:               c.DefaultQuota.TPM,
+		Concurrency:       c.DefaultQuota.Concurrency,
+		MonthlyTokenQuota: c.DefaultQuota.MonthlyTokenQuota,
+	}
+	if q.RPM <= 0 {
+		q.RPM = def.RPM
+	}
+	if q.TPM <= 0 {
+		q.TPM = def.TPM
+	}
+	if q.Concurrency <= 0 {
+		q.Concurrency = def.Concurrency
+	}
+	if q.MonthlyTokenQuota <= 0 {
+		q.MonthlyTokenQuota = def.MonthlyTokenQuota
+	}
+	return q
 }
 
 // startSpoolReplay runs the spool compensation task (ADR-0011): periodically

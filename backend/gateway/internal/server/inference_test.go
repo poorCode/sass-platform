@@ -15,6 +15,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/testutil/fakerouter"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
@@ -255,13 +256,25 @@ func TestHTTP_PipelineOrder(t *testing.T) {
 		VALUES ($1, $2, 1, 1000000, 10, 100000000)`, e.orgID, e.projID); err != nil {
 		t.Fatal(err)
 	}
-	resp = e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), map[string]string{
-		"Authorization":       "Bearer " + e.key,
-		"X-Client-Request-Id": "cli-2",
-	})
-	_ = readBody(t, resp)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("first call status = %d", resp.StatusCode)
+	// Quota changes are picked up via the snapshot hot reload: bump
+	// catalog:version and wait for the gateway to refresh (ADR-0012).
+	if _, err := ratelimit.BumpCatalogVersion(t.Context(), e.rds); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		resp = e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), map[string]string{
+			"Authorization":       "Bearer " + e.key,
+			"X-Client-Request-Id": "cli-2",
+		})
+		_ = readBody(t, resp)
+		if resp.StatusCode == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("quota change never became effective: status = %d", resp.StatusCode)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if resp.Header.Get("X-Client-Request-Id") != "cli-2" {
 		t.Fatalf("valid client request id not echoed: %q", resp.Header.Get("X-Client-Request-Id"))
@@ -472,24 +485,6 @@ func TestHTTP_UpstreamErrorMapping(t *testing.T) {
 				t.Errorf("Retry-After = %q, want 2", resp.Header.Get("Retry-After"))
 			}
 		})
-	}
-}
-
-// T-GW-08: stream:true is not yet supported by IMP-10 (IMP-11 adds SSE); it
-// returns the documented platform error and does not call the upstream.
-func TestHTTP_StreamNotSupportedYet(t *testing.T) {
-	routerURL, router := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioStreamOKWithUsage})
-	e := startFullServer(t, withRouter(routerURL))
-	payload := chatBody("gpt-x")
-	payload["stream"] = true
-	resp := e.do(http.MethodPost, "/v1/chat/completions", payload, authHeader(e.key))
-	body := readBody(t, resp)
-	ev := decodeErr(t, body).Error
-	if resp.StatusCode != http.StatusBadRequest || ev.Code != "invalid_request" {
-		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
-	}
-	if len(router.Requests()) != 0 {
-		t.Fatal("upstream called for stream=true placeholder")
 	}
 }
 

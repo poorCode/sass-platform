@@ -41,6 +41,12 @@ func (s *service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 // X-Client-Request-Id validation → auth → body read (8MB) + minimal parse →
 // catalog check → rate limit → forward → usage/metering.
 func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind proxy.RequestKind) {
+	// Graceful shutdown: once draining, new inference requests are rejected
+	// with 503 service_unavailable (T-GW-11).
+	if s.drainer.Draining() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	start := time.Now()
 	now := s.clk.Now()
 	rec := &metering.CallRecord{RequestID: reqid.FromContext(r.Context()), Endpoint: r.URL.Path, RecordedAt: now}
@@ -113,6 +119,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 	rec.Model = &modelName
 	obslog.SetModel(r.Context(), modelName)
 	otelx.SetSpanAttr(r.Context(), "model", modelName)
+	clientIncludeUsage := false
 	if kind == proxy.KindChat {
 		var stream bool
 		if raw, ok := fields["stream"]; ok {
@@ -121,12 +128,14 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 				return
 			}
 		}
+		rec.Stream = stream
 		if stream {
-			// TODO(IMP-11): the SSE streaming pipeline replaces this
-			// placeholder.
-			rec.Stream = true
-			failPreflight(apperror.NewV1("invalid_request", "Streaming responses are not supported yet."))
-			return
+			includeUsage, appErr := parseStreamIncludeUsage(fields)
+			if appErr != nil {
+				failPreflight(appErr)
+				return
+			}
+			clientIncludeUsage = includeUsage
 		}
 	}
 
@@ -173,14 +182,38 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		}
 	}()
 
-	// 7. Forward to the upstream Router (non-stream; span: router.forward,
-	// client span with the W3C traceparent injected for the Router).
+	// 7. Forward to the upstream Router. Streaming requests run the SSE
+	// pipeline; everything else is a single non-stream call. Both are a
+	// client span (router.forward) with the W3C traceparent injected for the
+	// Router.
 	fwdCtx, fwdSpan := otelx.StartSpan(r.Context(), "router.forward", trace.SpanKindClient)
 	traceparent := otelx.TraceparentFromContext(fwdCtx)
 	if traceparent == "" {
-		// No Active OTel tracer provider (unit tests / tracing not
+		// No active OTel tracer provider (unit tests / tracing not
 		// configured): keep emitting a valid W3C traceparent header.
 		traceparent = tracing.Traceparent(r.Header.Get("traceparent"))
+	}
+	if rec.Stream {
+		actualTokens = s.serveStream(w, r, streamRequest{
+			principal:          p,
+			model:              model,
+			modelName:          modelName,
+			reqID:              reqID,
+			traceparent:        traceparent,
+			body:               body,
+			rec:                rec,
+			usageEvTarget:      &usageEv,
+			clientIncludeUsage: clientIncludeUsage,
+			start:              start,
+			fwdCtx:             fwdCtx,
+		})
+		if rec.ErrorCode != nil {
+			otelx.SetSpanAttr(fwdCtx, "error_code", *rec.ErrorCode)
+			otelx.MarkFailed(fwdCtx, *rec.ErrorCode)
+		}
+		otelx.SetSpanAttr(fwdCtx, "http.status_code", rec.HTTPStatus)
+		fwdSpan.End()
+		return
 	}
 	fwd, appErr := s.forwarder.Forward(fwdCtx, proxy.ForwardInput{
 		RequestID:     reqID,
@@ -319,4 +352,28 @@ func (s *service) enqueueMetering(r *http.Request, rec *metering.CallRecord, usa
 			logc.Field("request_id", rec.RequestID),
 			logc.Field("error", err))
 	}
+}
+
+// parseStreamIncludeUsage extracts stream_options.include_usage (whether the
+// client asked for the trailing usage chunk; default false). A malformed
+// stream_options object is rejected as 400 invalid_request so the client gets
+// a clear error instead of silently missing usage.
+func parseStreamIncludeUsage(fields map[string]json.RawMessage) (bool, *apperror.Error) {
+	raw, ok := fields["stream_options"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return false, nil
+	}
+	var opts map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options must be an object.").WithParam("stream_options")
+	}
+	incRaw, ok := opts["include_usage"]
+	if !ok {
+		return false, nil
+	}
+	var inc bool
+	if err := json.Unmarshal(incRaw, &inc); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options.include_usage must be a boolean.").WithParam("stream_options.include_usage")
+	}
+	return inc, nil
 }
