@@ -89,12 +89,12 @@ Schema notes for later tickets:
   on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.NewTempDB(t)` opens
   an empty throwaway database when a test exercises the migration itself.
 
-Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2:
+Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2 (one command writes both the Go package data and the web console JSON consumed by `/docs` and the call-record detail):
 
 ```sh
 cd backend
-go run ./cmd/errorcatalog -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
-go run ./cmd/errorcatalog -check -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
+go run ./cmd/errorcatalog -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go -json-out ../web/src/lib/error-catalog.json
+go run ./cmd/errorcatalog -check -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go -json-out ../web/src/lib/error-catalog.json
 ```
 
 Shared-library conventions (IMP-03):

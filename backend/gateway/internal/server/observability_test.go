@@ -261,3 +261,111 @@ func TestOBS_GatewayUnsampledTraceparentFlagCleared(t *testing.T) {
 }
 
 var _ = httptest.NewServer
+
+// T-OBS-03 + observability.md §5: the gateway server span for a streaming
+// request carries ttft_ms; the summary log carries ttft_ms and the response
+// is still observed after the stream ends.
+func TestOBS_GatewayStreamSpanTTFTAndSummary(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	shutdown, err := otelx.SetupWithExporter(otelx.Config{ServiceName: "gateway", SamplingRatio: 1.0}, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shutdown(context.Background()) })
+	exp.Reset()
+
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioStreamOKWithUsage})
+	e := startFullServer(t, withRouter(routerURL))
+	buf := captureLogx(t)
+	resp := e.do(http.MethodPost, "/v1/chat/completions", streamChatBody("gpt-x", nil), authHeader(e.key))
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	var server tracetest.SpanStub
+	for _, s := range exp.GetSpans() {
+		if s.SpanKind == trace.SpanKindServer {
+			server = s
+		}
+	}
+	if server.Name == "" {
+		t.Fatal("no server span for stream")
+	}
+	if server.Name != "POST /v1/chat/completions" {
+		t.Errorf("server span name = %q", server.Name)
+	}
+	attrs := map[string]string{}
+	for _, a := range server.Attributes {
+		attrs[string(a.Key)] = a.Value.Emit()
+	}
+	if _, ok := attrs["ttft_ms"]; !ok {
+		t.Errorf("server span missing ttft_ms: %v", attrs)
+	}
+	var summary map[string]any
+	for _, l := range buf.jsonLines(t) {
+		if l["msg"] == obslog.SummaryMessage {
+			summary = l
+		}
+	}
+	if summary == nil {
+		t.Fatalf("no summary log: %s", buf.String())
+	}
+	if _, ok := summary["ttft_ms"]; !ok {
+		t.Errorf("summary missing ttft_ms: %v", summary)
+	}
+	if summary["endpoint"] != "/v1/chat/completions" || summary["model"] != "gpt-x" {
+		t.Errorf("summary = %v", summary)
+	}
+}
+
+// T-OBS-03: an interrupted stream reports the interruption on the server
+// span (error status/attributes) and still emits the summary log.
+func TestOBS_GatewayStreamInterruptedSpanAndMetric(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	shutdown, err := otelx.SetupWithExporter(otelx.Config{ServiceName: "gateway", SamplingRatio: 1.0}, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shutdown(context.Background()) })
+	exp.Reset()
+
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioStreamAbruptClose})
+	e := startFullServer(t, withRouter(routerURL))
+	buf := captureLogx(t)
+	resp := e.do(http.MethodPost, "/v1/chat/completions", streamChatBody("gpt-x", nil), authHeader(e.key))
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), "upstream_error") {
+		t.Errorf("expected error frame on abrupt close: %s", body)
+	}
+	var server tracetest.SpanStub
+	for _, s := range exp.GetSpans() {
+		if s.SpanKind == trace.SpanKindServer {
+			server = s
+		}
+	}
+	if server.Name == "" {
+		t.Fatal("no server span")
+	}
+	attrs := map[string]string{}
+	for _, a := range server.Attributes {
+		attrs[string(a.Key)] = a.Value.Emit()
+	}
+	if attrs["error_code"] != "upstream_error" {
+		t.Errorf("server span error_code = %q", attrs["error_code"])
+	}
+	var summary map[string]any
+	for _, l := range buf.jsonLines(t) {
+		if l["msg"] == obslog.SummaryMessage {
+			summary = l
+		}
+	}
+	if summary == nil {
+		t.Fatalf("no summary log on interrupted stream: %s", buf.String())
+	}
+	if summary["error_code"] != "upstream_error" {
+		t.Errorf("summary error_code = %v", summary["error_code"])
+	}
+}

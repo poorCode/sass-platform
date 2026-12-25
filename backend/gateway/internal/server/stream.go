@@ -483,6 +483,7 @@ func (st *streamState) finishInterrupted(status int, errFrame *apperror.Error, r
 		logc.Field("request_id", st.reqID), logc.Field("reason", reason), logc.Field("error_code", code))
 	obslog.MarkStreamInterrupted(st.ctx)
 	if code != "" {
+		obslog.SetErrorCode(st.ctx, code)
 		otelx.SetSpanAttr(st.ctx, "error_code", code)
 		otelx.MarkFailed(st.ctx, code)
 	}
