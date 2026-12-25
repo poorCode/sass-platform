@@ -390,3 +390,65 @@ func TestExport_RowCapEnforced(t *testing.T) {
 	}
 	t.Fatal("empty export did not complete")
 }
+
+// Failed export: an unwritable export directory marks the job failed (error
+// recorded, download unavailable) instead of crashing the worker.
+func TestExport_GenerationFailureMarksJobFailed(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	blocker := t.TempDir() + "/not-a-dir"
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportDir: blocker})
+	if _, err := db.Exec(`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_o', 'o@x.com', 'x', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_o', 'usr_o', $1, 'owner', 'active')`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	job, err := svc.CreateExport(context.Background(), sess(), usage.CreateExportInput{
+		From: now.Add(-time.Hour).Format(time.RFC3339), To: now.Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		j, err := svc.GetExport(context.Background(), sess(), job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status == usage.ExportFailed {
+			if j.Error == nil || *j.Error == "" || j.DownloadURL != nil {
+				t.Fatalf("failed job = %+v", j)
+			}
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("export did not fail")
+}
+
+func TestDefaultsAndSummaryRanges(t *testing.T) {
+	t.Parallel()
+	// Zero Config gets a default export dir and row cap.
+	db, _ := dbtest.TempDB(t)
+	svc := usage.NewService(db, nil, usage.Config{})
+	if svc == nil {
+		t.Fatal("nil service")
+	}
+	got := usage.SummaryRange()
+	want := []string{"24h", "7d", "30d", "90d"}
+	if len(got) != len(want) {
+		t.Fatalf("SummaryRange = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("SummaryRange = %v", got)
+		}
+	}
+}

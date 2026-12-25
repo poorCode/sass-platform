@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/clienterrors"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
@@ -144,5 +145,25 @@ func TestSubmit_RedisFailureFailsOpen(t *testing.T) {
 	svc.Log = func(context.Context, map[string]any) {}
 	if ok, err := svc.Submit(context.Background(), "203.0.113.5", clienterrors.Report{Route: "/", Message: "x"}); err != nil || !ok {
 		t.Fatalf("fail-open submit ok=%v err=%v", ok, err)
+	}
+}
+
+func TestSubmit_DefaultLoggerAndUTF8Truncation(t *testing.T) {
+	// Exercises the default logx report sink with a valid report and a
+	// multi-byte UA truncation boundary.
+	svc := clienterrors.NewService(nil)
+	if ok, err := svc.Submit(context.Background(), "", clienterrors.Report{Route: "/logs?request_id=req_1", Message: "boom", Stack: "at app.js:1"}); err != nil || !ok {
+		t.Fatalf("default logger submit ok=%v err=%v", ok, err)
+	}
+	// Multi-byte UA: 256 two-byte runes = 512 bytes exactly -> kept; 257 -> cut on rune boundary.
+	ua256 := strings.Repeat("é", 256)
+	r, err := clienterrors.Validate("/keys", "m", "", "", ua256)
+	if err != nil || len(r.UserAgent) != 512 {
+		t.Fatalf("exact 512-byte UA: len=%d err=%v", len(r.UserAgent), err)
+	}
+	ua257 := ua256 + "é"
+	r, err = clienterrors.Validate("/keys", "m", "", "", ua257)
+	if err != nil || len(r.UserAgent) != 512 || !utf8.ValidString(r.UserAgent) {
+		t.Fatalf("513-byte UA truncated to len=%d valid=%v err=%v", len(r.UserAgent), utf8.ValidString(r.UserAgent), err)
 	}
 }
