@@ -1,6 +1,6 @@
 /**
- * Template Primitives: reusable UI building blocks owned by this template and
- * composed into pages.
+ * Console UI primitives: reusable building blocks owned by this app and
+ * composed into pages (docs/architecture/console-ia.md §6).
  */
 export { Kpi, KpiGroup, type KpiGroupProps, type KpiProps, type KpiTrend } from "./Kpi";
 export {
@@ -30,3 +30,24 @@ export {
   type AvatarTone,
   type InitialsAvatarProps,
 } from "./avatar";
+export { Modal, type ModalProps } from "./Modal";
+export { AlertDialog, type AlertDialogProps, type AlertDialogStatus } from "./AlertDialog";
+export {
+  ToastProvider,
+  toast,
+  showToast,
+  showSuccessToast,
+  showErrorToast,
+  showInfoToast,
+  showWarningToast,
+  type ToastOptions,
+  type ToastPlacement,
+} from "./Toast";
+export { Tooltip, type TooltipProps } from "./Tooltip";
+export { Pagination, pageWindow, type PaginationProps } from "./Pagination";
+export { EmptyState, type EmptyStateProps } from "./EmptyState";
+export { Skeleton, SkeletonLines, type SkeletonProps } from "./Skeleton";
+export { Spinner, type SpinnerProps } from "./Spinner";
+export { CopyButton, type CopyButtonProps } from "./CopyButton";
+export { CodeBlock, type CodeBlockProps } from "./CodeBlock";
+export { FormField, type FormFieldProps } from "./FormField";

@@ -1,14 +1,16 @@
 import { test, expect } from "@playwright/test";
-import { isDesktop, tint } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, login, tint } from "./helpers";
 
 // The desktop sidebar only exists at >768px (Tailwind `md`).
 test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop sidebar");
+
+const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员"];
 
 test.describe("sidebar (desktop)", () => {
   test("is 240px wide with the same #f5f5f5 background as the page", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const sidebar = page.getByRole("complementary", { name: "侧边栏" });
     const metrics = await sidebar.evaluate((el) => {
@@ -25,53 +27,97 @@ test.describe("sidebar (desktop)", () => {
     expect(metrics.background).toBe("rgb(245, 245, 245)");
   });
 
-  test("shows the Template User block with a 36px U initials avatar; user block is not clickable", async ({
+  test("shows the real User Block: 36px accent-tinted initials avatar, email, role badge and current org", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
+    const seed = loadSeed();
 
     const sidebar = page.getByRole("complementary", { name: "侧边栏" });
-    const avatar = sidebar.getByText("用", { exact: true });
+    const initials = seed.owner.email.slice(0, 1).toUpperCase();
+    const avatar = sidebar.getByText(initials, { exact: true });
     await expect(avatar).toBeVisible();
     // Accent-soft initials avatar: a translucent accent-blue tint, not transparent.
     const fill = await tint(avatar, [245, 245, 245]);
     expect(fill.raw).not.toBe("rgba(0, 0, 0, 0)");
-    expect(fill.b, "U avatar is accent-tinted").toBeGreaterThan(fill.r + 20);
+    expect(fill.b, "avatar is accent-tinted").toBeGreaterThan(fill.r + 20);
 
-    const avatarBox = await avatar.boundingBox();
     const avatarRoot = await avatar.locator("xpath=..").boundingBox();
     expect(avatarRoot?.width).toBe(36);
     expect(avatarRoot?.height).toBe(36);
-    expect(avatarBox).not.toBeNull();
 
-    await expect(sidebar.getByText("用户", { exact: true })).toBeVisible();
-    await expect(sidebar.getByText("管理员", { exact: true })).toBeVisible();
+    await expect(sidebar.getByText(seed.owner.email, { exact: true })).toBeVisible();
+    await expect(sidebar.getByText("所有者", { exact: true })).toBeVisible();
+    await expect(sidebar.getByText(seed.org_name, { exact: true })).toBeVisible();
 
-    // No interactive element wraps the user block.
-    const clickable = sidebar.locator("a, button, [role='button']").filter({
-      hasText: /User|Admin|^U$/,
-    });
-    await expect(clickable).toHaveCount(0);
+    // The User Block opens a dropdown menu (switch org / members / logout).
+    const trigger = sidebar.getByRole("button", { name: new RegExp(seed.owner.email) });
+    await expect(trigger).toHaveAttribute("aria-haspopup", "true");
   });
 
-  test("lists the main group in Route Config order and omits the empty footer group", async ({
+  test("lists the main group in Route Config order and the footer group with docs + logout", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const mainNav = page.getByRole("navigation", { name: "主导航" });
     const mainLabels = await mainNav.getByRole("link").allTextContents();
-    expect(mainLabels.map((text) => text.replace(/\s+/g, ""))).toEqual(["概览"]);
+    expect(mainLabels.map((text) => text.replace(/\s+/g, ""))).toEqual(MAIN_NAV_LABELS);
 
-    // The default Route Config has no footer items, so no Account nav renders.
-    await expect(page.getByRole("navigation", { name: "Account" })).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Log out" })).toHaveCount(0);
+    const account = page.getByRole("navigation", { name: "Account" });
+    await expect(account.getByRole("link", { name: "接入文档", exact: true })).toBeVisible();
+    await expect(account.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
+  });
+
+  test("User Block dropdown switches organization and returns to the overview", async ({
+    page,
+  }) => {
+    const seed = loadSeed();
+    // The switcher is admin in the main org and developer in the second org,
+    // so switching never mutates the Owner's default org for other specs.
+    await login(page, seed.switcher);
+    await page.goto("/keys");
+
+    const sidebar = page.getByRole("complementary", { name: "侧边栏" });
+    await expect(sidebar.getByRole("button", { name: /管理员/ })).toBeVisible();
+    await sidebar.getByRole("button", { name: new RegExp(seed.switcher.email) }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /成员与设置/ })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: /退出登录/ })).toBeVisible();
+
+    const switchItem = menu.getByRole("menuitem", { name: new RegExp(seed.other_org_name) });
+    await expect(switchItem).toBeVisible();
+    await switchItem.click();
+
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("概览");
+    // The session switched org: the User Block shows the other org and the
+    // switcher's role there (developer).
+    await expect(
+      sidebar.getByRole("button", { name: new RegExp(seed.other_org_name) }),
+    ).toBeVisible();
+    await expect(sidebar.getByRole("button", { name: /开发者/ })).toBeVisible();
+  });
+
+  test("Logout action ends the session and redirects to /login", async ({ page }) => {
+    await gotoAuthenticated(page, "/");
+
+    const account = page.getByRole("navigation", { name: "Account" });
+    await account.getByRole("button", { name: "退出登录", exact: true }).click();
+
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
+
+    // Visiting an (app) route afterwards redirects back to /login.
+    await page.goto("/keys");
+    await expect(page).toHaveURL(/\/login$/);
   });
 
   test("nav rows are 36px tall, 216px wide with 12px side margin and 16px radius", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const row = page.getByRole("link", { name: "概览", exact: true });
     const metrics = await row.evaluate((el) => {
@@ -96,7 +142,7 @@ test.describe("sidebar (desktop)", () => {
   });
 
   test("active row is highlighted #ebebec and marked current on /", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const overviewLink = page.getByRole("link", { name: "概览", exact: true });
     await expect(overviewLink).toHaveAttribute("aria-current", "page");
@@ -108,23 +154,32 @@ test.describe("sidebar (desktop)", () => {
   test("nav rows are keyboard focusable with a visible accent focus ring", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
-    await page.keyboard.press("Tab");
-    const focused = page.locator(":focus");
-    await expect(focused).toHaveAttribute("href", "/");
+    // Tab through the shell controls (User Block trigger first, then the nav
+    // rows) until the 概览 link has focus.
+    let focusedHref: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      focusedHref = await page.evaluate(() => {
+        const el = document.activeElement;
+        return el instanceof HTMLAnchorElement ? el.getAttribute("href") : null;
+      });
+      if (focusedHref === "/") break;
+    }
+    expect(focusedHref).toBe("/");
 
-    const ring = await focused.evaluate((el) => {
+    const ring = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement;
       const style = getComputedStyle(el);
       return { boxShadow: style.boxShadow, outlineStyle: style.outlineStyle };
     });
     expect(ring.boxShadow).not.toBe("none");
     expect(ring.boxShadow).toContain("rgb(4, 133, 247)");
-
   });
 
   test("h1 sits at the position next to the 32px sidebar trigger", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const trigger = page.getByRole("button", { name: "切换侧边栏" });
     const triggerBox = await trigger.boundingBox();
@@ -147,7 +202,7 @@ test.describe("sidebar (desktop)", () => {
 });
 test.describe("sidebar footer and sticky header (desktop)", () => {
   test("header stays at the top when the page scrolls", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
     await page.evaluate(() => {
       const filler = document.createElement("div");
       filler.style.height = "2000px";
@@ -162,7 +217,7 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
   test("when collapsed, the Page Container fills the viewport (1280px max)", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
     const container = page.getByRole("region", { name: "页面内容" });
 
     expect((await container.boundingBox())?.width).toBe(1200);
@@ -177,7 +232,7 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
   });
 
   test("header trigger is a 32px ghost icon button at the left edge", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const trigger = page.getByRole("button", { name: "切换侧边栏" });
     const style = await trigger.evaluate((el) => {
@@ -195,16 +250,15 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
     expect(style.background).toBe("rgba(0, 0, 0, 0)");
   });
 
-  test("header has no right-side controls (no Search, Notifications or Invite)", async ({
-    page,
-  }) => {
-    await page.goto("/");
+  test("header has no Search, Notifications or Invite controls", async ({ page }) => {
+    await gotoAuthenticated(page, "/");
 
     const header = page.getByRole("banner");
     for (const name of ["Search", "Notifications", "Invite"]) {
       await expect(header.getByRole("button", { name })).toHaveCount(0);
     }
-    // Only the 32px sidebar trigger remains in the header.
+    // Only the 32px sidebar trigger remains in the header on routes without
+    // the Project selector.
     const buttons = header.getByRole("button");
     await expect(buttons).toHaveCount(1);
     const box = (await buttons.first().boundingBox())!;
@@ -212,7 +266,7 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
   });
 
   test("no theme toggle exists anywhere (light only)", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const toggles = page.getByRole("button", { name: /theme|dark|light/i });
     await expect(toggles).toHaveCount(0);

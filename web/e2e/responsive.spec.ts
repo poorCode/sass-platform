@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
-import { isDesktop } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed } from "./helpers";
+
+const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员"];
 
 test.describe("desktop sidebar collapse", () => {
   test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop only");
@@ -7,7 +9,7 @@ test.describe("desktop sidebar collapse", () => {
   test("collapses off-canvas and restores, with the main column filling the viewport", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const sidebar = page.getByRole("complementary", { name: "侧边栏" });
     const trigger = page.getByRole("button", { name: "切换侧边栏" });
@@ -50,20 +52,18 @@ test.describe("md breakpoint (768px)", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 768, height: 900 });
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await expect(page.getByRole("complementary", { name: "侧边栏" })).toBeVisible();
     await expect(page.getByRole("button", { name: "切换侧边栏" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "打开导航" }),
-    ).toBeHidden();
+    await expect(page.getByRole("button", { name: "打开导航" })).toBeHidden();
   });
 
   test("at 767px the sidebar is hidden and the Open navigation button appears", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 767, height: 900 });
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await expect(page.getByRole("complementary", { name: "侧边栏" })).toBeHidden();
     await expect(page.getByRole("button", { name: "打开导航" })).toBeVisible();
@@ -77,20 +77,18 @@ test.describe("mobile navigation drawer", () => {
   test("sidebar is hidden and an Open navigation button appears in the header", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const sidebar = page.getByRole("complementary", { name: "侧边栏" });
     await expect(sidebar).toBeHidden();
-    await expect(
-      page.getByRole("button", { name: "切换侧边栏" }),
-    ).toBeHidden();
+    await expect(page.getByRole("button", { name: "切换侧边栏" })).toBeHidden();
 
     const openButton = page.getByRole("button", { name: "打开导航" });
     await expect(openButton).toBeVisible();
   });
 
   test("opens a 312px left sheet with a blurred backdrop", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await page.getByRole("button", { name: "打开导航" }).click();
 
@@ -102,12 +100,21 @@ test.describe("mobile navigation drawer", () => {
     expect(box?.width).toBe(312);
     expect(box?.height).toBe(844);
 
-    // The sheet carries the same Template User block and Route Config navigation.
-    await expect(dialog.getByText("用户", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("管理员", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("用", { exact: true })).toBeVisible();
-    const labels = await dialog.getByRole("link").allTextContents();
-    expect(labels.map((text) => text.replace(/\s+/g, ""))).toEqual(["概览"]);
+    // The sheet carries the same User Block (real seeded owner + org) and the
+    // Route Config navigation.
+    const seed = loadSeed();
+    await expect(dialog.getByText(seed.owner.email, { exact: true })).toBeVisible();
+    await expect(dialog.getByText("所有者", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(seed.org_name, { exact: true })).toBeVisible();
+    const labels = await dialog
+      .getByRole("navigation", { name: "主导航" })
+      .getByRole("link")
+      .allTextContents();
+    expect(labels.map((text) => text.replace(/\s+/g, ""))).toEqual(MAIN_NAV_LABELS);
+    // Footer group: 接入文档 link + 退出登录 action.
+    const account = dialog.getByRole("navigation", { name: "Account" });
+    await expect(account.getByRole("link", { name: "接入文档", exact: true })).toBeVisible();
+    await expect(account.getByRole("button", { name: "退出登录", exact: true })).toBeVisible();
 
     // Backdrop is blurred.
     // HeroUI Sheet's blurred backdrop has no public role; its slot is the only hook.
@@ -118,7 +125,7 @@ test.describe("mobile navigation drawer", () => {
   });
 
   test("closes when a nav row is activated", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await page.getByRole("button", { name: "打开导航" }).click();
     const dialog = page.getByRole("dialog", { name: "导航" });
@@ -137,7 +144,7 @@ test.describe("mobile navigation drawer", () => {
   });
 
   test("closes on outside click", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await page.getByRole("button", { name: "打开导航" }).click();
     const dialog = page.getByRole("dialog", { name: "导航" });
@@ -149,7 +156,7 @@ test.describe("mobile navigation drawer", () => {
   });
 
   test("closes on Escape", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     await page.getByRole("button", { name: "打开导航" }).click();
     const dialog = page.getByRole("dialog", { name: "导航" });
@@ -161,7 +168,7 @@ test.describe("mobile navigation drawer", () => {
   });
 
   test("header keeps the h1 and shows the mobile menu button", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const header = page.getByRole("banner");
     await expect(header.getByRole("heading", { level: 1 })).toHaveText("概览");
@@ -169,7 +176,7 @@ test.describe("mobile navigation drawer", () => {
   });
 
   test("page has no horizontal overflow on mobile", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
