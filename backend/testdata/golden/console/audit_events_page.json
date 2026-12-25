@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "event_id": "aev_01HZY4V7CQ3G8K5N2M9T1R6S5F",
+      "actor": "usr_01HZY4V7CQ3G8K5N2M9T1R6S5B",
+      "action": "project.created",
+      "target_type": "project",
+      "target_id": "prj_01HZY4V7CQ3G8K5N2M9T1R6S5G",
+      "before": {},
+      "after": {"name": "default", "status": "active"},
+      "ip": "203.0.113.10",
+      "user_agent": "Mozilla/5.0",
+      "created_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "next_cursor": "djE6YWV2XzAxSFpZ"
+}

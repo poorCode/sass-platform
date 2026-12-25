@@ -27,6 +27,11 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           goctl --version
 
+      - name: goctl api validate (contracts)
+        run: |
+          goctl api validate -api backend/console-api/console-api.api
+          goctl api validate -api backend/ops-api/ops-api.api
+
       - name: gofmt (fail if any file needs formatting)
         working-directory: backend
         run: |

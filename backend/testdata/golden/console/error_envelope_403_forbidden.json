@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "You do not have permission to perform this action.",
+    "type": "permission_error",
+    "param": null,
+    "code": "forbidden",
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B"
+  }
+}

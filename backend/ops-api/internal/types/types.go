@@ -3,6 +3,224 @@
 
 package types
 
+type AddPriceReq struct {
+	ID              string `path:"id"`
+	InputPrice      int64  `json:"input_price"`
+	OutputPrice     int64  `json:"output_price"`
+	CacheReadPrice  *int64 `json:"cache_read_price,optional"`
+	CacheWritePrice *int64 `json:"cache_write_price,optional"`
+	ReasoningPrice  *int64 `json:"reasoning_price,optional"`
+	EffectiveFrom   string `json:"effective_from" validate:"required"`
+}
+
+type CreateModelReq struct {
+	ModelName       string   `json:"model_name" validate:"required"`
+	Provider        string   `json:"provider" validate:"required"`
+	RouterModelID   string   `json:"router_model_id" validate:"required"`
+	Modalities      []string `json:"modalities" validate:"required"`
+	ContextWindow   int      `json:"context_window" validate:"required"`
+	MaxOutputTokens int      `json:"max_output_tokens" validate:"required"`
+}
+
+type CreateOrgReq struct {
+	Name       string `json:"name" validate:"required"`
+	OwnerEmail string `json:"owner_email" validate:"required,email"`
+}
+
+type ErrorField struct {
+	Message   string  `json:"message"`
+	Type      string  `json:"type"`
+	Param     *string `json:"param"`
+	Code      string  `json:"code"`
+	RequestID *string `json:"request_id"`
+}
+
+type ErrorResponse struct {
+	Error ErrorField `json:"error"`
+}
+
 type HealthResp struct {
 	Status string `json:"status"`
+}
+
+type LoginReq struct {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+type LoginResp struct {
+	User      OpsUserItem `json:"user"`
+	CSRFToken string      `json:"csrf_token"`
+}
+
+type ModelIDReq struct {
+	ID string `path:"id"`
+}
+
+type ModelItem struct {
+	ID              string           `json:"id"`
+	ModelName       string           `json:"model_name"`
+	Provider        string           `json:"provider"`
+	RouterModelID   string           `json:"router_model_id"`
+	Modalities      []string         `json:"modalities"`
+	ContextWindow   int              `json:"context_window"`
+	MaxOutputTokens int              `json:"max_output_tokens"`
+	Status          string           `json:"status"`
+	DeprecatedAt    *string          `json:"deprecated_at"`
+	Version         int64            `json:"version"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+	CurrentPrice    *ModelPriceItem  `json:"current_price,omitempty"`
+	Prices          []ModelPriceItem `json:"prices,omitempty"`
+}
+
+type ModelListQuery struct {
+	Status string `form:"status,optional"`
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type ModelListResp struct {
+	Items      []ModelItem `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+type ModelPriceItem struct {
+	ID              string  `json:"id"`
+	InputPrice      int64   `json:"input_price"`
+	OutputPrice     int64   `json:"output_price"`
+	CacheReadPrice  *int64  `json:"cache_read_price"`
+	CacheWritePrice *int64  `json:"cache_write_price"`
+	ReasoningPrice  *int64  `json:"reasoning_price"`
+	EffectiveFrom   string  `json:"effective_from"`
+	EffectiveTo     *string `json:"effective_to"`
+}
+
+type ModelPricesResp struct {
+	Items []ModelPriceItem `json:"items"`
+}
+
+type ModelStatusReq struct {
+	ID      string `path:"id"`
+	Status  string `json:"status" validate:"required"`
+	Version int64  `json:"version" validate:"required"`
+}
+
+type OpsOrgSummary struct {
+	OrgID   string `json:"org_id"`
+	OrgName string `json:"org_name"`
+	Role    string `json:"role"`
+	Status  string `json:"status"`
+}
+
+type OpsUserItem struct {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+type OrgCreatedResp struct {
+	Org        OrgItem `json:"org"`
+	InviteLink string  `json:"invite_link"`
+	Token      string  `json:"token"`
+}
+
+type OrgIDReq struct {
+	ID string `path:"id"`
+}
+
+type OrgItem struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	CreatedAt    string `json:"created_at"`
+	MemberCount  int64  `json:"member_count"`
+	ProjectCount int64  `json:"project_count"`
+}
+
+type OrgListQuery struct {
+	Status string `form:"status,optional"`
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type OrgListResp struct {
+	Items      []OrgItem `json:"items"`
+	NextCursor *string   `json:"next_cursor"`
+}
+
+type OrgProjectItem struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+type OrgProjectsResp struct {
+	Items []OrgProjectItem `json:"items"`
+}
+
+type PatchModelReq struct {
+	ID              string   `path:"id"`
+	Provider        string   `json:"provider,optional"`
+	RouterModelID   string   `json:"router_model_id,optional"`
+	Modalities      []string `json:"modalities,optional"`
+	ContextWindow   *int     `json:"context_window,optional"`
+	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
+	Version         int64    `json:"version" validate:"required"`
+	ModelName       *string  `json:"model_name,optional"`
+}
+
+type PatchQuotaReq struct {
+	ID                string `path:"id"`
+	RPM               int    `json:"rpm" validate:"required"`
+	TPM               int64  `json:"tpm" validate:"required"`
+	Concurrency       int    `json:"concurrency" validate:"required"`
+	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"required"`
+	ProjectVersion    int64  `json:"project_version" validate:"required"`
+}
+
+type ProjectIDReq struct {
+	ID string `path:"id"`
+}
+
+type QuotaResp struct {
+	RPM               int   `json:"rpm"`
+	TPM               int64 `json:"tpm"`
+	Concurrency       int   `json:"concurrency"`
+	MonthlyTokenQuota int64 `json:"monthly_token_quota"`
+	ProjectVersion    int64 `json:"project_version"`
+	PeakRequests30d   int64 `json:"peak_requests_30d"`
+	PeakTokens30d     int64 `json:"peak_tokens_30d"`
+}
+
+type ResetPasswordResp struct {
+	ResetLink string `json:"reset_link"`
+	Token     string `json:"token"`
+}
+
+type SessionResp struct {
+	User      OpsUserItem `json:"user"`
+	CSRFToken string      `json:"csrf_token"`
+}
+
+type StatusResp struct {
+	Status string `json:"status"`
+}
+
+type UserIDReq struct {
+	ID string `path:"id"`
+}
+
+type UserItem struct {
+	UserID      string          `json:"user_id"`
+	Email       string          `json:"email"`
+	Status      string          `json:"status"`
+	LastLoginAt *string         `json:"last_login_at"`
+	Orgs        []OpsOrgSummary `json:"orgs"`
+}
+
+type UserSearchQuery struct {
+	Email string `form:"email" validate:"required,email"`
 }

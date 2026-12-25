@@ -1,0 +1,9 @@
+{
+  "rpm": 600,
+  "tpm": 200000,
+  "concurrency": 50,
+  "monthly_token_quota": 10000000,
+  "project_version": 1,
+  "peak_requests_30d": 0,
+  "peak_tokens_30d": 0
+}

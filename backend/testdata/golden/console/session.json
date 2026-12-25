@@ -1,0 +1,7 @@
+{
+  "user": {"id": "usr_01HZY4V7CQ3G8K5N2M9T1R6S5B", "email": "owner@example.com", "status": "active"},
+  "current_org": {"id": "org_01HZY4V7CQ3G8K5N2M9T1R6S5C", "name": "Acme", "status": "active", "created_at": "2026-01-01T00:00:00Z"},
+  "role": "owner",
+  "csrf_token": "csrf_01HZY4V7CQ3G8K5N2M9T1R6S5D",
+  "orgs": [{"id": "org_01HZY4V7CQ3G8K5N2M9T1R6S5C", "name": "Acme", "role": "owner"}]
+}

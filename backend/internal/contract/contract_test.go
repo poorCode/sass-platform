@@ -1,0 +1,407 @@
+// Package contract loads the byte-level golden fixtures under
+// backend/testdata/golden and checks the .api contracts against the endpoint
+// tables in docs/api/console-api.md §2 and docs/architecture/ops-console.md
+// §4.2 (IMP-04 acceptance).
+//
+// The assertions here are intentionally structural (valid JSON, valid SSE
+// frames, valid error envelope, header/status lines); the behavioural
+// assertions for each endpoint are added by the tickets that implement them
+// (IMP-05..08, IMP-10, IMP-15).
+package contract_test
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+const (
+	goldenDir = "../../testdata/golden"
+	repoRoot  = "../../.."
+)
+
+// ---------------------------------------------------------------------------
+// Golden fixture loading
+// ---------------------------------------------------------------------------
+
+type fixture struct {
+	rel  string
+	body []byte
+}
+
+func loadDir(t *testing.T, sub string) []fixture {
+	t.Helper()
+	dir := filepath.Join(goldenDir, sub)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read golden dir %s: %v", dir, err)
+	}
+	var out []fixture
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			t.Fatalf("read fixture %s: %v", e.Name(), err)
+		}
+		out = append(out, fixture{rel: sub + "/" + e.Name(), body: b})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].rel < out[j].rel })
+	return out
+}
+
+func TestGolden_DirectoriesExistWithFixtures(t *testing.T) {
+	t.Parallel()
+	for _, sub := range []string{"v1", "console", "ops"} {
+		fs := loadDir(t, sub)
+		if len(fs) == 0 {
+			t.Errorf("golden dir %s has no fixtures", sub)
+		}
+	}
+}
+
+func TestGolden_V1FixturesCoverRequiredShapes(t *testing.T) {
+	t.Parallel()
+	fs := loadDir(t, "v1")
+	names := map[string]bool{}
+	for _, f := range fs {
+		names[filepath.Base(f.rel)] = true
+	}
+	for _, required := range []string{
+		"error_envelope_400.json",
+		"error_429_rate_limit.json",
+		"error_429_headers.txt",
+		"sse_stream.txt",
+		"sse_mid_error_frame.txt",
+		"models_list.json",
+		"chat_completion.json",
+	} {
+		if !names[required] {
+			t.Errorf("missing v1 golden fixture %s", required)
+		}
+	}
+}
+
+func TestGolden_JSONFixturesAreValidAndShaped(t *testing.T) {
+	t.Parallel()
+	envelopeKeys := []string{"message", "type", "param", "code", "request_id"}
+	for _, sub := range []string{"v1", "console", "ops"} {
+		for _, f := range loadDir(t, sub) {
+			if !strings.HasSuffix(f.rel, ".json") {
+				continue
+			}
+			t.Run(f.rel, func(t *testing.T) {
+				var v any
+				if err := json.Unmarshal(f.body, &v); err != nil {
+					t.Fatalf("invalid JSON: %v", err)
+				}
+				// Error envelope fixtures must carry every envelope field,
+				// including param and request_id even when null.
+				if strings.Contains(f.rel, "error_envelope") {
+					m, ok := v.(map[string]any)
+					if !ok {
+						t.Fatalf("error envelope is not an object")
+					}
+					errObj, ok := m["error"].(map[string]any)
+					if !ok {
+						t.Fatalf("missing top-level error object")
+					}
+					for _, k := range envelopeKeys {
+						if _, ok := errObj[k]; !ok {
+							t.Errorf("error envelope missing key %q", k)
+						}
+					}
+					// Non-secret fixtures never embed credential prefixes.
+					if strings.Contains(string(f.body), "Bearer ") || strings.Contains(string(f.body), "password") {
+						t.Errorf("fixture contains credential-like content")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestGolden_SSEFixturesAreWellFormed(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"v1/sse_stream.txt", "v1/sse_mid_error_frame.txt"} {
+		b, err := os.ReadFile(filepath.Join(goldenDir, name))
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		frames := 0
+		sawDone := false
+		sawError := false
+		sc := bufio.NewScanner(strings.NewReader(string(b)))
+		for sc.Scan() {
+			line := sc.Text()
+			if line == "" {
+				continue
+			}
+			if !strings.HasPrefix(line, "data: ") {
+				t.Fatalf("%s: SSE line %q is not a data-only frame (no event: field allowed)", name, line)
+			}
+			payload := strings.TrimPrefix(line, "data: ")
+			frames++
+			if payload == "[DONE]" {
+				sawDone = true
+				continue
+			}
+			var v map[string]any
+			if err := json.Unmarshal([]byte(payload), &v); err != nil {
+				t.Fatalf("%s: frame is not valid JSON: %v", name, err)
+			}
+			if _, ok := v["error"]; ok {
+				sawError = true
+			}
+		}
+		if err := sc.Err(); err != nil {
+			t.Fatalf("%s: scan: %v", name, err)
+		}
+		if frames == 0 {
+			t.Fatalf("%s: no frames", name)
+		}
+		if name == "v1/sse_stream.txt" && !sawDone {
+			t.Errorf("%s: missing data: [DONE] terminator", name)
+		}
+		if name == "v1/sse_mid_error_frame.txt" && (sawDone || !sawError) {
+			t.Errorf("%s: mid-stream error must be an error frame and must NOT end with [DONE]", name)
+		}
+	}
+}
+
+func TestGolden_429HeadersFixture(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join(goldenDir, "v1/error_429_headers.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	if !strings.HasPrefix(text, "HTTP/1.1 429 ") {
+		t.Fatalf("429 fixture does not start with the status line:\n%s", text)
+	}
+	for _, h := range []string{
+		"Retry-After: 12",
+		"retry-after-ms: 12345",
+		"x-should-retry: true",
+		"x-ratelimit-limit-requests: 600",
+		"x-ratelimit-remaining-requests: 0",
+		"x-ratelimit-reset-requests: 12s",
+		"Content-Type: application/json",
+	} {
+		if !strings.Contains(text, h+"\n") {
+			t.Errorf("429 fixture missing header line %q", h)
+		}
+	}
+}
+
+func TestGolden_ModelListShape(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join(goldenDir, "v1/models_list.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID      string `json:"id"`
+			Object  string `json:"object"`
+			Created int64  `json:"created"`
+			OwnedBy string `json:"owned_by"`
+		} `json:"data"`
+		FirstID string `json:"first_id"`
+		LastID  string `json:"last_id"`
+		HasMore *bool  `json:"has_more"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Object != "list" || len(v.Data) == 0 || v.HasMore == nil {
+		t.Fatalf("models list shape invalid: %+v", v)
+	}
+	for _, m := range v.Data {
+		if m.Object != "model" || m.ID == "" || m.OwnedBy == "" || m.Created == 0 {
+			t.Errorf("model entry invalid: %+v", m)
+		}
+	}
+	if v.FirstID != v.Data[0].ID || v.LastID != v.Data[len(v.Data)-1].ID {
+		t.Errorf("first_id/last_id = %q/%q do not match data", v.FirstID, v.LastID)
+	}
+}
+
+func TestGolden_PaginationFixturesCarryItemsAndNextCursor(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{
+		"console/keys_list_page.json",
+		"console/audit_events_page.json",
+		"ops/models_list_page.json",
+	} {
+		b, err := os.ReadFile(filepath.Join(goldenDir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]json.RawMessage
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := v["items"]; !ok {
+			t.Errorf("%s: missing items", name)
+		}
+		if _, ok := v["next_cursor"]; !ok {
+			t.Errorf("%s: missing next_cursor (must be present even when null)", name)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Endpoint parity: .api handlers vs docs tables
+// ---------------------------------------------------------------------------
+
+// docEndpoint is one (method, path) row parsed from a contract doc.
+type docEndpoint struct {
+	Method string
+	Path   string
+}
+
+// parseMarkdownEndpoints extracts `| METHOD | `/path` | ... |` rows from a
+// section of a doc. Paths are normalised to leading "/" and no trailing slash.
+func parseMarkdownEndpoints(t *testing.T, section string) []docEndpoint {
+	t.Helper()
+	rowRe := regexp.MustCompile("^\\|\\s*(GET|POST|PATCH|PUT|DELETE)\\s*\\|\\s*`([^`]+)`")
+	var out []docEndpoint
+	for _, line := range strings.Split(section, "\n") {
+		m := rowRe.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		out = append(out, docEndpoint{Method: m[1], Path: normalisePath(m[2])})
+	}
+	return out
+}
+
+func normalisePath(p string) string {
+	p = strings.TrimSpace(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	return strings.TrimSuffix(p, "/")
+}
+
+// parseAPIHandlers extracts (METHOD, prefix+path) pairs from a .api file.
+// It understands `prefix: /x`, `get|post|patch|put|delete /path` route lines,
+// and ignores the `@handler` line itself.
+func parseAPIHandlers(t *testing.T, path string) []docEndpoint {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var out []docEndpoint
+	prefix := ""
+	routeRe := regexp.MustCompile("^\\s*(get|post|patch|put|delete)\\s+(\\S+)")
+	prefixRe := regexp.MustCompile(`^\s*prefix:\s*(\S+)`)
+	for _, line := range strings.Split(string(b), "\n") {
+		if m := prefixRe.FindStringSubmatch(line); m != nil {
+			prefix = normalisePath(m[1])
+			continue
+		}
+		if m := routeRe.FindStringSubmatch(line); m != nil {
+			full := prefix + normalisePath(m[2])
+			out = append(out, docEndpoint{Method: strings.ToUpper(m[1]), Path: full})
+		}
+	}
+	return out
+}
+
+func endpointKey(e docEndpoint) string { return e.Method + " " + e.Path }
+
+// TestConsoleEndpoints_ParityWithDoc asserts the console-api .api contract
+// matches docs/api/console-api.md §2 one-to-one (health probes excluded).
+func TestConsoleEndpoints_ParityWithDoc(t *testing.T) {
+	t.Parallel()
+	docBytes, err := os.ReadFile(filepath.Join(repoRoot, "docs/api/console-api.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(docBytes)
+	start := strings.Index(doc, "## 2. 端点清单")
+	end := strings.Index(doc, "## 3. ")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatal("cannot locate §2 endpoint table in docs/api/console-api.md")
+	}
+	assertParity(t, "/console/api", parseMarkdownEndpoints(t, doc[start:end]),
+		parseAPIHandlers(t, filepath.Join(repoRoot, "backend/console-api/console-api.api")), 43)
+}
+
+// TestOpsEndpoints_ParityWithDoc asserts the ops-api .api contract matches
+// docs/architecture/ops-console.md §4.2 one-to-one (health probes excluded).
+func TestOpsEndpoints_ParityWithDoc(t *testing.T) {
+	t.Parallel()
+	docBytes, err := os.ReadFile(filepath.Join(repoRoot, "docs/architecture/ops-console.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(docBytes)
+	start := strings.Index(doc, "### 4.2 端点清单")
+	end := strings.Index(doc, "### 4.3")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatal("cannot locate §4.2 endpoint table in docs/architecture/ops-console.md")
+	}
+	assertParity(t, "/ops/api", parseMarkdownEndpoints(t, doc[start:end]),
+		parseAPIHandlers(t, filepath.Join(repoRoot, "backend/ops-api/ops-api.api")), 22)
+}
+
+// assertParity compares documented (prefix-relative) endpoints with the .api
+// routes, which carry the service prefix (docs list paths relative to it).
+func assertParity(t *testing.T, prefix string, doc, api []docEndpoint, wantCount int) {
+	t.Helper()
+	for i := range doc {
+		doc[i].Path = prefix + doc[i].Path
+	}
+	// Drop health probes from the .api side: not part of the documented API.
+	filtered := make([]docEndpoint, 0, len(api))
+	for _, e := range api {
+		if e.Path == "/healthz" || e.Path == "/readyz" {
+			continue
+		}
+		filtered = append(filtered, e)
+	}
+	if len(doc) != wantCount {
+		t.Errorf("doc has %d endpoints, want %d (update the doc parser or the count)", len(doc), wantCount)
+	}
+	if len(filtered) != wantCount {
+		t.Errorf(".api has %d non-health endpoints, want %d", len(filtered), wantCount)
+	}
+	docSet := map[string]bool{}
+	for _, e := range doc {
+		docSet[endpointKey(e)] = true
+	}
+	apiSet := map[string]bool{}
+	for _, e := range filtered {
+		apiSet[endpointKey(e)] = true
+	}
+	var missing, extra []string
+	for k := range docSet {
+		if !apiSet[k] {
+			missing = append(missing, k)
+		}
+	}
+	for k := range apiSet {
+		if !docSet[k] {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(extra)
+	if len(missing) > 0 {
+		t.Errorf("endpoints in doc but missing from .api: %v", missing)
+	}
+	if len(extra) > 0 {
+		t.Errorf("endpoints in .api but not in doc: %v", extra)
+	}
+}

@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "Rate limit exceeded for requests per minute",
+    "type": "rate_limit_error",
+    "param": null,
+    "code": "rate_limit_exceeded",
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B"
+  }
+}

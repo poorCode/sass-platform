@@ -51,8 +51,10 @@ migrate: compose-up
 build:
 	cd backend && go build ./...
 
-## lint: gofmt check + go vet + web lint
+## lint: gofmt check + go vet + goctl api validate + web lint
 lint:
 	@out="$$(cd backend && gofmt -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	cd backend && go vet ./...
+	goctl api validate -api backend/console-api/console-api.api
+	goctl api validate -api backend/ops-api/ops-api.api
 	cd web && pnpm lint

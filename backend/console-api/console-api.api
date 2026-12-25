@@ -1,7 +1,468 @@
 syntax = "v1"
 
-// Placeholder contract for the console control-plane service: liveness and
-// readiness probes. The full /console/api contract is authored in IMP-04.
+// Console control-plane API contract (/console/api).
+//
+// Source of truth: docs/api/console-api.md (§2 endpoints, §4 pagination,
+// §5 error codes, §9 audit) and ADR-0014/0015. Session-only auth; org_id is
+// derived from the session (not from URLs/params). Error envelope on every
+// non-2xx response: docs/api/v1-contract.md §5.1.
+//
+// IMP-04 defines the contract and generates handler/logic skeletons; the
+// behaviour is implemented in IMP-05..IMP-08.
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+// ErrorField is the error envelope payload (v1-contract §5.1).
+type ErrorField {
+	Message   string  `json:"message"`
+	Type      string  `json:"type"`
+	Param     *string `json:"param"`
+	Code      string  `json:"code"`
+	RequestID *string `json:"request_id"`
+}
+
+// ErrorResponse is the unified error envelope for every non-2xx response.
+type ErrorResponse {
+	Error ErrorField `json:"error"`
+}
+
+type StatusResp {
+	Status string `json:"status"`
+}
+
+// ListQuery is the cursor pagination query shared by list endpoints
+// (docs/api/console-api.md §4: limit default 50 max 100, opaque cursor).
+type ListQuery {
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// ---------------------------------------------------------------------------
+// Auth / session (docs/api/console-api.md §2.1)
+// ---------------------------------------------------------------------------
+type UserItem {
+	ID     string `json:"id"`
+	Email  string `json:"email"`
+	Status string `json:"status"`
+}
+
+type OrgSummary {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+type OrgItem {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+type LoginReq {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+type LoginResp {
+	User         UserItem     `json:"user"`
+	Orgs         []OrgSummary `json:"orgs"`
+	CurrentOrgID string       `json:"current_org_id"`
+	CSRFToken    string       `json:"csrf_token"`
+}
+
+type AcceptInviteReq {
+	Token    string `json:"token" validate:"required"`
+	Password string `json:"password,optional"`
+}
+
+type ChangePasswordReq {
+	CurrentPassword string `json:"current_password" validate:"required"`
+	NewPassword     string `json:"new_password" validate:"required"`
+}
+
+type ForgotPasswordReq {
+	Email string `json:"email" validate:"required,email"`
+}
+
+type ResetPasswordReq {
+	Token       string `json:"token" validate:"required"`
+	NewPassword string `json:"new_password" validate:"required"`
+}
+
+type SessionResp {
+	User       UserItem     `json:"user"`
+	CurrentOrg OrgItem      `json:"current_org"`
+	Role       string       `json:"role"`
+	CSRFToken  string       `json:"csrf_token"`
+	Orgs       []OrgSummary `json:"orgs"`
+}
+
+type SwitchOrgReq {
+	OrgID string `json:"org_id" validate:"required"`
+}
+
+type SwitchOrgResp {
+	CurrentOrgID string `json:"current_org_id"`
+	Role         string `json:"role"`
+}
+
+type ClientErrorReq {
+	Route     string `json:"route" validate:"required"`
+	Message   string `json:"message" validate:"required"`
+	Stack     string `json:"stack,optional"`
+	RequestID string `json:"request_id,optional"`
+	UserAgent string `json:"user_agent,optional"`
+}
+
+// ---------------------------------------------------------------------------
+// Organization / members / invitations (docs/api/console-api.md §2.2)
+// ---------------------------------------------------------------------------
+type PatchOrgReq {
+	Name string `json:"name" validate:"required"`
+}
+
+type MemberItem {
+	ID          string  `json:"id"`
+	UserID      string  `json:"user_id"`
+	Email       string  `json:"email"`
+	Role        string  `json:"role"`
+	Status      string  `json:"status"`
+	JoinedAt    string  `json:"joined_at"`
+	LastLoginAt *string `json:"last_login_at,omitempty"`
+}
+
+type MemberListResp {
+	Items      []MemberItem `json:"items"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+type PatchMemberReq {
+	ID   string `path:"id"`
+	Role string `json:"role" validate:"required"`
+}
+
+type MemberIDReq {
+	ID string `path:"id"`
+}
+
+type InvitationItem {
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`
+	ExpiresAt string `json:"expires_at"`
+	InvitedBy string `json:"invited_by"`
+	CreatedAt string `json:"created_at"`
+}
+
+type InvitationListResp {
+	Items      []InvitationItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type CreateInvitationReq {
+	Email string `json:"email" validate:"required,email"`
+	Role  string `json:"role" validate:"required"`
+}
+
+type InvitationCreatedResp {
+	Invitation InvitationItem `json:"invitation"`
+	InviteLink string         `json:"invite_link"`
+	Token      string         `json:"token"`
+}
+
+type InvitationIDReq {
+	ID string `path:"id"`
+}
+
+// ---------------------------------------------------------------------------
+// Projects (docs/api/console-api.md §2.3)
+// ---------------------------------------------------------------------------
+type ProjectItem {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	CreatedAt  string  `json:"created_at"`
+	UpdatedAt  string  `json:"updated_at"`
+	ArchivedAt *string `json:"archived_at"`
+}
+
+type ProjectListResp {
+	Items      []ProjectItem `json:"items"`
+	NextCursor *string       `json:"next_cursor"`
+}
+
+type CreateProjectReq {
+	Name string `json:"name" validate:"required"`
+}
+
+type ProjectIDReq {
+	ID string `path:"id"`
+}
+
+type PatchProjectReq {
+	ID   string `path:"id"`
+	Name string `json:"name" validate:"required"`
+}
+
+type DeleteProjectReq {
+	ID       string `path:"id"`
+	Password string `json:"password" validate:"required"`
+}
+
+// ---------------------------------------------------------------------------
+// API keys (docs/api/console-api.md §2.4)
+// ---------------------------------------------------------------------------
+type APIKeyItem {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Last4      string  `json:"last4"`
+	Status     string  `json:"status"`
+	ExpiresAt  *string `json:"expires_at"`
+	LastUsedAt *string `json:"last_used_at"`
+	CreatedBy  string  `json:"created_by"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+type APIKeyListResp {
+	Items      []APIKeyItem `json:"items"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+type ListKeysReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type CreateKeyReq {
+	ID        string  `path:"id"`
+	Name      string  `json:"name" validate:"required"`
+	ExpiresAt *string `json:"expires_at,optional"`
+}
+
+// APIKeySecretResp carries the plaintext secret; it is returned exactly once
+// on create and rotate (GLOSSARY.md API Key).
+type APIKeySecretResp {
+	Key    APIKeyItem `json:"key"`
+	Secret string     `json:"secret"`
+}
+
+type KeyIDReq {
+	ID string `path:"id"`
+}
+
+type PatchKeyReq {
+	ID   string `path:"id"`
+	Name string `json:"name" validate:"required"`
+}
+
+type KeyEventsReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// ---------------------------------------------------------------------------
+// Quota (docs/api/console-api.md §2.5)
+// ---------------------------------------------------------------------------
+type QuotaPeak {
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+}
+
+type QuotaResp {
+	RPM               int       `json:"rpm"`
+	TPM               int64     `json:"tpm"`
+	Concurrency       int       `json:"concurrency"`
+	MonthlyTokenQuota int64     `json:"monthly_token_quota"`
+	Peak30d           QuotaPeak `json:"peak_30d"`
+}
+
+// ---------------------------------------------------------------------------
+// Usage (docs/api/console-api.md §2.6)
+// ---------------------------------------------------------------------------
+type UsageQuery {
+	Granularity string `form:"granularity,optional"`
+	Project     string `form:"project,optional"`
+	Key         string `form:"key,optional"`
+	Model       string `form:"model,optional"`
+	From        string `form:"from,optional"`
+	To          string `form:"to,optional"`
+}
+
+type UsageBucket {
+	BucketStart         string `json:"bucket_start"`
+	ProjectID           string `json:"project_id"`
+	APIKeyID            string `json:"api_key_id"`
+	ModelID             string `json:"model_id"`
+	Requests            int64  `json:"requests"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	TotalTokens         int64  `json:"total_tokens"`
+	InterruptedRequests int64  `json:"interrupted_requests"`
+	EstimatedEvents     int64  `json:"estimated_events"`
+}
+
+type UsageResp {
+	Granularity string        `json:"granularity"`
+	Buckets     []UsageBucket `json:"buckets"`
+}
+
+type UsageSummaryQuery {
+	Range string `form:"range,optional"`
+}
+
+type UsageSeriesPoint {
+	BucketStart string  `json:"bucket_start"`
+	Requests    int64   `json:"requests"`
+	TotalTokens int64   `json:"total_tokens"`
+	ErrorRate   float64 `json:"error_rate"`
+}
+
+type UsageSummaryResp {
+	Requests     int64              `json:"requests"`
+	TotalTokens  int64              `json:"total_tokens"`
+	ErrorRate    float64            `json:"error_rate"`
+	AvgLatencyMs int64              `json:"avg_latency_ms"`
+	Series       []UsageSeriesPoint `json:"series"`
+}
+
+type CreateExportReq {
+	Granularity string `json:"granularity,optional"`
+	Project     string `json:"project,optional"`
+	Key         string `json:"key,optional"`
+	Model       string `json:"model,optional"`
+	From        string `json:"from" validate:"required"`
+	To          string `json:"to" validate:"required"`
+}
+
+type ExportJobResp {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	DownloadURL *string `json:"download_url"`
+	RowCount    *int64  `json:"row_count"`
+	Error       *string `json:"error"`
+	CreatedAt   string  `json:"created_at"`
+	CompletedAt *string `json:"completed_at"`
+}
+
+type ExportIDReq {
+	ID string `path:"id"`
+}
+
+// ---------------------------------------------------------------------------
+// Call records (docs/api/console-api.md §2.7)
+// ---------------------------------------------------------------------------
+type CallRecordsQuery {
+	Project   string `form:"project,optional"`
+	Key       string `form:"key,optional"`
+	Model     string `form:"model,optional"`
+	Status    string `form:"status,optional"`
+	ErrorCode string `form:"error_code,optional"`
+	RequestID string `form:"request_id,optional"`
+	From      string `form:"from,optional"`
+	To        string `form:"to,optional"`
+	Limit     int    `form:"limit,optional"`
+	Cursor    string `form:"cursor,optional"`
+	Sort      string `form:"sort,optional"`
+}
+
+type CallRecordItem {
+	RequestID     string                 `json:"request_id"`
+	ProjectID     string                 `json:"project_id"`
+	APIKeyID      string                 `json:"api_key_id"`
+	Endpoint      string                 `json:"endpoint"`
+	Stream        bool                   `json:"stream"`
+	Model         *string                `json:"model"`
+	HTTPStatus    int                    `json:"http_status"`
+	ErrorCode     *string                `json:"error_code"`
+	ErrorMessage  *string                `json:"error_message"`
+	LatencyMs     int                    `json:"latency_ms"`
+	TTFTMs        *int                   `json:"ttft_ms"`
+	Metered       bool                   `json:"metered"`
+	UsageNote     *string                `json:"usage_note"`
+	TokenSnapshot map[string]interface{} `json:"token_snapshot"`
+	UpstreamError map[string]interface{} `json:"upstream_error"`
+	RecordedAt    string                 `json:"recorded_at"`
+}
+
+type CallRecordListResp {
+	Items      []CallRecordItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type CallRecordDetailReq {
+	RequestID string `path:"request_id"`
+}
+
+type CallRecordDetailResp {
+	Record          CallRecordItem `json:"record"`
+	UsageEventFound bool           `json:"usage_event_found"`
+}
+
+// ---------------------------------------------------------------------------
+// Model catalog & audit (docs/api/console-api.md §2.8)
+// ---------------------------------------------------------------------------
+type ModelPriceItem {
+	InputPrice     int64   `json:"input_price"`
+	OutputPrice    int64   `json:"output_price"`
+	CacheReadPrice *int64  `json:"cache_read_price"`
+	EffectiveFrom  string  `json:"effective_from"`
+	EffectiveTo    *string `json:"effective_to"`
+}
+
+// ModelItem is the public catalog view; router_model_id is never exposed.
+type ModelItem {
+	ID              string         `json:"id"`
+	Provider        string         `json:"provider"`
+	Modalities      []string       `json:"modalities"`
+	ContextWindow   int            `json:"context_window"`
+	MaxOutputTokens int            `json:"max_output_tokens"`
+	Status          string         `json:"status"`
+	DeprecatedAt    *string        `json:"deprecated_at"`
+	Price           ModelPriceItem `json:"price"`
+	BillingUnit     string         `json:"billing_unit"`
+	Created         int64          `json:"created"`
+}
+
+type ModelListResp {
+	Items []ModelItem `json:"items"`
+}
+
+type AuditEventsQuery {
+	From   string `form:"from,optional"`
+	To     string `form:"to,optional"`
+	Actor  string `form:"actor,optional"`
+	Action string `form:"action,optional"`
+	Target string `form:"target,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type AuditEventItem {
+	EventID    string                 `json:"event_id"`
+	Actor      string                 `json:"actor"`
+	Action     string                 `json:"action"`
+	TargetType string                 `json:"target_type"`
+	TargetID   string                 `json:"target_id"`
+	Before     map[string]interface{} `json:"before"`
+	After      map[string]interface{} `json:"after"`
+	IP         string                 `json:"ip"`
+	UserAgent  string                 `json:"user_agent"`
+	CreatedAt  string                 `json:"created_at"`
+}
+
+type AuditEventListResp {
+	Items      []AuditEventItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+// ---------------------------------------------------------------------------
+// Health probes (not part of /console/api; no session required)
+// ---------------------------------------------------------------------------
 type HealthResp {
 	Status string `json:"status"`
 }
@@ -15,5 +476,191 @@ service console-api {
 
 	@handler readyz
 	get /readyz returns (HealthResp)
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+@server (
+	group:  auth
+	prefix: /console/api
+)
+service console-api {
+	@handler Login
+	post /auth/login (LoginReq) returns (LoginResp)
+
+	@handler Logout
+	post /auth/logout returns (StatusResp)
+
+	@handler AcceptInvite
+	post /auth/accept-invite (AcceptInviteReq) returns (SessionResp)
+
+	@handler ChangePassword
+	post /auth/change-password (ChangePasswordReq) returns (StatusResp)
+
+	@handler ForgotPassword
+	post /auth/forgot-password (ForgotPasswordReq) returns (StatusResp)
+
+	@handler ResetPassword
+	post /auth/reset-password (ResetPasswordReq) returns (StatusResp)
+
+	@handler Session
+	get /session returns (SessionResp)
+
+	@handler SwitchOrg
+	post /session/org (SwitchOrgReq) returns (SwitchOrgResp)
+
+	@handler ClientErrors
+	post /client-errors (ClientErrorReq) returns (StatusResp)
+}
+
+@server (
+	group:  org
+	prefix: /console/api
+)
+service console-api {
+	@handler GetOrg
+	get /org returns (OrgItem)
+
+	@handler PatchOrg
+	patch /org (PatchOrgReq) returns (OrgItem)
+
+	@handler ListMembers
+	get /members (ListQuery) returns (MemberListResp)
+
+	@handler PatchMember
+	patch /members/:id (PatchMemberReq) returns (MemberItem)
+
+	@handler RemoveMember
+	delete /members/:id (MemberIDReq) returns (StatusResp)
+
+	@handler LeaveOrg
+	post /members/leave returns (StatusResp)
+
+	@handler ListInvitations
+	get /invitations (ListQuery) returns (InvitationListResp)
+
+	@handler CreateInvitation
+	post /invitations (CreateInvitationReq) returns (InvitationCreatedResp)
+
+	@handler ResendInvitation
+	post /invitations/:id/resend (InvitationIDReq) returns (InvitationCreatedResp)
+
+	@handler RevokeInvitation
+	delete /invitations/:id (InvitationIDReq) returns (StatusResp)
+}
+
+@server (
+	group:  projects
+	prefix: /console/api
+)
+service console-api {
+	@handler ListProjects
+	get /projects (ListQuery) returns (ProjectListResp)
+
+	@handler CreateProject
+	post /projects (CreateProjectReq) returns (ProjectItem)
+
+	@handler GetProject
+	get /projects/:id (ProjectIDReq) returns (ProjectItem)
+
+	@handler PatchProject
+	patch /projects/:id (PatchProjectReq) returns (ProjectItem)
+
+	@handler ArchiveProject
+	post /projects/:id/archive (ProjectIDReq) returns (ProjectItem)
+
+	@handler UnarchiveProject
+	post /projects/:id/unarchive (ProjectIDReq) returns (ProjectItem)
+
+	@handler DeleteProject
+	delete /projects/:id (DeleteProjectReq) returns (StatusResp)
+}
+
+@server (
+	group:  keys
+	prefix: /console/api
+)
+service console-api {
+	@handler ListKeys
+	get /projects/:id/keys (ListKeysReq) returns (APIKeyListResp)
+
+	@handler CreateKey
+	post /projects/:id/keys (CreateKeyReq) returns (APIKeySecretResp)
+
+	@handler RenameKey
+	patch /keys/:id (PatchKeyReq) returns (APIKeyItem)
+
+	@handler DisableKey
+	post /keys/:id/disable (KeyIDReq) returns (APIKeyItem)
+
+	@handler EnableKey
+	post /keys/:id/enable (KeyIDReq) returns (APIKeyItem)
+
+	@handler RotateKey
+	post /keys/:id/rotate (KeyIDReq) returns (APIKeySecretResp)
+
+	@handler RevokeKey
+	delete /keys/:id (KeyIDReq) returns (StatusResp)
+
+	@handler KeyEvents
+	get /keys/:id/events (KeyEventsReq) returns (AuditEventListResp)
+}
+
+@server (
+	group:  quota
+	prefix: /console/api
+)
+service console-api {
+	@handler GetQuota
+	get /projects/:id/quota (ProjectIDReq) returns (QuotaResp)
+}
+
+@server (
+	group:  usage
+	prefix: /console/api
+)
+service console-api {
+	@handler GetUsage
+	get /usage (UsageQuery) returns (UsageResp)
+
+	@handler GetUsageSummary
+	get /usage/summary (UsageSummaryQuery) returns (UsageSummaryResp)
+
+	@handler CreateUsageExport
+	post /usage/exports (CreateExportReq) returns (ExportJobResp)
+
+	@handler GetUsageExport
+	get /usage/exports/:id (ExportIDReq) returns (ExportJobResp)
+}
+
+@server (
+	group:  callrecords
+	prefix: /console/api
+)
+service console-api {
+	@handler ListCallRecords
+	get /call-records (CallRecordsQuery) returns (CallRecordListResp)
+
+	@handler GetCallRecord
+	get /call-records/:request_id (CallRecordDetailReq) returns (CallRecordDetailResp)
+}
+
+@server (
+	group:  models
+	prefix: /console/api
+)
+service console-api {
+	@handler ListModels
+	get /models returns (ModelListResp)
+}
+
+@server (
+	group:  audit
+	prefix: /console/api
+)
+service console-api {
+	@handler ListAuditEvents
+	get /audit-events (AuditEventsQuery) returns (AuditEventListResp)
 }
 

@@ -4,8 +4,8 @@ Go module (Go 1.25.0 + `toolchain go1.26.12`, go-zero / goctl v1.11.0 — ADR-00
 
 ```
 backend/
-  console-api/    goctl (--style go_zero) placeholder for the control-plane API (/console/api)
-  ops-api/        goctl (--style go_zero) placeholder for the internal ops API (/ops/api)
+  console-api/    control-plane API (/console/api): 43-endpoint .api contract + goctl skeletons + API.md
+  ops-api/        internal ops API (/ops/api): 22-endpoint .api contract + goctl skeletons + API.md
   cmd/
     errorcatalog/ regenerate/verify the error catalog from docs/api/v1-contract.md §5.2
     fakerouter/   thin binary exposing internal/testutil/fakerouter scenarios
@@ -14,6 +14,7 @@ backend/
     apperror/     platform error type + unified JSON envelope + go-zero httpx handler
     audit/        audit writer: action whitelist, email masking, same-tx tenant/ops/dual write
     catalog/      configs/models.yaml loader + one-shot seed (writes ops_audit_events actor=system)
+    contract/     golden fixture loader + .api-vs-docs endpoint parity tests (IMP-04)
     clientinfo/   client IP (X-Forwarded-For leftmost valid / RemoteAddr) + UA truncation to 512 bytes
     clock/        Clock interface + System/Fake clocks for non-hot-path logic
     dbtest/       TEST_DATABASE_URL / TEST_REDIS_ADDR defaults + temp-database helpers for integration tests
@@ -29,6 +30,8 @@ backend/
     testutil/fakerouter/  shared fake Router scenarios (single source of truth)
     token/        API key (`sk-` + 43 base62) + token generation and SHA-256 hashing
   migrations/     embedded golang-migrate SQL migrations (up-only, forward compatible)
+  testdata/golden/   byte-level contract fixtures: v1/ (SSE, error envelope, 429 headers,
+                     /v1/models), console/ and ops/ (error envelopes, session, pagination, ...)
   docker-compose.test.yml   PostgreSQL 17 + Redis 7 for integration runs
 ```
 
@@ -93,9 +96,19 @@ Shared-library conventions (IMP-03):
 - Config: `json:",default=value"` / `conf.UseEnv()`; time comes from `clock.Clock`, IDs from `ids.Generator` (`reqid.New` is injectable for deterministic tests).
 - `audit.NewWriter(db)` writes tenant (`audit_events`), ops (`ops_audit_events`) or dual-write events; pass the business transaction via `WriteTenantTx`/`WriteOpsTx`/`WriteTenantAndOpsTx` so a failed audit insert rolls the change back.
 
-Regenerate a service after editing its `.api` contract:
+Contract workflow (IMP-04):
+
+- `console-api/console-api.api` (43 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
+  route/type contracts; `backend/internal/contract` checks they match
+  `docs/api/console-api.md` §2 and `docs/architecture/ops-console.md` §4.2 one-to-one, and
+  loads the golden fixtures under `backend/testdata/golden/`. Contract changes update the
+  doc, the `.api`, and the fixture first.
+- Regenerate after editing a `.api` contract (run from the repo root; goctl preserves existing
+  handler/logic files):
 
 ```sh
 goctl api validate -api backend/console-api/console-api.api
 goctl api go -api backend/console-api/console-api.api -dir backend/console-api --style go_zero
+goctl api validate -api backend/ops-api/ops-api.api
+goctl api go -api backend/ops-api/ops-api.api -dir backend/ops-api --style go_zero
 ```

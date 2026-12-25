@@ -1,0 +1,10 @@
+{
+  "object": "list",
+  "data": [
+    {"id": "gpt-x", "object": "model", "created": 1730000000, "owned_by": "openai"},
+    {"id": "embed-x", "object": "model", "created": 1730000001, "owned_by": "internal"}
+  ],
+  "first_id": "gpt-x",
+  "last_id": "embed-x",
+  "has_more": false
+}
