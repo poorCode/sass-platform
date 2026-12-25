@@ -1,0 +1,58 @@
+package config_test
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
+	"github.com/zeromicro/go-zero/core/conf"
+)
+
+// The shipped etc/gateway.yaml loads with conf.UseEnv, expanding the env
+// placeholders and applying the documented defaults for omitted fields.
+func TestLoadGatewayYAML(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:5432/db?sslmode=disable")
+	t.Setenv("REDIS_ADDR", "127.0.0.1:6379")
+	t.Setenv("ROUTER_ENDPOINTS", `["http://router-1:9000","http://router-2:9000"]`)
+	t.Setenv("X_PLATFORM_SERVICE_TOKEN", "svc-secret")
+
+	var c config.Config
+	path := filepath.Join("..", "..", "etc", "gateway.yaml")
+	if err := conf.Load(path, &c, conf.UseEnv()); err != nil {
+		t.Fatalf("Load %s: %v", path, err)
+	}
+	if c.Name != "gateway" || c.Port != 8080 {
+		t.Fatalf("name/port = %q/%d", c.Name, c.Port)
+	}
+	if c.DatabaseURL != "postgres://u:p@127.0.0.1:5432/db?sslmode=disable" {
+		t.Fatalf("DatabaseURL = %q", c.DatabaseURL)
+	}
+	if c.Redis.Host != "127.0.0.1:6379" || c.Redis.Type != "node" {
+		t.Fatalf("Redis = %+v", c.Redis)
+	}
+	if len(c.Router.Endpoints) != 2 || c.Router.Endpoints[0] != "http://router-1:9000" || c.Router.Endpoints[1] != "http://router-2:9000" {
+		t.Fatalf("Endpoints = %v", c.Router.Endpoints)
+	}
+	if c.Router.ServiceToken != "svc-secret" || c.Router.TokenHeader != "X-Platform-Service-Token" {
+		t.Fatalf("Router token config = %+v", c.Router)
+	}
+	if c.Router.ConnectTimeout.String() != "1s" || c.Router.NonStreamTimeout.String() != "5m0s" ||
+		c.Router.StreamFirstByteTimeout.String() != "1m0s" || c.Router.StreamIdleTimeout.String() != "2m0s" ||
+		c.Router.StreamTotalTimeout.String() != "30m0s" {
+		t.Fatalf("Router timeouts = %+v", c.Router)
+	}
+	if c.Auth.CacheTTL.String() != "1m0s" || c.Auth.NegativeTTL.String() != "5s" {
+		t.Fatalf("Auth = %+v", c.Auth)
+	}
+	if c.Metering.Stream != "metering:events" || c.Metering.MaxLen != 100000 {
+		t.Fatalf("Metering = %+v", c.Metering)
+	}
+	if c.Catalog.RefreshInterval.String() != "30s" || c.Catalog.VersionPollInterval.String() != "1s" {
+		t.Fatalf("Catalog = %+v", c.Catalog)
+	}
+	// The gateway disables go-zero native middlewares that conflict with raw
+	// body reads and long upstream calls.
+	if c.Middlewares.Timeout || c.Middlewares.MaxBytes || c.Middlewares.Breaker || c.Middlewares.Shedding || c.Middlewares.MaxConns {
+		t.Fatalf("native middlewares = %+v", c.Middlewares)
+	}
+}

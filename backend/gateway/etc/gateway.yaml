@@ -10,7 +10,8 @@ Auth:
   CacheTTL: 60s
   NegativeTTL: 5s
 Router:
-  Endpoints: "${ROUTER_ENDPOINTS}"
+  # ROUTER_ENDPOINTS is a JSON/YAML flow list, e.g. ["http://router:9000"].
+  Endpoints: ${ROUTER_ENDPOINTS}
   ServiceToken: "${X_PLATFORM_SERVICE_TOKEN}"
   TokenHeader: X-Platform-Service-Token
   ConnectTimeout: 1s
