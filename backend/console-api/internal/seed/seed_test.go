@@ -53,6 +53,25 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if res.ArchivedProject.Status != "archived" {
 		t.Fatalf("archived project = %+v", res.ArchivedProject)
 	}
+	if res.SecondProject.ID != "prj_e2e_"+suffix+"_second" || res.SecondProject.Status != "active" {
+		t.Fatalf("second project = %+v", res.SecondProject)
+	}
+	var activeInOrder []string
+	rows, err := db.Query(`SELECT id FROM projects WHERE org_id = $1 AND status = 'active' ORDER BY created_at ASC, id ASC`, res.OrgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		activeInOrder = append(activeInOrder, id)
+	}
+	_ = rows.Close()
+	if len(activeInOrder) != 2 || activeInOrder[0] != res.Project.ID || activeInOrder[1] != res.SecondProject.ID {
+		t.Fatalf("active projects in creation order = %v, want [%s %s]", activeInOrder, res.Project.ID, res.SecondProject.ID)
+	}
 	if res.APIKey.ID != "key_e2e_"+suffix+"_main" || !strings.HasPrefix(res.APIKey.Plaintext, "sk-") || len(res.APIKey.Plaintext) != 46 {
 		t.Fatalf("api key = %+v", res.APIKey)
 	}

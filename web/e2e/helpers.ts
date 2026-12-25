@@ -64,6 +64,7 @@ export type SeedResult = {
   reset_user: SeedIdentity;
   switcher: SeedIdentity;
   project: { id: string; name: string; status: string };
+  second_project: { id: string; name: string; status: string };
   archived_project: { id: string; name: string; status: string };
   api_key: { id: string; name: string; plaintext: string; last4: string };
   invitations: {

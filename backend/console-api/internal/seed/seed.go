@@ -148,6 +148,7 @@ type Result struct {
 	// default org for other specs.
 	Switcher        Identity          `json:"switcher"`
 	Project         ProjectResult     `json:"project"`
+	SecondProject   ProjectResult     `json:"second_project"`
 	ArchivedProject ProjectResult     `json:"archived_project"`
 	APIKey          APIKeyResult      `json:"api_key"`
 	Invitations     InvitationsResult `json:"invitations"`
@@ -255,6 +256,7 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		ResetUser:       Identity{ID: "usr_e2e_" + suffix + "_reset", Email: "reset-" + suffix + "@example.com", Password: pw, Role: "developer"},
 		Switcher:        Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
 		Project:         ProjectResult{ID: "prj_e2e_" + suffix + "_main", Name: "E2E 主项目 " + suffix, Status: "active"},
+		SecondProject:   ProjectResult{ID: "prj_e2e_" + suffix + "_second", Name: "E2E 第二项目 " + suffix, Status: "active"},
 		ArchivedProject: ProjectResult{ID: "prj_e2e_" + suffix + "_archived", Name: "E2E 归档项目 " + suffix, Status: "archived"},
 		LoginLockEmail:  "lock-" + suffix + "@example.com",
 		RequestIDs: []string{
@@ -511,21 +513,27 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		}
 	}
 
-	// Projects: active main + archived.
-	if err := exec(`INSERT INTO projects (id, org_id, name, status, archived_at) VALUES
-		($1, $2, $3, 'active', NULL),
-		($4, $2, $5, 'archived', $6)
+	// Projects: active main (created earliest), active second (created later,
+	// for the header Project selector) and an archived project.
+	if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at) VALUES
+		($1, $2, $3, 'active', $7, $7, NULL),
+		($4, $2, $5, 'active', $8, $8, NULL),
+		($6, $2, $9, 'archived', $10, $10, $10)
 		ON CONFLICT (id) DO NOTHING`,
 		res.Project.ID, res.OrgID, res.Project.Name,
-		res.ArchivedProject.ID, res.ArchivedProject.Name, now); err != nil {
+		res.SecondProject.ID, res.SecondProject.Name,
+		res.ArchivedProject.ID,
+		now.Add(-2*time.Hour), now.Add(-1*time.Hour),
+		res.ArchivedProject.Name, now); err != nil {
 		return err
 	}
 	// Quotas (defaults: RPM 600 / TPM 200000 / concurrency 50 / monthly 10M).
 	if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota) VALUES
 		($1, $2, 600, 200000, 50, 10000000),
-		($1, $3, 600, 200000, 50, 10000000)
+		($1, $3, 600, 200000, 50, 10000000),
+		($1, $4, 600, 200000, 50, 10000000)
 		ON CONFLICT (project_id) DO NOTHING`,
-		res.OrgID, res.Project.ID, res.ArchivedProject.ID); err != nil {
+		res.OrgID, res.Project.ID, res.SecondProject.ID, res.ArchivedProject.ID); err != nil {
 		return err
 	}
 

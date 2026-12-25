@@ -53,12 +53,20 @@ test.describe("shared shell", () => {
       await page.goto(path);
       const selector = page.getByRole("banner").locator("[data-slot='select-trigger']");
       await expect(selector, path).toBeVisible();
-      // When the projects endpoint is available (IMP-07) the selector defaults
-      // to the earliest created active project; while it is still a stub the
-      // selector renders its disabled "暂无项目" state.
-      const text = (await selector.innerText()).trim();
-      expect(text === seed.project.name || text.includes("暂无项目"), `${path}: ${text}`).toBe(true);
+      // The selector defaults to the earliest created active project of the
+      // Organization (console-ia §3) — the seeded main project.
+      await expect(selector, path).toContainText(seed.project.name);
     }
+    // Choosing the second active project writes ?project=<id> to the URL
+    // (the URL drives server-side fetching; console-ia §3).
+    await page.goto("/keys");
+    const selector = page.getByRole("banner").locator("[data-slot='select-trigger']");
+    await expect(selector).toContainText(seed.project.name);
+    await selector.click();
+    await page.getByRole("option", { name: seed.second_project.name }).click();
+    await expect(page).toHaveURL(new RegExp(`/keys\\?project=${seed.second_project.id}$`));
+    await expect(selector).toContainText(seed.second_project.name);
+
     await page.goto("/projects");
     await expect(page.getByRole("banner").locator("[data-slot='select-trigger']")).toHaveCount(0);
   });
