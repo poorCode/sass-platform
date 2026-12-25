@@ -34,6 +34,7 @@ func Init() {
 func New(c config.Config, db *sql.DB, rds *redis.Redis) *rest.Server {
 	Init()
 	obslog.ApplyLogConf(&c.Log, obslog.ServiceConsoleAPI)
+	obslog.DisableNativeRequestLogging(&c.RestConf)
 	server := rest.MustNewServer(c.RestConf)
 	ctx := svc.NewServiceContext(c, db, rds)
 	handler.RegisterHandlers(server, ctx)

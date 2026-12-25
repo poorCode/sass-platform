@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/usage/internal/config"
 	"github.com/poorCode/sass-platform/backend/usage/internal/server"
 	"github.com/zeromicro/go-zero/core/conf"
@@ -50,6 +51,8 @@ func main() {
 	}
 
 	proc := server.New(c, db, rds)
+	// JSON stdout logs scrubbed through redact.Scrub (T-OBS-02).
+	obslog.InstallWriter()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	proc.StartBackground(ctx)

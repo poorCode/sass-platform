@@ -30,6 +30,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/redact"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/rest"
 )
 
 // Service names used for the `service` log field.
@@ -82,6 +83,20 @@ func ApplyLogConf(conf *logx.LogConf, service string) {
 	conf.FieldKeys.LevelKey = "level"
 	conf.FieldKeys.CallerKey = "caller"
 	conf.FieldKeys.DurationKey = "duration"
+}
+
+// DisableNativeRequestLogging turns off go-zero's built-in http trace/log
+// middlewares and its own OTel telemetry agent: internal/otelx provides the
+// server span and internal/obslog provides the one-per-request JSON summary.
+// go-zero's native LogHandler logs non-JSON lines and dumps request bodies on
+// 5xx, which violates docs/operations/observability.md §2.
+func DisableNativeRequestLogging(restConf *rest.RestConf) {
+	if restConf == nil {
+		return
+	}
+	restConf.Middlewares.Log = false
+	restConf.Middlewares.Trace = false
+	restConf.Telemetry.Disabled = true
 }
 
 // AddServiceFields adds the `service` global field once per process per

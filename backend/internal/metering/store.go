@@ -7,6 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Observer receives metering signals for metrics/alerting (docs/operations/
@@ -188,6 +191,11 @@ func (w *PGWriter) writeTx(ctx context.Context, tx *sql.Tx, ev Event) (WriteResu
 		recAt = time.Now().UTC()
 	}
 
+	// Span: db.insert covers the idempotency-key + call_record + usage_event
+	// inserts of this event; aggregate wraps the incremental aggregate upsert.
+	ctx, insertSpan := otelx.StartSpan(ctx, "db.insert", trace.SpanKindInternal)
+	defer insertSpan.End()
+
 	// 1. Claim call_record_keys (idempotency registry, unpartitioned).
 	var crInserted int
 	err := tx.QueryRowContext(ctx,
@@ -233,9 +241,15 @@ func (w *PGWriter) writeTx(ctx context.Context, tx *sql.Tx, ev Event) (WriteResu
 				return res, err
 			}
 			// Incremental aggregates only when the event insert succeeded.
-			if err := incrementAggregates(ctx, tx, ue, evTime); err != nil {
+			actx, aggSpan := otelx.StartSpan(ctx, "aggregate", trace.SpanKindInternal)
+			err := incrementAggregates(actx, tx, ue, evTime)
+			if err != nil {
+				otelx.MarkFailed(actx, "aggregate_failed")
+				aggSpan.End()
+				otelx.MarkFailed(ctx, "db_insert_failed")
 				return res, err
 			}
+			aggSpan.End()
 		} else {
 			mismatch, err := usageEventDiffers(ctx, tx, *ue)
 			if err != nil {

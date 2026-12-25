@@ -38,6 +38,7 @@ func New(c config.Config, db *sql.DB, rds *redis.Redis) *rest.Server {
 func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *rest.Server {
 	Init()
 	obslog.ApplyLogConf(&c.Log, obslog.ServiceOpsAPI)
+	obslog.DisableNativeRequestLogging(&c.RestConf)
 	server := rest.MustNewServer(c.RestConf)
 	ctx := svc.NewServiceContextWithClock(c, db, rds, clk)
 	handler.RegisterHandlers(server, ctx)
