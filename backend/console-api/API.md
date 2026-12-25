@@ -15,7 +15,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (43 API endpoints + 2 health probes)
+## Endpoints (45 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -30,6 +30,8 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | session | GET | `/console/api/session` | `session.SessionHandler` | current user + org + role + CSRF token + orgs |
 | session | POST | `/console/api/session/org` | `session.SwitchOrgHandler` | switch current org (active Membership; audited) |
 | auth | POST | `/console/api/client-errors` | `auth.ClientErrorsHandler` | unauthenticated, rate-limited, whitelisted fields, not stored |
+| auth | GET | `/console/api/auth/invitations/:token` | `auth.GetInvitationPreviewHandler` | unauthenticated invite token preview (status/org/inviter/role/has_account) |
+| auth | GET | `/console/api/auth/reset-password/:token` | `auth.ValidateResetTokenHandler` | unauthenticated reset token validation `{valid}` (no token-state distinction) |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
 | org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor) |
