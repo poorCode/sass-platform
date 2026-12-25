@@ -205,6 +205,19 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 			return state.actualTokens()
 		case lc := <-lines:
 			if lc.err != nil {
+				// The read error may be the consequence of our own total
+				// timeout or the caller's cancellation rather than an
+				// upstream failure: classify those first.
+				if ctx.Err() != nil {
+					state.finishInterrupted(http.StatusOK, nil, "client cancelled")
+					return state.actualTokens()
+				}
+				if streamCtx.Err() != nil {
+					timeoutErr := apperror.NewV1("upstream_timeout", "")
+					state.sendErrorFrame(timeoutErr)
+					state.finishInterrupted(http.StatusOK, timeoutErr, "stream total timeout")
+					return state.actualTokens()
+				}
 				if frame.Len() > 0 {
 					// A final frame without its terminating blank line:
 					// flush it as received before classifying the close.

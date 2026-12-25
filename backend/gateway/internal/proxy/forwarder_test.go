@@ -480,8 +480,13 @@ func TestForward_RetryBeforeResponseOnly(t *testing.T) {
 	t.Run("first-byte timeout not retried", func(t *testing.T) {
 		t.Parallel()
 		var hits atomic.Int32
+		received := make(chan struct{}, 1)
 		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			hits.Add(1)
+			select {
+			case received <- struct{}{}:
+			default:
+			}
 			select {
 			case <-time.After(500 * time.Millisecond):
 			case <-r.Context().Done():
@@ -493,7 +498,7 @@ func TestForward_RetryBeforeResponseOnly(t *testing.T) {
 		}))
 		defer good.Close()
 		f := proxy.NewForwarder(config.RouterConf{
-			Endpoints: []string{slow.URL, good.URL}, StreamFirstByteTimeout: 100 * time.Millisecond,
+			Endpoints: []string{slow.URL, good.URL}, StreamFirstByteTimeout: 150 * time.Millisecond,
 			StreamTotalTimeout: 5 * time.Second, MaxRetries: 1, ConnectTimeout: 5 * time.Second,
 		}, nil)
 		_, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
@@ -502,8 +507,16 @@ func TestForward_RetryBeforeResponseOnly(t *testing.T) {
 		if appErr == nil || appErr.Status != 504 || appErr.Code != "upstream_timeout" {
 			t.Fatalf("err = %v", appErr)
 		}
+		select {
+		case <-received:
+		case <-time.After(2 * time.Second):
+			t.Fatal("slow instance never received the request")
+		}
+		// Give a (wrong) retry a moment to show up, then assert the healthy
+		// instance was never called.
+		time.Sleep(50 * time.Millisecond)
 		if hits.Load() != 1 {
-			t.Fatalf("hits = %d, want 1 (no retry after timeout)", hits.Load())
+			t.Fatalf("hits = %d, want 1 (no retry after first-byte timeout)", hits.Load())
 		}
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -309,7 +310,7 @@ func TestHTTP_StreamTotalTimeout(t *testing.T) {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-time.After(30 * time.Millisecond):
+			case <-time.After(15 * time.Millisecond):
 			}
 			_, _ = io.WriteString(w, `data: {"id":"c","choices":[{"delta":{"content":"x"}}]}`+"\n\n")
 			if fl != nil {
@@ -319,7 +320,7 @@ func TestHTTP_StreamTotalTimeout(t *testing.T) {
 	}))
 	defer ts.Close()
 	e := startFullServer(t, withRouter(ts.URL), func(c *config.Config, _ *fullEnv) {
-		c.Router.StreamTotalTimeout = 120 * time.Millisecond
+		c.Router.StreamTotalTimeout = 300 * time.Millisecond
 		c.Router.StreamIdleTimeout = 2 * time.Second
 		c.Router.StreamFirstByteTimeout = 2 * time.Second
 	})
@@ -395,4 +396,100 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// T-GW-02 (fakerouter scenario stream_ok_no_usage): a successful stream
+// without upstream usage still terminates with [DONE]; metering estimates
+// usage (estimated=true + usage_note) and status success.
+func TestHTTP_StreamOKNoUsageChunk(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{
+		Scenario: fakerouter.ScenarioStreamOKNoUsage, Chunks: []string{"", "Hello", " world"},
+	})
+	e := startFullServer(t, withRouter(routerURL))
+	resp := e.do(http.MethodPost, "/v1/chat/completions", streamChatBody("gpt-x", nil), authHeader(e.key))
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
+	}
+	frames := parseSSEFrames(t, body)
+	if frames[len(frames)-1] != "[DONE]" {
+		t.Fatalf("last frame = %q", frames[len(frames)-1])
+	}
+	ev := waitEvent(t, e, resp.Header.Get("x-request-id"))
+	if ev.UsageEvent == nil || ev.UsageEvent.Status != metering.StatusSuccess || !ev.UsageEvent.Estimated || ev.UsageEvent.TotalTokens <= 0 {
+		t.Fatalf("usage event = %+v", ev.UsageEvent)
+	}
+	if ev.CallRecord.UsageNote == nil || *ev.CallRecord.UsageNote != metering.NoteUsageMissingInterrupted {
+		t.Fatalf("usage note = %v", ev.CallRecord.UsageNote)
+	}
+	if ev.CallRecord.TTFTMs == nil {
+		t.Fatal("ttft_ms not recorded")
+	}
+}
+
+// T-GW-07 (fakerouter scenario hang_after_connect): the non-stream total
+// timeout maps to 504 upstream_timeout.
+func TestHTTP_NonStreamHangTimeout(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioHangAfterConnect})
+	e := startFullServer(t, withRouter(routerURL), func(c *config.Config, _ *fullEnv) {
+		c.Router.NonStreamTimeout = 150 * time.Millisecond
+	})
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	body := readBody(t, resp)
+	env := decodeErr(t, body).Error
+	if resp.StatusCode != http.StatusGatewayTimeout || env.Code != "upstream_timeout" {
+		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
+	}
+}
+
+// T-GW-07 (fakerouter scenario connection_refused): an in-process reset maps
+// to 502 upstream_error after the retry is exhausted.
+func TestHTTP_ConnectionResetMapsTo502(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioConnectionRefused})
+	e := startFullServer(t, withRouter(routerURL))
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	body := readBody(t, resp)
+	env := decodeErr(t, body).Error
+	if resp.StatusCode != http.StatusBadGateway || env.Code != "upstream_error" {
+		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
+	}
+}
+
+// T-GW-05: a stream that fails after the upstream response started (abrupt
+// close) is never retried on another instance.
+func TestHTTP_StreamAbruptCloseNotRetried(t *testing.T) {
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `data: {"id":"c","choices":[{"delta":{"content":"Hi"}}]}`+"\n\n")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if hj, ok := w.(http.Hijacker); ok {
+			if conn, _, err := hj.Hijack(); err == nil {
+				_ = conn.Close()
+			}
+		}
+	}))
+	defer ts.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(100)
+	}))
+	defer other.Close()
+	e := startFullServer(t, func(c *config.Config, _ *fullEnv) {
+		c.Router.Endpoints = []string{ts.URL, other.URL}
+	})
+	resp := e.do(http.MethodPost, "/v1/chat/completions", streamChatBody("gpt-x", nil), authHeader(e.key))
+	body := readBody(t, resp)
+	frames := parseSSEFrames(t, body)
+	var env errBody
+	decodeJSON(t, []byte(frames[len(frames)-1]), &env)
+	if env.Error.Code != "upstream_error" && env.Error.Code != "upstream_timeout" {
+		t.Fatalf("last frame = %s", frames[len(frames)-1])
+	}
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("hits = %d, want 1 (no retry after response started)", got)
+	}
 }
