@@ -1,7 +1,8 @@
 // Package tracing builds the W3C traceparent header forwarded to the Router
-// (docs/architecture/data-plane-gateway.md §5). It is a minimal seam until
-// OTel is wired (IMP-17), which will replace Traceparent with the OTel
-// propagator.
+// (docs/architecture/data-plane-gateway.md §5). Since IMP-17 the gateway
+// prefers the OTel propagator (internal/otelx.TraceparentFromContext) and
+// falls back to this package only when no OTel tracer provider is configured
+// (e.g. unit tests or tracing disabled).
 package tracing
 
 import (
