@@ -166,3 +166,29 @@ func TestBeforeAndEarlier_SkipsToday(t *testing.T) {
 		t.Fatalf("today's bucket was rebuilt (%d); it must be left to incremental aggregation", get(today))
 	}
 }
+
+// Day fails on a nil or closed database and BeforeAndEarlier clamps days < 1
+// to yesterday only.
+func TestRebuild_ErrorsAndClamping(t *testing.T) {
+	ctx := context.Background()
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	if _, err := rebuild.Day(ctx, nil, day); err == nil {
+		t.Fatal("Day(nil) succeeded")
+	}
+	db, _ := dbtest.TempDB(t)
+	_ = db.Close()
+	if _, err := rebuild.Day(ctx, db, day); err == nil {
+		t.Fatal("Day(closed db) succeeded")
+	}
+	if _, err := rebuild.BeforeAndEarlier(ctx, db, day, 0); err == nil {
+		t.Fatal("BeforeAndEarlier(closed db) succeeded")
+	}
+	db2, _ := dbtest.TempDB(t)
+	rep, err := rebuild.BeforeAndEarlier(ctx, db2, time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Days) != 1 || !rep.Days[0].Equal(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("clamped days = %v", rep.Days)
+	}
+}

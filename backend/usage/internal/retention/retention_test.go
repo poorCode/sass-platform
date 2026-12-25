@@ -228,3 +228,85 @@ func TestCleanup_IdempotentAndReport(t *testing.T) {
 		t.Fatalf("Now = %v, want %v", rep.Now, now)
 	}
 }
+
+// EnsureUpcomingMeteringPartitions provisions the current and next month
+// partitions for the three metering tables only (never audit tables), and is
+// idempotent.
+func TestEnsureUpcomingMeteringPartitions(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	now := time.Date(2035, 1, 15, 0, 0, 0, 0, time.UTC)
+	created, err := retention.EnsureUpcomingMeteringPartitions(ctx, db, now)
+	if err != nil {
+		t.Fatalf("EnsureUpcomingMeteringPartitions: %v", err)
+	}
+	if len(created) != 6 {
+		t.Fatalf("created = %v, want 6 (3 tables × 2 months)", created)
+	}
+	for _, p := range []struct{ parent, child string }{
+		{"usage_events", "usage_events_2035_01"}, {"usage_events", "usage_events_2035_02"},
+		{"call_records", "call_records_2035_01"}, {"call_records", "call_records_2035_02"},
+		{"usage_aggregates", "usage_aggregates_2035_01"}, {"usage_aggregates", "usage_aggregates_2035_02"},
+	} {
+		if !hasPartition(t, db, p.parent, p.child) {
+			t.Errorf("missing partition %s", p.child)
+		}
+	}
+	// Audit tables untouched.
+	if hasPartition(t, db, "audit_events", "audit_events_2035_01") || hasPartition(t, db, "ops_audit_events", "ops_audit_events_2035_01") {
+		t.Fatal("audit partitions created by metering partition task")
+	}
+	// Idempotent.
+	created, err = retention.EnsureUpcomingMeteringPartitions(ctx, db, now)
+	if err != nil || len(created) != 0 {
+		t.Fatalf("second call created = %v err = %v", created, err)
+	}
+}
+
+// The daily Cleanup reports row counts for the operational log and handles a
+// year-end / month boundary correctly.
+func TestCleanup_YearBoundaryAndReportCounts(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
+	// Usage partition for Nov 2023 ends Dec 2023, past the 24-month cutoff at
+	// Jan 2026 → dropped.
+	if _, err := partition.EnsureMonth(ctx, db, "usage_events", time.Date(2023, 11, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	// Call records Dec 2025 is 1 month old → kept.
+	if _, err := partition.EnsureMonth(ctx, db, "call_records", time.Date(2025, 12, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := retention.Cleanup(ctx, db, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.DroppedPartitions) != 1 || rep.DroppedPartitions[0].Name != "usage_events_2023_11" {
+		t.Fatalf("dropped = %+v", rep.DroppedPartitions)
+	}
+	if hasPartition(t, db, "call_records", "call_records_2025_12") == false {
+		t.Fatal("recent call_records partition dropped")
+	}
+	// Database error path returns an error (closed db).
+	_ = db.Close()
+	if _, err := retention.Cleanup(ctx, db, now); err == nil {
+		t.Fatal("Cleanup with closed db succeeded")
+	}
+	if _, err := retention.Cleanup(ctx, nil, now); err == nil {
+		t.Fatal("Cleanup with nil db succeeded")
+	}
+}
+
+// Cleanup fails fast on a nil/closed database and EnsureUpcomingMeteringPartitions
+// wraps partition errors.
+func TestCleanup_Errors(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	if _, err := retention.Cleanup(ctx, nil, now); err == nil {
+		t.Fatal("Cleanup(nil) succeeded")
+	}
+	if _, err := retention.EnsureUpcomingMeteringPartitions(ctx, nil, now); err == nil {
+		t.Fatal("EnsureUpcomingMeteringPartitions(nil) succeeded")
+	}
+}

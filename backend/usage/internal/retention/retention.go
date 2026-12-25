@@ -128,6 +128,9 @@ func deleteCount(ctx context.Context, db *sql.DB, query string, args ...any) (in
 // scheduled job runs this before its daily work so a month rollover never
 // hits a missing partition.
 func EnsureUpcomingMeteringPartitions(ctx context.Context, db *sql.DB, now time.Time) ([]string, error) {
+	if db == nil {
+		return nil, fmt.Errorf("retention: nil database")
+	}
 	now = now.UTC()
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	next := month.AddDate(0, 1, 0)

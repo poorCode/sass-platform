@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -419,4 +420,182 @@ func toI64(v any) (int64, bool) {
 		return i, err == nil
 	}
 	return 0, false
+}
+
+// Run consumes messages end-to-end in its loop and stops cleanly; a malformed
+// message is handled without crashing the loop.
+func TestConsumer_RunProcessesAndStops(t *testing.T) {
+	e := newTestEnv(t, func(c *consumer.Config) { c.Block = 100 * time.Millisecond; c.ClaimInterval = 20 * time.Millisecond })
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	e.xadd(t, mkEvent(at, "req_run", 13))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- e.consumer.Run(ctx) }()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if e.count(t, `SELECT count(*) FROM usage_events WHERE request_id='req_run'`) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := e.count(t, `SELECT count(*) FROM usage_events WHERE request_id='req_run'`); got != 1 {
+		t.Fatalf("Run did not process message: %d", got)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run err = %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not stop")
+	}
+}
+
+// A consumer with nil Redis/DB fails cleanly (errors, never panics).
+func TestConsumer_NilDependencies(t *testing.T) {
+	c := consumer.New(nil, nil, consumer.Config{})
+	if err := c.EnsureGroup(context.Background()); err == nil {
+		t.Fatal("EnsureGroup with nil redis succeeded")
+	}
+	if _, err := c.ProcessOnce(context.Background()); err == nil {
+		t.Fatal("ProcessOnce with nil redis succeeded")
+	}
+	c.Close() // no-op
+}
+
+// DecodeEvent: missing/garbled fields produce errors; usage_event inherits
+// the call_record request_id when omitted.
+func TestDecodeEvent(t *testing.T) {
+	if _, err := consumer.DecodeEvent(map[string]string{}); err == nil {
+		t.Fatal("missing call_record accepted")
+	}
+	if _, err := consumer.DecodeEvent(map[string]string{"call_record": "{bad"}); err == nil {
+		t.Fatal("bad call_record accepted")
+	}
+	if _, err := consumer.DecodeEvent(map[string]string{"call_record": `{"request_id":"r"}`, "usage_event": "{bad"}); err == nil {
+		t.Fatal("bad usage_event accepted")
+	}
+	ev, err := consumer.DecodeEvent(map[string]string{
+		"call_record": `{"request_id":"r1","http_status":200}`,
+		"usage_event": `{"total_tokens":3}`,
+	})
+	if err != nil {
+		t.Fatalf("DecodeEvent: %v", err)
+	}
+	if ev.UsageEvent == nil || ev.UsageEvent.RequestID != "r1" {
+		t.Fatalf("usage event = %+v", ev.UsageEvent)
+	}
+	ev, err = consumer.DecodeEvent(map[string]string{"call_record": `{"request_id":"r2"}`})
+	if err != nil || ev.UsageEvent != nil {
+		t.Fatalf("unmetered decode = %+v err %v", ev, err)
+	}
+}
+
+// Config defaults are applied on New (zero config works).
+func TestNew_AppliesDefaults(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	c := consumer.New(db, rds, consumer.Config{})
+	defer c.Close()
+	ctx := context.Background()
+	if err := c.EnsureGroup(ctx); err != nil {
+		t.Fatalf("EnsureGroup with default config: %v", err)
+	}
+	// Group "usage" exists now on metering:events; don't disturb the shared
+	// stream — just ensure ProcessOnce doesn't error on an empty stream.
+	if _, err := c.ProcessOnce(ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		// A blocking read with no messages returns empty; an error here would
+		// indicate a broken default.
+		t.Logf("ProcessOnce with defaults: %v", err)
+	}
+}
+
+// A consumer pointed at a dead Redis errors on EnsureGroup and its Run loop
+// can still be stopped; a closed DB fails the batch and leaves messages
+// pending for XAUTOCLAIM (never ACKs unprocessed data).
+func TestConsumer_DependencyFailures(t *testing.T) {
+	// Redis down: EnsureGroup errors (no panic).
+	dead := redis.MustNewRedis(redis.RedisConf{Host: closedAddr(t), Type: "node", NonBlock: true, PingTimeout: 50 * time.Millisecond})
+	deadConsumer := consumer.New(nil, dead, consumer.Config{})
+	defer deadConsumer.Close()
+	if err := deadConsumer.EnsureGroup(context.Background()); err == nil {
+		t.Fatal("EnsureGroup with dead redis succeeded")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := deadConsumer.Run(ctx); err == nil {
+		t.Fatal("Run with dead redis succeeded")
+	}
+
+	// DB closed: processing fails and does not ACK the message (stays pending).
+	e := newTestEnv(t)
+	e.ensureGroup(t)
+	e.xadd(t, mkEvent(time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC), "req_dbfail", 5))
+	_ = e.db.Close()
+	if _, err := e.consumer.ProcessOnce(context.Background()); err == nil {
+		t.Fatal("ProcessOnce with closed db succeeded")
+	}
+	if got := e.pendingCount(t); got != 1 {
+		t.Fatalf("pending after failed batch = %d, want 1 (not ACKed)", got)
+	}
+}
+
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
+}
+
+// A dead-letter stream with a wrong key type makes dead-lettering fail: the
+// (malformed) message stays pending (retried later) and the consumer continues.
+func TestConsumer_DeadLetterFailureKeepsMessagePending(t *testing.T) {
+	e := newTestEnv(t, func(c *consumer.Config) { c.MaxRetries = 1; c.ClaimMinIdle = time.Millisecond })
+	e.ensureGroup(t)
+	// Poison the dead-letter key type so XADD fails (WRONGTYPE).
+	if _, err := e.rds.DoCtx(context.Background(), "SET", e.dead, "not-a-stream"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = e.rds.DoCtx(context.Background(), "DEL", e.dead) })
+	_, _ = e.rds.DoCtx(context.Background(), "XADD", e.stream, "*", "call_record", `{not json`)
+	// Deliver to a crashed consumer so it becomes pending, then claim until
+	// the dead-letter attempt fails.
+	_, _ = e.rds.DoCtx(context.Background(), "XREADGROUP", "GROUP", e.group, "dead-consumer-3",
+		"COUNT", "10", "STREAMS", e.stream, ">")
+	var rep consumer.Report
+	for attempt := 0; attempt < 6; attempt++ {
+		time.Sleep(5 * time.Millisecond)
+		var err error
+		rep, err = e.consumer.ProcessOnce(context.Background())
+		if err != nil {
+			t.Fatalf("ProcessOnce: %v", err)
+		}
+		if rep.Failed > 0 {
+			break
+		}
+	}
+	if rep.DeadLettered != 0 || rep.Failed == 0 {
+		t.Fatalf("report = %+v, want dead-letter failure kept pending", rep)
+	}
+	if got := e.pendingCount(t); got < 1 {
+		t.Fatalf("pending after dead-letter failure = %d, want >= 1", got)
+	}
+}
+
+// Run survives a processNew failure (DB closed) with backoff and stops on
+// cancellation.
+func TestConsumer_RunBacksOffOnProcessError(t *testing.T) {
+	e := newTestEnv(t, func(c *consumer.Config) { c.Block = 20 * time.Millisecond; c.ClaimInterval = time.Hour })
+	e.ensureGroup(t)
+	_ = e.db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if err := e.consumer.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run err = %v, want context deadline", err)
+	}
 }

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"io"
@@ -116,4 +117,33 @@ func closedAddr(t *testing.T) string {
 	addr := l.Addr().String()
 	_ = l.Close()
 	return addr
+}
+
+// StartBackground runs the consumer + daily jobs (a group-creation loop and
+// daily run) and Stop shuts them down cleanly; with nil DB/Redis it is a
+// no-op.
+func TestProcess_StartBackgroundAndStop(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	port := freePort(t)
+	c := config.Config{
+		RestConf: rest.RestConf{
+			ServiceConf: service.ServiceConf{Name: "usage-bg", Log: logx.LogConf{Mode: "console", Level: "error"}},
+			Host:        "127.0.0.1", Port: port,
+		},
+		Consumer: config.ConsumerConf{Stream: "metering:bg:test-" + fmt.Sprint(port), DeadLetter: "metering:dead:bg", Group: "usage_bg", Block: 50 * time.Millisecond},
+		Jobs:     config.JobsConf{Interval: time.Hour, LookbackDays: 1},
+	}
+	p := server.New(c, db, rds)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.StartBackground(ctx)
+	time.Sleep(100 * time.Millisecond)
+	// Idempotent second call.
+	p.StartBackground(ctx)
+	cancel()
+	p.Stop()
+	// A process with nil dependencies is a no-op background (health only).
+	p2 := server.New(c, nil, nil)
+	p2.StartBackground(context.Background())
+	p2.Stop()
 }

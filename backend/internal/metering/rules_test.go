@@ -58,3 +58,17 @@ func TestBuildInterruptedUsage_PrefersUpstreamUsage(t *testing.T) {
 }
 
 func ptrStr(s string) *string { return &s }
+
+func TestBuildInterruptedUsage_NilEstimatorAndNilUsage(t *testing.T) {
+	// nil estimator still estimates via default estimator; empty outputs → 0.
+	got := metering.BuildInterruptedUsage(nil, "gpt-4o", nil, nil, nil)
+	if got.Status != metering.StatusInterrupted || !got.Estimated || got.TotalTokens != 0 {
+		t.Fatalf("nil estimator = %+v", got)
+	}
+	// Upstream usage with zero total is recomputed as input+output.
+	up := &metering.UsageEvent{InputTokens: 3, OutputTokens: 2}
+	got = metering.BuildInterruptedUsage(nil, "gpt-4o", nil, nil, up)
+	if got.TotalTokens != 5 || got.Status != metering.StatusInterrupted || got.Estimated {
+		t.Fatalf("upstream zero total = %+v", got)
+	}
+}

@@ -167,3 +167,77 @@ func TestExtractUpstreamError_EnvelopeWhitelistAndScrub(t *testing.T) {
 		t.Fatalf("nil extracted: %s", out)
 	}
 }
+
+// SanitizeUpstreamError handles numeric code, missing fields, UTF-8 truncation
+// boundaries and huge type/code values.
+func TestSanitizeUpstreamError_EdgeCases(t *testing.T) {
+	// Numeric code becomes its text.
+	out, changed := metering.SanitizeUpstreamError([]byte(`{"type":"t","code":429,"message":"m"}`))
+	if !changed {
+		t.Fatal("numeric code should count as changed (canonicalized)")
+	}
+	var m map[string]string
+	if err := json.Unmarshal(out, &m); err != nil || m["code"] != "429" {
+		t.Fatalf("numeric code = %s (%v)", out, err)
+	}
+	// Multi-byte message truncation stays valid UTF-8 and within 1KB.
+	big := strings.Repeat("中", 2000)
+	out, _ = metering.SanitizeUpstreamError([]byte(`{"type":"t","message":"` + big + `"}`))
+	if len(out) > 1024 {
+		t.Fatalf("len = %d", len(out))
+	}
+	if !json.Valid(out) {
+		t.Fatalf("invalid JSON after truncation")
+	}
+	var m2 map[string]string
+	_ = json.Unmarshal(out, &m2)
+	for _, r := range m2["message"] {
+		if r == '\uFFFD' {
+			t.Fatalf("truncation split a UTF-8 rune")
+		}
+	}
+	// type/code alone exceed 1KB: message dropped, then code/type dropped to
+	// fit.
+	huge := strings.Repeat("y", 2000)
+	out, _ = metering.SanitizeUpstreamError([]byte(`{"type":"` + huge + `","code":"c","message":"m"}`))
+	if len(out) > 1024 {
+		t.Fatalf("len = %d", len(out))
+	}
+	if !json.Valid(out) || string(out) != "{}" {
+		t.Fatalf("huge type = %s", out)
+	}
+	// Only message too long: shrinks message but keeps type/code.
+	out, _ = metering.SanitizeUpstreamError([]byte(`{"type":"t","code":"c","message":"` + huge + `"}`))
+	if len(out) > 1024 || !json.Valid(out) {
+		t.Fatalf("out len = %d valid=%v", len(out), json.Valid(out))
+	}
+	var m3 map[string]string
+	_ = json.Unmarshal(out, &m3)
+	if m3["type"] != "t" || m3["code"] != "c" {
+		t.Fatalf("type/code lost: %v", m3)
+	}
+	// Empty object → changed, "{}".
+	out, _ = metering.SanitizeUpstreamError([]byte(`{}`))
+	if string(out) != "{}" {
+		t.Fatalf("empty object = %s", out)
+	}
+	// Already-canonical whitelisted input is not changed.
+	out, changed = metering.SanitizeUpstreamError([]byte(`{"type":"t","code":"c","message":"m"}`))
+	if changed || string(out) != `{"type":"t","code":"c","message":"m"}` {
+		t.Fatalf("canonical = %s changed=%v", out, changed)
+	}
+}
+
+func TestSanitizeUpstreamError_TruncateSmallCaps(t *testing.T) {
+	// Direct edge of truncateBytes via a tiny message cap isn't exported; use
+	// a message that exactly fills the cap minus envelope.
+	msg := strings.Repeat("a", 1000)
+	out, _ := metering.SanitizeUpstreamError([]byte(`{"type":"t","code":"c","message":"` + msg + `"}`))
+	if len(out) > 1024 {
+		t.Fatalf("len = %d", len(out))
+	}
+	// Non-object JSON array → nil, changed.
+	if out, changed := metering.SanitizeUpstreamError([]byte(`[1,2]`)); out != nil || !changed {
+		t.Fatalf("array = %s %v", out, changed)
+	}
+}

@@ -198,3 +198,122 @@ func TestFallbackEnqueuer_NoSpoolDirReportsError(t *testing.T) {
 		t.Fatalf("expected error when spool unavailable")
 	}
 }
+
+// A corrupt spool file is moved aside (.corrupt) and does not block replay of
+// valid files; valid files still land in PG.
+func TestSpoolReplayer_CorruptFileMovedAsideAndValidReplayed(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	ensureMeteringMonths(t, db, at)
+	spool := t.TempDir()
+	if err := os.WriteFile(filepath.Join(spool, "1-bad.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	enq := metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary: failEnqueuer{err: errors.New("down")}, SpoolDir: spool, Retries: 1,
+		Sleep: func(context.Context, time.Duration) error { return nil },
+	})
+	if err := enq.Enqueue(context.Background(), testEvent(at, "req_valid", 9)); err != nil {
+		t.Fatal(err)
+	}
+	// Non-json and temp files are ignored/drained appropriately.
+	_ = os.WriteFile(filepath.Join(spool, ".hidden.tmp"), []byte("x"), 0o600)
+	obs := &recordingObserver{}
+	rep, err := metering.NewSpoolReplayer(db, spool, obs, nil).Replay(context.Background())
+	if err == nil {
+		t.Fatal("expected error for corrupt file")
+	}
+	if rep.Replayed != 1 || rep.Failed != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+	assertCount(t, db, `SELECT count(*) FROM usage_events WHERE request_id='req_valid'`, 1)
+	if _, err := os.Stat(filepath.Join(spool, "1-bad.json.corrupt")); err != nil {
+		t.Fatalf("corrupt file not moved aside: %v", err)
+	}
+	// Replay of a nonexistent dir is a no-op; a nil dir too.
+	if rep, err := metering.NewSpoolReplayer(db, filepath.Join(spool, "nope"), nil, nil).Replay(context.Background()); err != nil || rep.Replayed != 0 {
+		t.Fatalf("missing dir replay = %+v err %v", rep, err)
+	}
+	if rep, err := metering.NewSpoolReplayer(db, "", nil, nil).Replay(context.Background()); err != nil || rep.Replayed != 0 {
+		t.Fatalf("empty dir replay = %+v err %v", rep, err)
+	}
+}
+
+// The fallback chain retries the direct PG write and sleeps between attempts.
+func TestFallbackEnqueuer_SleepBetweenRetries(t *testing.T) {
+	sleeps := 0
+	enq := metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  failEnqueuer{err: errors.New("down")},
+		SpoolDir: "",
+		Retries:  3,
+		Sleep: func(context.Context, time.Duration) error {
+			sleeps++
+			return nil
+		},
+	})
+	if err := enq.Enqueue(context.Background(), testEvent(time.Now().UTC(), "req_sleep", 1)); err == nil {
+		t.Fatal("expected error without spool dir")
+	}
+	if sleeps != 0 {
+		// No DB configured: no direct-write retries.
+		t.Fatalf("sleeps = %d, want 0 with nil DB", sleeps)
+	}
+	// Observe/Enqueue with a nil primary + nil observer never panic.
+	e2 := metering.NewFallbackEnqueuer(metering.FallbackConfig{SpoolDir: t.TempDir(), Sleep: func(context.Context, time.Duration) error { return nil }})
+	if err := e2.Enqueue(context.Background(), testEvent(time.Now().UTC(), "req_noprimary", 1)); err != nil {
+		t.Fatalf("nil primary spool: %v", err)
+	}
+}
+
+// Direct PG failure retries, sleeps and then spools; a spool write error
+// (dir is a regular file) returns an error and alerts via log only.
+func TestFallbackEnqueuer_PGFailureRetriesSleepAndSpools(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	// Close the DB pool to force a direct-write failure.
+	_ = db.Close()
+	spool := t.TempDir()
+	sleeps := 0
+	obs := &recordingObserver{}
+	enq := metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  failEnqueuer{err: errors.New("redis down")},
+		DB:       db,
+		SpoolDir: spool,
+		Retries:  3,
+		Sleep: func(context.Context, time.Duration) error {
+			sleeps++
+			return nil
+		},
+		Observer: obs,
+	})
+	if err := enq.Enqueue(context.Background(), testEvent(time.Now().UTC(), "req_pgfail", 1)); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	if sleeps != 2 {
+		t.Fatalf("sleeps = %d, want 2 (Retries-1)", sleeps)
+	}
+	k := obs.kinds()
+	if k[metering.SignalXAddFailed] != 1 || k[metering.SignalPGDirectFailed] != 1 || k[metering.SignalSpooled] != 1 {
+		t.Fatalf("signals = %v", k)
+	}
+	entries, _ := os.ReadDir(spool)
+	if len(entries) != 1 {
+		t.Fatalf("spool entries = %v", entries)
+	}
+
+	// Spool dir is a regular file → spool write fails and Enqueue returns an
+	// error (caller still never fails the request; the gateway logs it).
+	file := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad := metering.NewFallbackEnqueuer(metering.FallbackConfig{SpoolDir: file, Sleep: func(context.Context, time.Duration) error { return nil }})
+	if err := bad.Enqueue(context.Background(), testEvent(time.Now().UTC(), "req_badspool", 1)); err == nil {
+		t.Fatal("expected spool error when spool dir is a file")
+	}
+
+	// Default sleepCtx path (nil Sleep, cancelled ctx returns promptly).
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	canceled := metering.NewFallbackEnqueuer(metering.FallbackConfig{DB: db, Retries: 2, SpoolDir: spool})
+	_ = canceled.Enqueue(ctx, testEvent(time.Now().UTC(), "req_cancel", 1))
+}

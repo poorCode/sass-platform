@@ -262,3 +262,77 @@ func TestAppendOnly_AppRoleCanInsertButNotUpdateOrDelete(t *testing.T) {
 		t.Fatal("trigger did not reject DELETE call_records")
 	}
 }
+
+// WriteBatch writes the whole batch in one transaction: one invalid event
+// rolls back the entire batch (the consumer redelivers via XAUTOCLAIM).
+func TestWriteBatch_AllOrNothing(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := metering.NewPGWriter()
+	good := testEvent(at, "req_good", 15)
+	bad := metering.Event{CallRecord: metering.CallRecord{RequestID: ""}}
+	if _, err := w.WriteBatch(context.Background(), db, []metering.Event{good, bad}); err == nil {
+		t.Fatal("WriteBatch accepted an event without request_id")
+	}
+	assertCount(t, db, `SELECT count(*) FROM usage_events`, 0)
+	assertCount(t, db, `SELECT count(*) FROM usage_event_keys`, 0)
+
+	res, err := w.WriteBatch(context.Background(), db, []metering.Event{good, testEvent(at, "req_good2", 5)})
+	if err != nil {
+		t.Fatalf("WriteBatch valid: %v", err)
+	}
+	if len(res) != 2 || !res[0].UsageEventInserted || !res[1].UsageEventInserted {
+		t.Fatalf("results = %+v", res)
+	}
+	assertCount(t, db, `SELECT count(*) FROM usage_events`, 2)
+	// Empty batch is a no-op; nil db errors.
+	if res, err := w.WriteBatch(context.Background(), db, nil); err != nil || res != nil {
+		t.Fatalf("empty batch = %v err %v", res, err)
+	}
+	if _, err := w.WriteBatch(context.Background(), nil, []metering.Event{good}); err == nil {
+		t.Fatal("WriteBatch nil db accepted")
+	}
+	if _, err := w.Write(context.Background(), nil, good); err == nil {
+		t.Fatal("Write nil db accepted")
+	}
+}
+
+// Write defaults recorded_at/event_time when zero and fills identity fields
+// from the call record; a nil UsageEvent is unmetered.
+func TestWrite_DefaultsAndIdentityFallback(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	now := time.Now().UTC()
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+		if _, err := partition.EnsureMonth(context.Background(), db, tb, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ev := metering.Event{
+		CallRecord: metering.CallRecord{
+			RequestID: "req_def", OrgID: "org_d", ProjectID: "prj_d", APIKeyID: "key_d",
+			Endpoint: "/v1/embeddings", HTTPStatus: 200, Metered: true,
+		},
+		UsageEvent: &metering.UsageEvent{
+			RequestID: "req_def", ModelID: "mdl_msgs", ModelName: "m", TotalTokens: 4,
+		},
+	}
+	// UsageEvent identity fields empty → inherited from CallRecord; times
+	// default to now.
+	if _, err := metering.NewPGWriter().Write(context.Background(), db, ev); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	var org, project, key, status string
+	if err := db.QueryRow(`SELECT org_id, project_id, api_key_id, status FROM usage_events WHERE request_id='req_def'`).Scan(&org, &project, &key, &status); err != nil {
+		t.Fatal(err)
+	}
+	if org != "org_d" || project != "prj_d" || key != "key_d" || status != metering.StatusSuccess {
+		t.Fatalf("inherited = %s %s %s %s", org, project, key, status)
+	}
+	// Metric counters: nil NoopObserver methods exist.
+	(&metering.NoopObserver{}).Observe(metering.Signal{Kind: metering.SignalDuplicate})
+}
