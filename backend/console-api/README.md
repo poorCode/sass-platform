@@ -42,10 +42,13 @@ go run . seed -database-url "$TEST_DATABASE_URL" -suffix e2e_local \
 
 It creates the database when missing, applies migrations, seeds the model
 catalog and writes deterministic Organization/Owner/Viewer/Project/API Key/
-call record/usage aggregate/invitation/reset-token fixtures for the suffix.
-Mutable one-time-token flows (invite accept, reset password) are seeded with
-one token per (viewport, retry) slot (`TokenSlots = 6`); re-running with the
-same suffix is idempotent.
+call record/usage aggregate/invitation/reset-token fixtures for the suffix,
+plus an ops backoffice account (`ops_users`, `ops_admin` in the seed result)
+for the `(ops)` E2E flows (IMP-16) and one tenant User per (viewport, retry)
+slot (`ops_users` in the seed result) for the ops disable/enable and
+password-reset specs. Mutable one-time-token flows (invite accept, reset
+password) are seeded with one token per (viewport, retry) slot
+(`TokenSlots = 18`); re-running with the same suffix is idempotent.
 
 Layout:
 

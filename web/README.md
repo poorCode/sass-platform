@@ -48,23 +48,44 @@ Run in `web/`: `pnpm install --frozen-lockfile`, `pnpm lint`,
 `pnpm exec next typegen && pnpm typecheck`, `pnpm test`, `pnpm build`,
 `pnpm test:e2e`.
 
-## E2E (real console-api + PostgreSQL + Redis)
+## Ops console `(ops)` (`/ops/*`, IMP-16)
+
+The minimal internal ops backoffice lives in `src/app/(ops)/ops/`
+(`docs/architecture/ops-console.md` §5, ADR-0020): its own layout (brand +
+primary nav + current ops user + logout, no tenant AppShell), Server Component
+fetching through `lib/opsSession.ts` (forwards cookies, generates
+`x-request-id`, 401 → redirect `/ops/login`), Client Component writes via
+`lib/opsApi.ts` (`X-CSRF-Token` from the ops session provider; 401 → redirect
+`/ops/login`), URL query driven filters/cursor pagination, Chinese only / light
+only. Pages: `/ops/login`, `/ops` (redirects to `/ops/models`), `/ops/models`,
+`/ops/models/new`, `/ops/models/[id]`, `/ops/orgs`, `/ops/orgs/[id]`,
+`/ops/users`. Pure helpers (status labels/tones, legal model transitions, form
+validation, error copy) are in `src/lib/opsModel.ts`; shared pieces in
+`src/components/ops/`.
+
+## E2E (real console-api + ops-api + PostgreSQL + Redis)
 
 `pnpm test:e2e` runs Playwright (desktop 1440×900 + mobile 390×844, Chromium)
-against the real `console-api` and the shared compose test stack
+against the real `console-api`, `ops-api` and the shared compose test stack
 (`backend/docker-compose.test.yml`, PG 15432 / Redis 16379 — it is started
 automatically if not reachable). Playwright's `webServer` starts two processes
 in order:
 
-1. `scripts/e2e-backend.mjs` — builds `backend/console-api` into `.e2e/`
-   when stale, seeds a dedicated `sass_platform_e2e_v1` database through the
-   test-only `console-api seed` subcommand (idempotent per run suffix; result
-   JSON in `web/.e2e/seed.json`), then starts the API on port `10000 +
-   PLAYWRIGHT_PORT` (or `E2E_CONSOLE_API_PORT`).
+1. `scripts/e2e-backend.mjs` — builds `backend/console-api` and
+   `backend/ops-api` into `.e2e/` when stale, seeds a dedicated E2E database
+   through the test-only `console-api seed` subcommand (idempotent per run
+   suffix; result JSON in `web/.e2e/seed.json`; includes the seeded ops admin
+   and per-(viewport, retry) ops target users/orgs/projects), then starts
+   console-api on port `10000 + PLAYWRIGHT_PORT` (or `E2E_CONSOLE_API_PORT`)
+   and ops-api on `10001 + PLAYWRIGHT_PORT` (or `E2E_OPS_API_PORT`) with
+   `SITE_ORIGIN` = the Next origin.
 2. `pnpm build && pnpm exec next start` on `PLAYWRIGHT_PORT` (default 3100)
-   with `CONSOLE_API_URL` pointing at the harness API.
+   with `CONSOLE_API_URL` and `OPS_API_URL` pointing at the harness APIs.
 
 For concurrent local runs use a separate port, e.g.
-`PLAYWRIGHT_PORT=3200 pnpm test:e2e` (the API port follows to 13200). Specs
-that consume one-time tokens (invite accept, password reset) pick per-(project,
-retry) slots from the seeded fixture. `make test-web-e2e` wraps the same run.
+`PLAYWRIGHT_PORT=3200 pnpm test:e2e` (the API ports follow to 13200/13201 and
+the E2E database becomes `sass_platform_e2e_3200`, so concurrent runs never
+share a database; the default port keeps `sass_platform_e2e_v1`). Specs that
+consume one-time tokens (invite accept, password reset, ops org creation) or
+mutate accounts pick per-(project, retry) slots from the seeded fixture.
+`make test-web-e2e` wraps the same run.

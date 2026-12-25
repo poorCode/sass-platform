@@ -9,8 +9,10 @@ import { defineConfig } from "@playwright/test";
  * `web/.e2e/seed.json` through the test-only `console-api seed` subcommand),
  * then Next.js is built and started with `CONSOLE_API_URL` pointing at it.
  * `PLAYWRIGHT_PORT` selects a non-default web port so concurrent local runs
- * do not clash; the API port is derived from it (10000 + port) unless
- * `E2E_CONSOLE_API_PORT` is set.
+ * do not clash; the API ports are derived from it (10000 + port for
+ * console-api, 10001 + port for ops-api) unless `E2E_CONSOLE_API_PORT` /
+ * `E2E_OPS_API_PORT` are set. The E2E database name is derived from the port
+ * too (sass_platform_e2e_<port>) so concurrent runs never share a database.
  */
 const PORT = Number(process.env.PLAYWRIGHT_PORT ?? 3100);
 const baseURL = `http://127.0.0.1:${PORT}`;
@@ -18,6 +20,10 @@ const CONSOLE_API_PORT = Number(
   process.env.E2E_CONSOLE_API_PORT ?? (process.env.PLAYWRIGHT_PORT ? 10000 + PORT : 8081),
 );
 const CONSOLE_API_URL = `http://127.0.0.1:${CONSOLE_API_PORT}`;
+const OPS_API_PORT = Number(
+  process.env.E2E_OPS_API_PORT ?? (process.env.PLAYWRIGHT_PORT ? 10001 + PORT : 8082),
+);
+const OPS_API_URL = `http://127.0.0.1:${OPS_API_PORT}`;
 const SEED_FILE = process.env.E2E_SEED_FILE ?? path.join(__dirname, ".e2e", "seed.json");
 
 export default defineConfig({
@@ -64,6 +70,7 @@ export default defineConfig({
       env: {
         PLAYWRIGHT_PORT: String(PORT),
         E2E_CONSOLE_API_PORT: String(CONSOLE_API_PORT),
+        E2E_OPS_API_PORT: String(OPS_API_PORT),
         E2E_SEED_FILE: SEED_FILE,
       },
     },
@@ -76,6 +83,7 @@ export default defineConfig({
       stderr: "pipe",
       env: {
         CONSOLE_API_URL,
+        OPS_API_URL,
       },
     },
   ],
