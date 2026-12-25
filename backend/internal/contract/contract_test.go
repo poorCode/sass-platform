@@ -16,9 +16,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/contract"
 )
 
@@ -560,6 +562,70 @@ func TestGolden_ConsoleProjectAndKeyCreatedShapes(t *testing.T) {
 		}
 		if env.Error.Code != code || env.Error.Message == "" || env.Error.Type == "" || env.Error.Param != nil {
 			t.Errorf("%s envelope = %+v, want code %q with null param", name, env.Error, code)
+		}
+	}
+}
+
+// IMP-08 golden: the console error-code table (docs/api/console-api.md §5) is
+// mirrored by testdata/golden/console/error_codes.json and the runtime
+// apperror mapping agrees row by row (status, type, code).
+func TestGolden_ConsoleErrorCodeTableMatchesDocAndApperror(t *testing.T) {
+	t.Parallel()
+	docBytes, err := os.ReadFile(filepath.Join(repoRoot, "docs/api/console-api.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := string(docBytes)
+	start := strings.Index(doc, "## 5. 错误码")
+	end := strings.Index(doc, "## 6. ")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatal("cannot locate §5 error table in docs/api/console-api.md")
+	}
+	rowRe := regexp.MustCompile("^\\|\\s*(\\d{3})\\s*\\|\\s*`([^`]+)`\\s*\\|\\s*`([^`]+)`\\s*\\|")
+	type row struct {
+		Status int
+		Type   string
+		Code   string
+	}
+	var want []row
+	for _, line := range strings.Split(doc[start:end], "\n") {
+		m := rowRe.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		st, _ := strconv.Atoi(m[1])
+		want = append(want, row{Status: st, Type: m[2], Code: m[3]})
+	}
+	if len(want) == 0 {
+		t.Fatal("no error rows parsed from docs/api/console-api.md §5")
+	}
+
+	raw, err := os.ReadFile(filepath.Join(goldenDir, "console/error_codes.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Codes []struct {
+			HTTPStatus  int    `json:"http_status"`
+			Type        string `json:"type"`
+			Code        string `json:"code"`
+			Description string `json:"description"`
+		} `json:"codes"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Codes) != len(want) {
+		t.Fatalf("golden error_codes has %d rows, doc table has %d", len(fixture.Codes), len(want))
+	}
+	for i, w := range want {
+		got := fixture.Codes[i]
+		if got.HTTPStatus != w.Status || got.Type != w.Type || got.Code != w.Code || got.Description == "" {
+			t.Errorf("golden row %d = %+v, want %+v", i, got, w)
+		}
+		e := apperror.New(w.Code, "")
+		if e.Status != w.Status || e.Type != w.Type || e.Code != w.Code {
+			t.Errorf("apperror.New(%q) = {%d %q %q}, want {%d %q %q}", w.Code, e.Status, e.Type, e.Code, w.Status, w.Type, w.Code)
 		}
 	}
 }
