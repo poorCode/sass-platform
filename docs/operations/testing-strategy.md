@@ -212,6 +212,7 @@ GitHub Actions（`ubuntu-latest`，仓库已启用 Actions）；两个必跑 job
 - Playwright 仅 Chromium；desktop 1440×900 与 mobile 390×844 两个 project（沿用模板 `playwright.config.ts`，`webServer` 换成本项目构建方式）。
 - 后端用**真实 `console-api` + PG/Redis**；测试专用 seed 命令（`console-api` 的 `seed` 子命令或 Compose 启动脚本，仅开发/测试环境、通过显式子命令/环境开关启用，永不进入生产默认行为）写入确定性的 Organization、Owner 用户、Project、API Key、调用记录、用量聚合。
 - 登录走真实登录表单；邀请走 seed 产生的邀请令牌；资源名带运行唯一后缀；写操作重的 spec 用 `test.describe.serial`，只读 spec 并行。
+- 落地（IMP-13）：`web/scripts/e2e-backend.mjs`（Playwright `webServer`）构建并启动 `console-api`，用测试专用子命令 `console-api seed`（`backend/console-api/internal/seed`，仅显式子命令可达）向专用 E2E 库 `sass_platform_e2e_v1` 写入确定性数据（结果 JSON `web/.e2e/seed.json`；一次性邀请/重置令牌按 viewport × retry 槽位预置）；`web.yml` 起 `backend/docker-compose.test.yml` 并安装 Go 后运行 `pnpm test:e2e`。
 - 网关端到端黑盒（真实 `gateway` 二进制 + 假 Router + PG/Redis）放在 Go 集成层，不进 Playwright。
 
 ## 7. 验收标准模板（实现票使用）

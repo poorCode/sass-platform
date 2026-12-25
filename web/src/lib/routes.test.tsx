@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { HomeIcon } from "@/components/icons";
+import {
+  BookIcon,
+  ChartIcon,
+  FolderIcon,
+  HomeIcon,
+  KeyIcon,
+  ListIcon,
+  LogOutIcon,
+  UsersIcon,
+} from "@/components/icons";
 import {
   DEFAULT_PAGE_TITLE,
   ROUTES,
+  documentTitleFor,
   getPageTitle,
   getRouteById,
   getRouteByHref,
@@ -11,19 +21,44 @@ import {
   type ActionRoute,
 } from "./routes";
 
-describe("Route Config default entries", () => {
-  it("declares Overview in the main group in order", () => {
+describe("Route Config entries (console-ia §2)", () => {
+  it("declares the six main routes in order with labels, titles, hrefs and icons", () => {
     const main = routesInGroup("main");
     expect(
       main.map(({ id, label, href, title, group }) => ({ id, label, href, title, group })),
-    ).toEqual([{ id: "overview", label: "概览", href: "/", title: "概览", group: "main" }]);
-    expect(main.map((route) => route.icon)).toEqual([HomeIcon]);
+    ).toEqual([
+      { id: "overview", label: "概览", href: "/", title: "概览", group: "main" },
+      { id: "keys", label: "API Key", href: "/keys", title: "API Key 管理", group: "main" },
+      { id: "usage", label: "用量", href: "/usage", title: "用量查询", group: "main" },
+      { id: "logs", label: "调用记录", href: "/logs", title: "调用记录", group: "main" },
+      { id: "projects", label: "项目", href: "/projects", title: "项目", group: "main" },
+      { id: "members", label: "成员", href: "/members", title: "成员与组织", group: "main" },
+    ]);
+    expect(main.map((route) => route.icon)).toEqual([
+      HomeIcon,
+      KeyIcon,
+      ChartIcon,
+      ListIcon,
+      FolderIcon,
+      UsersIcon,
+    ]);
   });
 
-  it("has an empty footer group by default (no Log out or dead links)", () => {
-    expect(routesInGroup("footer")).toEqual([]);
-    expect(ROUTES.filter((route) => route.group === "footer")).toEqual([]);
-    expect(ROUTES.some((route) => route.href === "/logout")).toBe(false);
+  it("declares the footer group: docs link followed by the logout action", () => {
+    const footer = routesInGroup("footer");
+    expect(footer.map(({ id, label, title, group }) => ({ id, label, title, group }))).toEqual([
+      { id: "docs", label: "接入文档", title: "接入文档与错误码", group: "footer" },
+      { id: "logout", label: "退出登录", title: "退出登录", group: "footer" },
+    ]);
+    expect(footer[0].icon).toBe(BookIcon);
+    expect(footer[0].href).toBe("/docs");
+    expect(footer[1].icon).toBe(LogOutIcon);
+    expect(footer[1].href).toBeUndefined();
+    expect(typeof (footer[1] as ActionRoute).onSelect).toBe("function");
+  });
+
+  it("has exactly eight entries", () => {
+    expect(ROUTES).toHaveLength(8);
   });
 });
 
@@ -43,8 +78,8 @@ describe("Route Config integrity", () => {
     }
   });
 
-  it("gives every main-group entry a path-style href and supports footer action items without an href", () => {
-    for (const route of ROUTES.filter((entry) => entry.group === "main")) {
+  it("gives every link route a path-style href and supports footer action items without an href", () => {
+    for (const route of ROUTES.filter((entry) => entry.href !== undefined)) {
       expect(route.href?.startsWith("/")).toBe(true);
     }
 
@@ -65,20 +100,45 @@ describe("Route Config integrity", () => {
 describe("route lookup", () => {
   it("looks up entries by id and by href", () => {
     expect(getRouteById("overview")?.label).toBe("概览");
+    expect(getRouteById("keys")?.title).toBe("API Key 管理");
     expect(getRouteById("missing")).toBeUndefined();
     expect(getRouteByHref("/")?.title).toBe("概览");
+    expect(getRouteByHref("/logs")?.label).toBe("调用记录");
     expect(getRouteByHref("/missing")).toBeUndefined();
+    expect(getRouteByHref("/docs")?.title).toBe("接入文档与错误码");
   });
 });
 
 describe("getPageTitle", () => {
-  it("maps / to Overview", () => {
+  it("maps every route href to its page title", () => {
     expect(getPageTitle("/")).toBe("概览");
+    expect(getPageTitle("/keys")).toBe("API Key 管理");
+    expect(getPageTitle("/usage")).toBe("用量查询");
+    expect(getPageTitle("/logs")).toBe("调用记录");
+    expect(getPageTitle("/projects")).toBe("项目");
+    expect(getPageTitle("/members")).toBe("成员与组织");
+    expect(getPageTitle("/docs")).toBe("接入文档与错误码");
+  });
+
+  it("matches nested paths under a route", () => {
+    expect(getPageTitle("/logs/some-request")).toBe("调用记录");
   });
 
   it("falls back to the default title for an unknown pathname", () => {
     expect(getPageTitle("/unknown")).toBe(DEFAULT_PAGE_TITLE);
     expect(DEFAULT_PAGE_TITLE).toBe("模型开放平台");
+  });
+});
+
+describe("documentTitleFor", () => {
+  it("applies the %s · 模型开放平台 document title template", () => {
+    expect(documentTitleFor("概览")).toBe("概览 · 模型开放平台");
+    expect(documentTitleFor("API Key 管理")).toBe("API Key 管理 · 模型开放平台");
+  });
+
+  it("returns the bare platform title when the page title is empty", () => {
+    expect(documentTitleFor("")).toBe("模型开放平台");
+    expect(documentTitleFor(undefined)).toBe("模型开放平台");
   });
 });
 
@@ -95,6 +155,7 @@ describe("isNavItemActive", () => {
     expect(isNavItemActive("/keys", "/keys/details/1")).toBe(true);
     expect(isNavItemActive("/keys", "/keys-archive")).toBe(false);
     expect(isNavItemActive("/keys", "/")).toBe(false);
+    expect(isNavItemActive("/logs", "/logs/detail")).toBe(true);
   });
 
   it("never marks an action item (no href) active", () => {
