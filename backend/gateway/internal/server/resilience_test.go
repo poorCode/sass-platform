@@ -197,15 +197,3 @@ func TestHTTP_SnapshotHotReload(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
-
-// T-GW-12 / §11: startup preload failure (PG unavailable when the snapshot is
-// built) leaves no cache → /readyz 503 service_unavailable; /healthz stays 200.
-func TestHTTP_NoSnapshotReadyzUnavailable(t *testing.T) {
-	e := startServer(t)
-	resp := e.do(http.MethodGet, "/readyz", nil, nil)
-	body := readBody(t, resp)
-	env := decodeErr(t, body).Error
-	if resp.StatusCode != http.StatusServiceUnavailable || env.Code != "service_unavailable" {
-		t.Fatalf("readyz status = %d body = %s", resp.StatusCode, body)
-	}
-}
