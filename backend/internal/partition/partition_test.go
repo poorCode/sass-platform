@@ -230,16 +230,16 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 		t.Fatalf("dropped %d partitions (%+v), want %d", len(dropped), dropped, len(wantDropped))
 	}
 	for _, d := range dropped {
-		w, ok := wantDropped[d.Partition]
+		w, ok := wantDropped[d.Name]
 		if !ok {
 			t.Errorf("unexpected partition dropped: %+v", d)
 			continue
 		}
 		if !d.From.Equal(w.from) || !d.To.Equal(w.to) {
-			t.Errorf("%s range = [%s, %s), want [%s, %s)", d.Partition, d.From, d.To, w.from, w.to)
+			t.Errorf("%s range = [%s, %s), want [%s, %s)", d.Name, d.From, d.To, w.from, w.to)
 		}
-		if !strings.HasPrefix(d.Partition, d.Table+"_") {
-			t.Errorf("dropped record Table=%q does not match Partition=%q", d.Table, d.Partition)
+		if !strings.HasPrefix(d.Name, d.Table+"_") {
+			t.Errorf("dropped record Table=%q does not match Partition=%q", d.Table, d.Name)
 		}
 	}
 
@@ -281,21 +281,143 @@ func TestMaintain_CreatesUpcomingAndDropsExpiredInOneRun(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	ctx := context.Background()
 
+	// A far-future now avoids colliding with partitions provisioned by the
+	// migration regardless of when the test runs.
 	oldMonth := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	if _, err := partition.EnsureMonth(ctx, db, "usage_events", oldMonth); err != nil {
 		t.Fatalf("seed old usage_events: %v", err)
 	}
-	// now is close to the migration-provisioned months so only the seeded
-	// 2020 partition is beyond retention.
-	now := time.Date(2027, 2, 15, 8, 0, 0, 0, time.UTC)
+	now := time.Date(2035, 5, 20, 8, 0, 0, 0, time.UTC)
 	res, err := partition.Maintain(ctx, db, now)
 	if err != nil {
 		t.Fatalf("Maintain: %v", err)
 	}
+	if res.Skipped {
+		t.Fatal("Maintain reported Skipped on an uncontended lock")
+	}
+
+	// Upcoming partitions for the month of now and the next month exist for
+	// every managed table; the result reports those it created.
+	for _, table := range partition.Tables() {
+		for _, suffix := range []string{"2035_05", "2035_06"} {
+			if !hasPartition(t, db, table, table+"_"+suffix) {
+				t.Errorf("Maintain did not ensure %s_%s", table, suffix)
+			}
+		}
+	}
 	if len(res.Created) != len(partition.Tables())*2 {
 		t.Errorf("Created = %v, want %d partitions", res.Created, len(partition.Tables())*2)
 	}
-	if len(res.Dropped) != 1 || res.Dropped[0].Partition != "usage_events_2020_01" {
-		t.Errorf("Dropped = %+v, want usage_events_2020_01", res.Dropped)
+
+	// The seeded old partition is dropped and reported.
+	foundOld := false
+	for _, d := range res.Dropped {
+		if d.Name == "usage_events_2020_01" {
+			foundOld = true
+		}
+	}
+	if !foundOld {
+		t.Errorf("Dropped = %+v, want usage_events_2020_01 among them", res.Dropped)
+	}
+}
+
+func TestMaintain_SkipsWhenAnotherReplicaHoldsTheLock(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, partition.MaintenanceLockKey); err != nil {
+		t.Fatalf("hold lock: %v", err)
+	}
+	defer func() {
+		_, _ = conn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, partition.MaintenanceLockKey)
+	}()
+
+	res, err := partition.Maintain(ctx, db, time.Date(2035, 5, 20, 8, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("Maintain: %v", err)
+	}
+	if !res.Skipped || len(res.Created) != 0 || len(res.Dropped) != 0 {
+		t.Fatalf("Maintain while lock held = %+v, want Skipped with no changes", res)
+	}
+}
+
+func TestMaintain_WarnsAboutPartitionsExpiringSoon(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+
+	// Pick a month far in the future and a now 3 days before its partition
+	// ends: the partition ends within ExpiryWarningWindow (7 days).
+	month := time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := partition.EnsureMonth(ctx, db, "audit_events", month); err != nil {
+		t.Fatalf("EnsureMonth: %v", err)
+	}
+	now := time.Date(2036, 1, 29, 0, 0, 0, 0, time.UTC) // 2036-02-01 - 3 days
+
+	expiring, err := partition.ExpiringSoon(ctx, db, now)
+	if err != nil {
+		t.Fatalf("ExpiringSoon: %v", err)
+	}
+	found := false
+	for _, p := range expiring {
+		if p.Name == "audit_events_2036_01" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ExpiringSoon = %+v, want audit_events_2036_01", expiring)
+	}
+}
+
+func TestDropExpired_PrunesDedupRegistryKeys(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+
+	oldMonth := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := partition.EnsureMonth(ctx, db, "usage_events", oldMonth); err != nil {
+		t.Fatalf("seed old usage_events: %v", err)
+	}
+	if _, err := partition.EnsureMonth(ctx, db, "call_records", oldMonth); err != nil {
+		t.Fatalf("seed old call_records: %v", err)
+	}
+	oldAt := oldMonth.AddDate(0, 0, 10)
+	if _, err := db.Exec(`INSERT INTO usage_event_keys (request_id, event_time) VALUES ('req_old_key', $1)`, oldAt); err != nil {
+		t.Fatalf("insert usage_event_keys: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO call_record_keys (request_id, recorded_at) VALUES ('req_old_key', $1)`, oldAt); err != nil {
+		t.Fatalf("insert call_record_keys: %v", err)
+	}
+	// A current-month key must survive the prune.
+	now := time.Date(2035, 5, 20, 8, 0, 0, 0, time.UTC)
+	if _, err := db.Exec(`INSERT INTO usage_event_keys (request_id, event_time) VALUES ('req_now_key', $1)`, now); err != nil {
+		t.Fatalf("insert current usage_event_keys: %v", err)
+	}
+
+	if _, err := partition.DropExpired(ctx, db, now); err != nil {
+		t.Fatalf("DropExpired: %v", err)
+	}
+	var oldKeys, nowKeys int
+	if err := db.QueryRow(`SELECT count(*) FROM usage_event_keys WHERE request_id = 'req_old_key'`).Scan(&oldKeys); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM usage_event_keys WHERE request_id = 'req_now_key'`).Scan(&nowKeys); err != nil {
+		t.Fatal(err)
+	}
+	var callKeys int
+	if err := db.QueryRow(`SELECT count(*) FROM call_record_keys WHERE request_id = 'req_old_key'`).Scan(&callKeys); err != nil {
+		t.Fatal(err)
+	}
+	if oldKeys != 0 || callKeys != 0 {
+		t.Errorf("expired dedup keys not pruned: usage_event_keys=%d call_record_keys=%d", oldKeys, callKeys)
+	}
+	if nowKeys != 1 {
+		t.Errorf("current dedup key pruned: usage_event_keys=%d, want 1", nowKeys)
 	}
 }

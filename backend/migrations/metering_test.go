@@ -142,3 +142,78 @@ func TestMetering_DetailTablesAreAppendOnlyButAggregatesAreMutable(t *testing.T)
 		assertPgError(t, err, "42501", "permission denied")
 	}
 }
+
+// T-MT-02 contract (metering-model §5): request_id is the idempotency key and
+// the consumer dedups with `INSERT ... ON CONFLICT (request_id) DO NOTHING`.
+// PostgreSQL requires the partition key in every unique constraint of a
+// partitioned table, so request_id uniqueness lives in the small unpartitioned
+// registry tables usage_event_keys / call_record_keys, while the detail
+// tables are keyed by (request_id, <time column>).
+func TestMetering_RequestIDIdempotencyKeysAreGloballyUnique(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+
+	// The documented consumer statement must be valid SQL on the public schema.
+	insert := func(reqID, table string) (int64, error) {
+		var res sql.Result
+		var err error
+		switch table {
+		case "usage_event_keys":
+			res, err = db.Exec(`INSERT INTO usage_event_keys (request_id, event_time)
+				VALUES ($1, '2026-12-05 00:00:00+00') ON CONFLICT (request_id) DO NOTHING`, reqID)
+		case "call_record_keys":
+			res, err = db.Exec(`INSERT INTO call_record_keys (request_id, recorded_at)
+				VALUES ($1, '2026-12-05 00:00:00+00') ON CONFLICT (request_id) DO NOTHING`, reqID)
+		}
+		if err != nil {
+			return 0, err
+		}
+		return res.RowsAffected()
+	}
+
+	for _, table := range []string{"usage_event_keys", "call_record_keys"} {
+		// First delivery inserts; the redelivery (same request_id, potentially
+		// with a different time) is rejected by the request_id primary key.
+		n, err := insert("req_same", table)
+		if err != nil {
+			t.Fatalf("%s first insert: %v", table, err)
+		}
+		if n != 1 {
+			t.Fatalf("%s first insert affected %d rows, want 1", table, n)
+		}
+		n, err = insert("req_same", table)
+		if err != nil {
+			t.Fatalf("%s duplicate insert: %v", table, err)
+		}
+		if n != 0 {
+			t.Fatalf("%s duplicate insert affected %d rows, want 0", table, n)
+		}
+		var count int
+		if err := db.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE request_id = 'req_same'`).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("%s holds %d rows for req_same, want 1", table, count)
+		}
+	}
+
+	// The detail tables keep a composite primary key and accept the detail
+	// insert with ON CONFLICT DO NOTHING for normal redelivery (same time).
+	mustExec(t, db, `INSERT INTO usage_events
+		(request_id, org_id, project_id, api_key_id, model_id, model_name,
+		 input_tokens, output_tokens, cache_read_tokens, total_tokens, estimated, status, event_time)
+		VALUES ('req_same', 'org_x', 'prj_x', 'key_x', 'mdl_1', 'gpt-x', 1, 1, 0, 2, false, 'success', '2026-12-05 00:00:00+00')
+		ON CONFLICT DO NOTHING`)
+	mustExec(t, db, `INSERT INTO usage_events
+		(request_id, org_id, project_id, api_key_id, model_id, model_name,
+		 input_tokens, output_tokens, cache_read_tokens, total_tokens, estimated, status, event_time)
+		VALUES ('req_same', 'org_x', 'prj_x', 'key_x', 'mdl_1', 'gpt-x', 1, 1, 0, 2, false, 'success', '2026-12-05 00:00:00+00')
+		ON CONFLICT DO NOTHING`)
+	var detailCount int
+	if err := db.QueryRow(`SELECT count(*) FROM usage_events WHERE request_id = 'req_same'`).Scan(&detailCount); err != nil {
+		t.Fatal(err)
+	}
+	if detailCount != 1 {
+		t.Fatalf("usage_events holds %d rows for redelivered req_same, want 1", detailCount)
+	}
+}

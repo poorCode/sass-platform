@@ -120,12 +120,13 @@ func TestAuditTables_AppendOnlyPrivilegesAndTrigger(t *testing.T) {
 		{"delete ops_audit_events", `DELETE FROM ops_audit_events WHERE event_id = 'oae_1'`},
 		{"truncate ops_audit_events", `TRUNCATE ops_audit_events`},
 	} {
-		err := asRole(t, db, "sass_app", func(tx *sql.Tx) error {
-			_, err := tx.Exec(stmt.sql)
-			return err
+		t.Run(stmt.name, func(t *testing.T) {
+			err := asRole(t, db, "sass_app", func(tx *sql.Tx) error {
+				_, err := tx.Exec(stmt.sql)
+				return err
+			})
+			assertPgError(t, err, "42501", "permission denied")
 		})
-		assertPgError(t, err, "42501", "permission denied")
-		_ = stmt.name
 	}
 
 	// The BEFORE UPDATE OR DELETE trigger raises even for the owner role

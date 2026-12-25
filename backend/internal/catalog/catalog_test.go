@@ -78,21 +78,16 @@ func TestSeed_ImportsCatalogAndWritesSystemAuditEvents(t *testing.T) {
 		t.Fatalf("query prices: %v", err)
 	}
 	defer rows.Close()
-	var prices []struct {
+	type priceRow struct {
 		id        string
 		from      time.Time
 		to        *time.Time
 		in, out   int64
 		cacheRead *int64
 	}
+	var prices []priceRow
 	for rows.Next() {
-		var p struct {
-			id        string
-			from      time.Time
-			to        *time.Time
-			in, out   int64
-			cacheRead *int64
-		}
+		var p priceRow
 		if err := rows.Scan(&p.id, &p.from, &p.to, &p.in, &p.out, &p.cacheRead); err != nil {
 			t.Fatal(err)
 		}

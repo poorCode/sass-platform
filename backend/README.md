@@ -49,9 +49,20 @@ Schema notes for later tickets:
   trigger that raises `append-only table` (cloned onto every partition), plus a `BEFORE TRUNCATE`
   guard on the parent. `usage_aggregates` stays read/write for incremental upserts and daily
   rebuilds.
+- Idempotency: a partitioned table cannot have a global `UNIQUE(request_id)`, so the consumer's
+  `INSERT ... ON CONFLICT (request_id) DO NOTHING` claims the id in the small unpartitioned
+  registry tables `usage_event_keys` / `call_record_keys` (see `docs/data/metering-model.md` §5);
+  the detail tables are keyed by `(request_id, <time column>)`. The same applies to
+  `(event_id, created_at)` on the audit tables.
+- Database roles: `sass_app` is the NOLOGIN application role with the restricted grants above;
+  services connect with a login role that is a member of `sass_app` (in local/test the Compose
+  user `sass` is granted `sass_app`, so `SET LOCAL ROLE sass_app` works in tests). Migrations and
+  the `partition` job must run as the schema owner / migration role (it needs `CREATE TABLE` and
+  `DROP TABLE` on the partitioned parents). The `btree_gist` extension is required for the price
+  interval exclusion constraint.
 - Test helpers that need an isolated database use `dbtest.TempDB(t)` (creates a throwaway database
-  on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.OpenMain(t)`
-  migrates the shared test database once per process.
+  on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.NewTempDB(t)` opens
+  an empty throwaway database when a test exercises the migration itself.
 
 Regenerate a service after editing its `.api` contract:
 

@@ -3,10 +3,33 @@
 -- tenant metadata: no FKs to tenant rows), ADR-0005 (monthly partitions,
 -- expired partitions DROP), docs/operations/testing-strategy.md §3.3.
 --
--- PostgreSQL requires the partition key in every unique constraint on a
--- partitioned table, so the idempotency primary keys are
--- (request_id, <time column>); a duplicate delivery of the same event carries
--- the same event_time and is rejected by ON CONFLICT DO NOTHING.
+-- Idempotency: PostgreSQL requires the partition key in every unique
+-- constraint of a partitioned table, so a partitioned detail table cannot
+-- enforce a global UNIQUE(request_id) on its own. The consumer's documented
+-- statement `INSERT ... ON CONFLICT (request_id) DO NOTHING` targets the small
+-- unpartitioned registry tables usage_event_keys / call_record_keys below:
+--
+--   BEGIN;
+--   INSERT INTO usage_event_keys (request_id, event_time) VALUES ($1, $2)
+--       ON CONFLICT (request_id) DO NOTHING;
+--   -- only when 1 row was inserted: insert the detail rows + increment aggregates
+--   INSERT INTO usage_events (...) VALUES (...);
+--   INSERT INTO call_records (...) VALUES (...);
+--   COMMIT;
+--
+-- See docs/data/metering-model.md §5 for the transaction contract.
+
+CREATE TABLE usage_event_keys (
+    request_id  text PRIMARY KEY,
+    event_time  timestamptz NOT NULL,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE call_record_keys (
+    request_id   text PRIMARY KEY,
+    recorded_at  timestamptz NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
 
 CREATE TABLE usage_events (
     request_id        text NOT NULL,
@@ -101,10 +124,10 @@ BEGIN
     END LOOP;
 END $$;
 
--- Append-only for the two detail tables (ADR-0002, metering-model §4): the
--- row-level guard is cloned onto every partition by PostgreSQL; TRUNCATE is
--- guarded on the parent. usage_aggregates stays read/write (incremental
--- upserts and the daily rebuild replace buckets).
+-- Append-only for the two detail tables and their dedup registries (ADR-0002,
+-- metering-model §4-§5): the row-level guard is cloned onto every partition
+-- by PostgreSQL; TRUNCATE is guarded on the parent. usage_aggregates stays
+-- read/write (incremental upserts and the daily rebuild replace buckets).
 CREATE TRIGGER usage_events_append_only_row
     BEFORE UPDATE OR DELETE ON usage_events
     FOR EACH ROW EXECUTE FUNCTION append_only_guard();
@@ -118,11 +141,13 @@ CREATE TRIGGER call_records_append_only_truncate
     BEFORE TRUNCATE ON call_records
     FOR EACH STATEMENT EXECUTE FUNCTION append_only_guard();
 
--- Application role: INSERT/SELECT only on the detail tables (partitions
--- included, so direct child access cannot bypass the parent restriction);
--- read/write on usage_aggregates.
-REVOKE ALL ON usage_events, call_records FROM sass_app;
-GRANT SELECT, INSERT ON usage_events, call_records TO sass_app;
+-- Application role: INSERT/SELECT only on the detail tables and the dedup
+-- registries (partitions included, so direct child access cannot bypass the
+-- parent restriction); read/write on usage_aggregates. The registry keys are
+-- pruned by the partition maintenance job once the matching detail partition
+-- is dropped (T-MT-07), so they carry no append-only trigger.
+REVOKE ALL ON usage_events, call_records, usage_event_keys, call_record_keys FROM sass_app;
+GRANT SELECT, INSERT ON usage_events, call_records, usage_event_keys, call_record_keys TO sass_app;
 
 DO $$
 DECLARE

@@ -65,9 +65,9 @@ func Open(t testing.TB, url string) *sql.DB {
 }
 
 // Migrate applies the embedded migrations to url at most once per test
-// process (ADR-0019: migration runs once per suite). The migration engine
-// itself is idempotent, so concurrent test binaries sharing a database are
-// safe: PostgreSQL advisory locks serialise them.
+// process per url. The migration engine itself is idempotent, so concurrent
+// test binaries sharing a database are safe: PostgreSQL advisory locks
+// serialise them.
 func Migrate(t testing.TB, url string) {
 	t.Helper()
 	migrateMu.Lock()
@@ -86,14 +86,6 @@ var (
 	migrateMu sync.Mutex
 	migrated  = map[string]error{}
 )
-
-// OpenMain opens TEST_DATABASE_URL and ensures the schema is migrated.
-func OpenMain(t testing.TB) *sql.DB {
-	t.Helper()
-	url := DatabaseURL()
-	Migrate(t, url)
-	return Open(t, url)
-}
 
 // TempDB creates a throwaway database on the test PostgreSQL instance, runs
 // all migrations against it and returns a pool connected to it plus its DSN.

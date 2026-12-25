@@ -33,7 +33,7 @@
 
 | 列 | 类型 | 说明 |
 |---|---|---|
-| `request_id` | text, PK | `req_` + ULID，幂等键 |
+| `request_id` | text, PK 之一 | `req_` + ULID；与 `event_time` 组成分区表主键（见 §5 幂等键说明） |
 | `org_id` | text | 租户冗余（不设强外键，见 ADR-0002） |
 | `project_id` | text | 冗余 |
 | `api_key_id` | text | 冗余 |
@@ -55,7 +55,7 @@
 
 | 列 | 类型 | 说明 |
 |---|---|---|
-| `request_id` | text, PK | 与 UsageEvent 关联键 |
+| `request_id` | text, PK 之一 | 与 UsageEvent 关联键；与 `recorded_at` 组成分区表主键 |
 | `org_id`, `project_id`, `api_key_id` | text | 冗余 |
 | `client_request_id` | text, null | `X-Client-Request-Id` 回显值 |
 | `upstream_request_id` | text, null | Router 响应中的 `x-request-id`（若存在），供跨服务对账 |
@@ -79,12 +79,14 @@
 
 - 维度：`bucket_start`（timestamptz，桶起始）、`granularity`（`hour` / `day`）、`project_id`、`api_key_id`、`model_id`。
 - 度量：`requests`、`input_tokens`、`output_tokens`、`cache_read_tokens`、`total_tokens`、`interrupted_requests`、`estimated_events`。
-- 唯一键：`(granularity, bucket_start, project_id, api_key_id, model_id)`。
+- 唯一键：`(granularity, bucket_start, project_id, api_key_id, model_id)`；同时按 `bucket_start` 月度 RANGE 分区（过期整分区 `DROP`），并冗余 `org_id`（租户表检查清单 T-ISO-06）。
 - 桶用 UTC：小时 = 整点；天 = UTC 自然日（与 #2 月度周期一致）。
 
 ## 5. 写入、幂等与乱序
 
-- 两张明细表均以 `request_id` 唯一：消费者 `INSERT ... ON CONFLICT (request_id) DO NOTHING`；重复消息丢弃并计数打点；同 request_id 但载荷不同 → 保留先到者并告警（人工核查）。
+- 两张明细表均以 `request_id` 幂等。**PostgreSQL 要求分区表的每条唯一约束都包含分区键**，因此全局 `UNIQUE(request_id)` 由两张不分区的注册表承载：`usage_event_keys(request_id PK, event_time)` 与 `call_record_keys(request_id PK, recorded_at)`；明细表主键为 `(request_id, <时间列>)`。消费者在一个事务内先认领 `request_id`，认领成功（`INSERT ... ON CONFLICT (request_id) DO NOTHING` 影响 1 行）才写明细与增量汇总：
+  `BEGIN; INSERT INTO usage_event_keys (request_id, event_time) VALUES ($1,$2) ON CONFLICT (request_id) DO NOTHING; -- 仅当影响 1 行 INSERT usage_events ...; INSERT call_records ...; UPDATE usage_aggregates ...; COMMIT;`
+  注册表键随明细分区清理一并裁剪（保留期一致），应用角色对注册表只有 `INSERT`/`SELECT`（无 UPDATE/DELETE）。重复消息丢弃并计数打点；同 request_id 但载荷不同 → 保留先到者并告警（人工核查）。
 - **无水位限制**：任何时刻到达的事件都接受（只要 `event_time` 在保留期内）；迟到/乱序不丢弃。
 - 汇总为**纯加法**：仅当 UsageEvent 插入成功（非冲突）时对该事件的 `(hour, day)` 桶做 `INSERT ... ON CONFLICT DO UPDATE` 增量。
 - **每日重建**：按天从 `usage_events` 全量重算 `usage_aggregates` 的该日桶并替换（drop + swap / 事务内 upsert+delete），作为增量聚合的对账兜底。重建针对「昨日及更早」的桶。

@@ -32,8 +32,8 @@ var validStatuses = map[string]bool{
 // Valid modalities are free-form capability tags; the documented examples are
 // text, embeddings and image (model-catalog §1).
 
-// File is the YAML seed file shape.
-type File struct {
+// file is the YAML seed file shape.
+type file struct {
 	Models []Model `yaml:"models"`
 }
 
@@ -67,7 +67,7 @@ type Price struct {
 // effective_from (the last version stays open-ended); an explicit effective_to
 // may be earlier than the next version's effective_from (a deliberate gap).
 func ParseYAML(data []byte) ([]Model, error) {
-	var f File
+	var f file
 	if err := yaml.Unmarshal(data, &f); err != nil {
 		return nil, fmt.Errorf("parse catalog yaml: %w", err)
 	}
@@ -222,7 +222,7 @@ func Seed(ctx context.Context, db *sql.DB, entries []Model) (Result, error) {
 			"max_output_tokens": m.MaxOutputTokens,
 			"status":            m.Status,
 		}
-		if err := writeOpsAudit(ctx, tx, "model.created", "model", modelID, nil, after); err != nil {
+		if err := writeOpsAudit(ctx, tx, "model.created", "model", modelID, after); err != nil {
 			return res, err
 		}
 
@@ -253,7 +253,7 @@ func Seed(ctx context.Context, db *sql.DB, entries []Model) (Result, error) {
 			if p.ReasoningPrice != nil {
 				priceAfter["reasoning_price"] = *p.ReasoningPrice
 			}
-			if err := writeOpsAudit(ctx, tx, "model.price_added", "model_price", priceID, nil, priceAfter); err != nil {
+			if err := writeOpsAudit(ctx, tx, "model.price_added", "model_price", priceID, priceAfter); err != nil {
 				return res, err
 			}
 		}
@@ -266,29 +266,18 @@ func Seed(ctx context.Context, db *sql.DB, entries []Model) (Result, error) {
 }
 
 // writeOpsAudit inserts one ops_audit_events row for a system-attributed
-// catalog change. before/after are whitelisted maps supplied by the caller and
-// never contain credentials (docs/operations/audit-and-privacy.md §1.3, §8).
-func writeOpsAudit(ctx context.Context, tx *sql.Tx, action, targetType, targetID string, before, after map[string]any) error {
+// catalog change. after is a whitelisted map supplied by the caller and never
+// contains credentials (docs/operations/audit-and-privacy.md §1.3, §8).
+func writeOpsAudit(ctx context.Context, tx *sql.Tx, action, targetType, targetID string, after map[string]any) error {
 	eventID := "oae_" + ulid.MustNew(ulid.Timestamp(time.Now().UTC()), rand.Reader).String()
-	var beforeJSON, afterJSON any
-	if before != nil {
-		b, err := json.Marshal(before)
-		if err != nil {
-			return fmt.Errorf("marshal audit before: %w", err)
-		}
-		beforeJSON = string(b)
-	}
-	if after != nil {
-		b, err := json.Marshal(after)
-		if err != nil {
-			return fmt.Errorf("marshal audit after: %w", err)
-		}
-		afterJSON = string(b)
+	afterJSON, err := json.Marshal(after)
+	if err != nil {
+		return fmt.Errorf("marshal audit after: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_audit_events
 		(event_id, actor, action, target_type, target_id, before, after)
-		VALUES ($1, 'system', $2, $3, $4, $5, $6)`,
-		eventID, action, targetType, targetID, beforeJSON, afterJSON); err != nil {
+		VALUES ($1, 'system', $2, $3, $4, NULL, $5)`,
+		eventID, action, targetType, targetID, string(afterJSON)); err != nil {
 		return fmt.Errorf("write ops audit %s: %w", action, err)
 	}
 	return nil

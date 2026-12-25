@@ -62,7 +62,7 @@
 
 ### 3.1 月度分区与清理
 
-- `audit_events` 与 `ops_audit_events` 均按 `created_at` 做 **月度 RANGE 分区**（`PARTITION BY RANGE (created_at)`，月分区如 `audit_events_2026_12`）；过期整分区 `DROP`（保留 **24 个月**，从分区结束时刻起算）；清理任务记录删除的分区范围到运维日志；到期前（如到期前 7 天）打运维日志提示。
+- `audit_events` 与 `ops_audit_events` 均按 `created_at` 做 **月度 RANGE 分区**（`PARTITION BY RANGE (created_at)`，月分区如 `audit_events_2026_12`）；过期整分区 `DROP`（保留 **24 个月**，从分区结束时刻起算）；清理任务记录删除的分区范围到运维日志；到期前（如到期前 7 天）打运维日志提示。PostgreSQL 要求分区表的每条唯一约束都包含分区键，因此两表主键为 `(event_id, created_at)`（`event_id` 由应用生成全局唯一 ULID，`created_at` 为分区键）。
 - 分区管理（创建下月分区）由独立定时任务/迁移脚本完成，分区不存在时写入失败（不自动建分区——运维告警覆盖）。
 
 ### 3.2 append-only 的双重保证

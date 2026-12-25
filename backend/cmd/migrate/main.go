@@ -101,9 +101,27 @@ func databaseURL() string {
 	return ""
 }
 
+// requireDSN reports the missing-DSN error and returns ok=false when dsn is
+// empty. subcommand names the caller in the message.
+func requireDSN(subcommand, dsn string, stderr io.Writer) bool {
+	if dsn != "" {
+		return true
+	}
+	fmt.Fprintf(stderr, "%s: DATABASE_URL is not set (pass -dsn or set DATABASE_URL / TEST_DATABASE_URL)\n", subcommand)
+	return false
+}
+
+// openDB opens a pgx connection pool for dsn.
+func openDB(dsn string) (*sql.DB, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	return db, nil
+}
+
 func runMigrate(dsn string, stdout, stderr io.Writer) int {
-	if dsn == "" {
-		fmt.Fprintln(stderr, "migrate: DATABASE_URL is not set (pass -dsn or set DATABASE_URL / TEST_DATABASE_URL)")
+	if !requireDSN("migrate", dsn, stderr) {
 		return 1
 	}
 	before, _, err := migrations.Version(dsn)
@@ -135,8 +153,7 @@ func runSeedCatalog(dsn string, args []string, stdout, stderr io.Writer) int {
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
-	if dsn == "" {
-		fmt.Fprintln(stderr, "seed-catalog: DATABASE_URL is not set (pass -dsn or set DATABASE_URL / TEST_DATABASE_URL)")
+	if !requireDSN("seed-catalog", dsn, stderr) {
 		return 1
 	}
 
@@ -150,9 +167,9 @@ func runSeedCatalog(dsn string, args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	db, err := sql.Open("pgx", dsn)
+	db, err := openDB(dsn)
 	if err != nil {
-		fmt.Fprintf(stderr, "seed-catalog: open database: %v\n", err)
+		fmt.Fprintf(stderr, "seed-catalog: %v\n", err)
 		return 1
 	}
 	defer db.Close()
@@ -178,13 +195,12 @@ func resolveSeedPath() string {
 }
 
 func runPartition(dsn string, stdout, stderr io.Writer) int {
-	if dsn == "" {
-		fmt.Fprintln(stderr, "partition: DATABASE_URL is not set (pass -dsn or set DATABASE_URL / TEST_DATABASE_URL)")
+	if !requireDSN("partition", dsn, stderr) {
 		return 1
 	}
-	db, err := sql.Open("pgx", dsn)
+	db, err := openDB(dsn)
 	if err != nil {
-		fmt.Fprintf(stderr, "partition: open database: %v\n", err)
+		fmt.Fprintf(stderr, "partition: %v\n", err)
 		return 1
 	}
 	defer db.Close()
@@ -194,13 +210,22 @@ func runPartition(dsn string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "partition: %v\n", err)
 		return 1
 	}
+	if res.Skipped {
+		fmt.Fprintln(stdout, "partition maintenance: skipped (another instance holds the lock)")
+		return 0
+	}
 	for _, name := range res.Created {
 		fmt.Fprintf(stdout, "partition maintenance: created %s\n", name)
 	}
 	for _, d := range res.Dropped {
 		fmt.Fprintf(stdout, "partition maintenance: dropped %s [%s, %s)\n",
-			d.Partition, d.From.UTC().Format(time.RFC3339), d.To.UTC().Format(time.RFC3339))
+			d.Name, d.From.UTC().Format(time.RFC3339), d.To.UTC().Format(time.RFC3339))
 	}
-	fmt.Fprintf(stdout, "partition maintenance: %d created, %d dropped\n", len(res.Created), len(res.Dropped))
+	for _, p := range res.Expiring {
+		fmt.Fprintf(stdout, "partition maintenance: expiring soon %s at %s\n",
+			p.Name, p.To.UTC().Format(time.RFC3339))
+	}
+	fmt.Fprintf(stdout, "partition maintenance: %d created, %d dropped, %d expiring soon\n",
+		len(res.Created), len(res.Dropped), len(res.Expiring))
 	return 0
 }
