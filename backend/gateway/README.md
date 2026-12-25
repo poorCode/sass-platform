@@ -25,11 +25,56 @@ stateless go-zero `rest.Server` with explicit per-route handlers (no goctl
    (`CallRecord` + optional `UsageEvent`) to the Redis Stream `metering:events`.
 
 Scope: IMP-10 covers the non-streaming request pipeline, auth, catalog,
-`/v1/models*`, `/v1/embeddings`, `/healthz` and `/readyz`. IMP-11 adds SSE
-streaming, upstream retries/breaker/timeouts and catalog snapshot refresh
-(`catalog:version` + 30s poll); IMP-12 adds the metering consumer and
-fallback/spool. `stream: true` currently returns 400 `invalid_request` until
-IMP-11 replaces the placeholder.
+`/v1/models*`, `/v1/embeddings`, `/healthz` and `/readyz`. IMP-11 adds:
+
+- **SSE streaming** (`stream: true`): forces `stream_options.include_usage: true`
+  upstream, relays every frame verbatim (`data:` prefix, order, chunk bytes),
+  strips the `choices: []` usage chunk when the client did not request usage
+  (`stream_options.include_usage`), passes `[DONE]` through, records `ttft_ms`
+  on the first frame, and only parses usage / error / `[DONE]`.
+- **Mid-stream errors**: a Router error frame, abrupt close, read error or
+  idle/total timeout emits one `data: {"error":{...}}` frame (the /v1 envelope
+  including `request_id`), then closes without `[DONE]`; metering records
+  `status: interrupted`, `estimated: true` + `usage_note` when the upstream
+  gave no usage, and `error_code` (`upstream_error` / `upstream_timeout` /
+  `service_unavailable`). A client disconnect cancels the upstream request and
+  meters the received content as interrupted.
+- **Timeout ladder**: connect (incl. TLS) 1s, non-stream total 300s, stream
+  first byte 60s, inter-frame idle 120s, single request total 30m (all
+  configurable; tests use short values).
+- **Retry**: only when no response byte was received yet (dial failure /
+  refused / request not sent), once on another Router instance with the same
+  `x-request-id`; no retry after a response (5xx) or after the first byte.
+- **Per-instance circuit breaker** (`core/breaker`, one per Router endpoint):
+  open instances are skipped (another healthy instance is used) and when no
+  instance is usable the gateway fast-fails `503 service_unavailable` +
+  `Retry-After: 1` + `x-should-retry: true`. Open breakers recover
+  automatically once the instance is healthy again.
+- **Connection pool**: HTTP/1.1 only (`ForceAttemptHTTP2=false`, ALPN
+  `http/1.1`), `MaxIdleConnsPerHost=100`, `MaxConnsPerHost=500`,
+  `IdleConnTimeout=90s`; response-header timeouts come from the per-request
+  context / first-byte timer.
+- **Full upstream error mapping** (`data-plane-gateway` §10) for both stream
+  and non-stream calls; upstream messages never leak, `error.param` preserved.
+- **Snapshot hot reload** (ADR-0012, T-GW-12): one `atomic.Value` snapshot of
+  the models table, per-project quotas and the platform default quota; preloaded
+  at startup, refreshed every 30s from PG and whenever `catalog:version`
+  changes (checked every 1s); failed refreshes keep the last good snapshot;
+  no snapshot → 503. The rate limiter reads quotas from this snapshot.
+- **Graceful shutdown** (T-GW-11): on SIGTERM the wrap-up listener marks the
+  gateway draining (`/readyz` and new `/v1` requests → 503, in-flight streams
+  continue); the shutdown listener waits up to `Graceful.DrainTimeout` (60s),
+  force-cancels remaining streams (they get a `service_unavailable` error frame
+  and an `interrupted` metering event), stops the snapshot loop and lets
+  go-zero close the HTTP server. `Shutdown.WaitTime` is 70s (drain 60s + wrap-up
+  1s + margin), below the pod's `terminationGracePeriodSeconds: 75`.
+- **Dependency degradation** (`data-plane-gateway` §11): auth Redis down → PG
+  fail-closed; limiter Redis down → fail-open; PG catalog/quota read failure →
+  last snapshot / 503 without cache; Router all down or all breakers open →
+  503 + `Retry-After: 1` + `x-should-retry: true`; metering `XADD` failure
+  never fails the request.
+
+IMP-12 adds the metering consumer and fallback/spool.
 
 ```sh
 go run ./gateway -f gateway/etc/gateway.yaml
@@ -49,14 +94,17 @@ gateway/
   internal/
     auth/            API-key authenticator (Redis cache + PG fallback using the
                      shared internal/apikey cache key/entry convention)
-    catalog/         model catalog snapshot (atomic.Value; Resolve/List/Get)
-    config/          config.Config (rest.RestConf + DatabaseURL/Redis/Auth/Router/Metering/Catalog)
+    catalog/         catalog/quota snapshot (atomic.Value; Resolve/List/Get/Quota;
+                     30s poll + catalog:version watch; hot reload)
+    config/          config.Config (rest.RestConf + DatabaseURL/Redis/Auth/Router/Metering/Catalog/DefaultQuota/Graceful)
     httpmw/          RequestID middleware + X-Client-Request-Id validation
-    proxy/           Router Forwarder: body model rewrite, headers, error
-                     mapping, non-stream usage backfill
+    proxy/           Router Forwarder: body model rewrite, streaming body
+                     rewrite (forced include_usage), headers, per-instance
+                     breaker, retry-before-response, error mapping, stream and
+                     non-stream usage backfill
     server/          server.New / NewWithClock: explicit routes, 404/405
-                     handlers, /healthz, /readyz, chat/embeddings pipeline,
-                     /v1/models handlers
+                     handlers, /healthz, /readyz, chat/embeddings pipeline
+                     (SSE streaming), /v1/models handlers, graceful drain
     tracing/         W3C traceparent generation/validation (OTel seam for IMP-17)
 ```
 
@@ -83,10 +131,15 @@ and `internal/testutil/fakerouter` in tests.
 | `Router.TokenHeader` | `X-Platform-Service-Token` | header carrying the internal credential |
 | `Router.ConnectTimeout` | `1s` | dial timeout |
 | `Router.NonStreamTimeout` | `300s` | non-stream total timeout |
-| `Router.StreamFirstByteTimeout` / `StreamIdleTimeout` / `StreamTotalTimeout` | `60s` / `120s` / `30m` | streaming timeouts (IMP-11) |
+| `Router.StreamFirstByteTimeout` / `StreamIdleTimeout` / `StreamTotalTimeout` | `60s` / `120s` / `30m` | streaming first-byte, inter-frame idle and total timeouts |
+| `Router.MaxRetries` | `1` | retries on another instance before any response byte |
+| `Router.MaxIdleConnsPerHost` / `MaxConnsPerHost` / `IdleConnTimeout` | `100` / `500` / `90s` | upstream HTTP/1.1 connection pool |
 | `Metering.Stream` | `metering:events` | Redis Stream name |
 | `Metering.MaxLen` | `100000` | approximate MAXLEN trim |
-| `Catalog.RefreshInterval` / `VersionPollInterval` | `30s` / `1s` | snapshot refresh knobs (IMP-11) |
+| `Catalog.RefreshInterval` / `VersionPollInterval` | `30s` / `1s` | full snapshot poll / `catalog:version` watch |
+| `DefaultQuota.*` | `600` / `200000` / `50` / `10000000` | platform default RPM / TPM / concurrency / monthly tokens (snapshot) |
+| `Graceful.DrainTimeout` | `60s` | in-flight drain window before streams are force-cancelled |
+| `Shutdown.WaitTime` | `70s` | go-zero force-kill wait (must exceed wrap-up 1s + drain 60s; keep < pod `terminationGracePeriodSeconds: 75`) |
 
 The go-zero native timeout/max-bytes/breaker/shedding middlewares are disabled
 in `Middlewares` because the gateway enforces its own 8MB `http.MaxBytesReader`
@@ -105,6 +158,8 @@ go test -race ./gateway/... ./internal/metering/...
 Each test creates a throwaway database (`internal/dbtest.TempDB`) and uses
 unique IDs/streams; the shared Redis is never flushed. Upstream behaviour is
 provided by `internal/testutil/fakerouter` (an in-process `httptest.Server`)
-or small custom `httptest` handlers. Acceptance IDs covered: T-GW-01, T-GW-08
-(HTTP/404/405/413/embeddings), T-GW-09, T-GW-10, T-AUTH-02/T-AUTH-03 (auth
-package), T-CAT-01 (`/v1/models*`).
+or small custom `httptest` handlers. Acceptance IDs covered: T-GW-01..T-GW-12
+(including T-GW-02 SSE frames & usage stripping, T-GW-03 mid-stream error,
+T-GW-04 timeout ladder, T-GW-05 retry, T-GW-06 breaker, T-GW-07 full error
+table, T-GW-11 graceful shutdown & health, T-GW-12 snapshot hot reload),
+T-AUTH-02/T-AUTH-03 (auth package), T-CAT-01 (`/v1/models*`).

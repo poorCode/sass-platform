@@ -466,10 +466,6 @@ func unavailableError() *apperror.Error {
 	return e
 }
 
-// UnavailableError returns the platform 503 error used when the Router pool has
-// no usable instance. It is exported for the streaming path.
-func UnavailableError() *apperror.Error { return unavailableError() }
-
 // StreamTimeouts returns the effective stream timeout settings (config values
 // with documented defaults applied).
 func (f *Forwarder) StreamTimeouts() (firstByte, idle, total time.Duration) {

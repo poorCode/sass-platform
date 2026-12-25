@@ -629,3 +629,32 @@ func TestForwardStream_FirstByteTimeout(t *testing.T) {
 		t.Fatalf("err = %v", appErr)
 	}
 }
+
+// T-GW-07: ForwardStream maps non-2xx upstream statuses through the same table
+// as non-stream calls (e.g. 429 → 503 with Retry-After passthrough, 504 →
+// upstream_timeout), keeps upstream_request_id, and rejects malformed bodies.
+func TestForwardStream_StatusMappingAndBadBody(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("x-request-id", "up_s1")
+		w.Header().Set("Retry-After", "3")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"error":{"message":"rate limited","code":"rate_limit_exceeded"}}`))
+	}))
+	defer ts.Close()
+	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{ts.URL}, ConnectTimeout: 5 * time.Second}, nil)
+	res, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
+		RequestID: "req_s", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "r",
+	})
+	if appErr == nil || appErr.Status != 503 || appErr.Code != "service_unavailable" || appErr.RetryAfter != 3 || appErr.Headers["x-should-retry"] != "true" {
+		t.Fatalf("err = %+v", appErr)
+	}
+	if res == nil || res.UpstreamRequestID != "up_s1" {
+		t.Fatalf("res = %+v", res)
+	}
+	if _, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
+		RequestID: "req_bad", Path: "/v1/chat/completions", Body: []byte("not json"), RouterModelID: "r",
+	}); appErr == nil || appErr.Code != "internal_error" {
+		t.Fatalf("bad body err = %v", appErr)
+	}
+}
