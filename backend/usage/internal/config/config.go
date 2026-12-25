@@ -68,4 +68,8 @@ type JobsConf struct {
 	ProbeTokenHeader string `json:",default=X-Platform-Service-Token"`
 	// ProbeTimeout bounds each probe HTTP request (default 10s).
 	ProbeTimeout time.Duration `json:",default=10s"`
+	// ReconcileProjectIDs restricts monthly-quota reconciliation to these
+	// projects (empty = every project; tests use it to isolate the shared
+	// Redis counters).
+	ReconcileProjectIDs []string `json:",optional"`
 }

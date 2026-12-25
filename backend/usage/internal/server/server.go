@@ -72,14 +72,15 @@ func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock
 		Observer:      obs,
 	})
 	runner := jobs.New(db, rds, jobs.Config{
-		Clock:            clk,
-		LookbackDays:     c.Jobs.LookbackDays,
-		ProbeEndpoints:   c.Jobs.ProbeEndpoints,
-		ProbeToken:       c.Jobs.ProbeToken,
-		ProbeTokenHeader: c.Jobs.ProbeTokenHeader,
-		ProbeTimeout:     c.Jobs.ProbeTimeout,
-		Observer:         obs,
-		Interval:         c.Jobs.Interval,
+		Clock:               clk,
+		LookbackDays:        c.Jobs.LookbackDays,
+		ProbeEndpoints:      c.Jobs.ProbeEndpoints,
+		ProbeToken:          c.Jobs.ProbeToken,
+		ProbeTokenHeader:    c.Jobs.ProbeTokenHeader,
+		ProbeTimeout:        c.Jobs.ProbeTimeout,
+		ReconcileProjectIDs: c.Jobs.ReconcileProjectIDs,
+		Observer:            obs,
+		Interval:            c.Jobs.Interval,
 	})
 	return &Process{Server: srv, Consumer: cons, Jobs: runner, svc: svc}
 }
