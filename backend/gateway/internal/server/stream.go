@@ -151,7 +151,10 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 				}
 			}
 			if err != nil {
-				lines <- lineChunk{err: err}
+				select {
+				case lines <- lineChunk{err: err}:
+				case <-streamCtx.Done():
+				}
 				return
 			}
 		}
