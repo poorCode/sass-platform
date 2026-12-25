@@ -6,6 +6,7 @@ package org
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +27,11 @@ func NewGetOrgLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetOrgLogi
 	}
 }
 
+// GetOrg returns the session's current organization (all roles may read).
 func (l *GetOrgLogic) GetOrg() (resp *types.OrgItem, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	out, err := l.svcCtx.Org.GetOrg(l.ctx, sessionauth.SessionFromContext(l.ctx))
+	if err != nil {
+		return nil, err
+	}
+	return orgItemFromView(out), nil
 }

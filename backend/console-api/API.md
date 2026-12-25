@@ -103,15 +103,30 @@ go run . -f etc/console-api.yaml
 
 Middleware: `RequestID` (all responses carry `x-request-id`), `CookieJar`,
 `SecurityHeaders` and `RequireJSON` are global; `AuthMiddleware` +
-`CSRFMiddleware` are attached by the generated `routes.go` to every group
-except the public `auth` group (login / accept-invite / forgot-password /
-reset-password / client-errors) and the health probes. `GET /session`,
-`POST /auth/logout` remain reachable while the current org is suspended
-(403 `organization_suspended` for everything else).
+`CSRFMiddleware` + `RBACMiddleware` are attached by the generated `routes.go`
+to every protected group (`session`, `org`, `projects`, `keys`, `quota`,
+`usage`, `callrecords`, `models`, `audit`); the public `auth` group (login /
+accept-invite / forgot-password / reset-password / client-errors) and the
+health probes have no auth/CSRF/RBAC. `GET /session`, `POST /auth/logout`
+remain reachable while the current org is suspended (403
+`organization_suspended` for everything else).
+
+`RBACMiddleware` (`internal/middleware/rbac_middleware.go`) maps each
+protected route to a permission family from `docs/api/console-api.md` §3
+(`internal/rbac`: `Read`, `APIKeyWrite`, `ProjectManage`, `MemberManage`,
+`OrgManage`, `OwnerManage`, `AuditRead`, `SelfManage`) and re-reads the
+caller's live membership role from the database on every request — so role
+changes and removals take effect immediately (T-ISO-04). Unauthorized roles
+get 403 `forbidden`; unknown routes fail closed (500 `internal_error`).
 
 IMP-05 implements the auth/session endpoints (`internal/auth` service,
-`internal/middleware`, `internal/handler/auth`, `internal/handler/session`);
-the other groups remain generated stubs until IMP-06..08.
+`internal/middleware`, `internal/handler/auth`, `internal/handler/session`).
+IMP-06 implements the org / members / invitations group (`internal/org`
+service, `internal/rbac` matrix, `internal/logic/org`, `internal/handler/org`):
+`GET/PATCH /org`, `GET /members`, `PATCH/DELETE /members/:id`,
+`POST /members/leave`, `GET/POST /invitations`,
+`POST /invitations/:id/resend` (≤3), `DELETE /invitations/:id`. The other
+groups remain generated stubs until IMP-07..08.
 
 ## Regenerate
 
