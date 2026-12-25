@@ -6,6 +6,7 @@ package health
 import (
 	"net/http"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/health"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/zeromicro/go-zero/rest/httpx"
@@ -16,7 +17,7 @@ func HealthzHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		l := health.NewHealthzLogic(r.Context(), svcCtx)
 		resp, err := l.Healthz()
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}

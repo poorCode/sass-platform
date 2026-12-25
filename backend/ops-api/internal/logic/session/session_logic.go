@@ -1,11 +1,13 @@
 // Code scaffolded by goctl. Safe to edit.
 // goctl 1.11.0
 
-package auth
+package session
 
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	opsauth "github.com/poorCode/sass-platform/backend/ops-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +28,16 @@ func NewSessionLogic(ctx context.Context, svcCtx *svc.ServiceContext) *SessionLo
 	}
 }
 
+// Session returns the current ops user and CSRF token (the session is loaded
+// by AuthMiddleware into ctx; 401 when absent so the frontend redirects to
+// /ops/login, ops-console §4.2).
 func (l *SessionLogic) Session() (resp *types.SessionResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	sess := opsauth.SessionFromContext(l.ctx)
+	if sess == nil {
+		return nil, apperror.Unauthenticated()
+	}
+	return &types.SessionResp{
+		User:      types.OpsUserItem{ID: sess.OpsUserID, Email: sess.Email},
+		CSRFToken: sess.CSRFToken,
+	}, nil
 }

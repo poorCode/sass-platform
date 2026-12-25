@@ -6,6 +6,8 @@ package orgs
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +28,16 @@ func NewResumeOrgLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ResumeO
 	}
 }
 
+// ResumeOrg transitions an Organization suspended → active (dual-written).
 func (l *ResumeOrgLogic) ResumeOrg(req *types.OrgIDReq) (resp *types.OrgItem, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	actor, err := logic.ActorFromContext(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	o, err := l.svcCtx.Ops.ResumeOrg(l.ctx, actor, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	item := view.OrgItem(*o)
+	return &item, nil
 }
