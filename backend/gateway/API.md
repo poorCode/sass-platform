@@ -37,10 +37,13 @@ CallRecord (no project identity):
 | 503 | `service_unavailable` (cache miss and PG unreachable: fail-closed) |
 
 The auth cache is a single Redis `GET apikey:auth:<sha256(key)>`. Positive
-entries are cached 60s, unknown keys 5s; a miss or Redis error falls back to
-PostgreSQL and refills the cache. Status/expiry/project/org decisions are
-re-evaluated on every read, so an expired cached key is still rejected. The
-cache entry JSON format is documented in `internal/auth/cache.go`.
+entries are cached 60s, unknown keys 5s (sentinel `!not_found`); a miss,
+malformed/untrusted value or Redis error falls back to PostgreSQL and refills
+the cache. Status/expiry/project/org decisions are re-evaluated on every read,
+so an expired cached key is still rejected. The key hash, cache key and cache
+entry JSON format are the canonical shared convention in `internal/apikey`
+(ADR-0003); the control plane invalidates the cache via
+`apikey.InvalidateAuthCache` on key/project state changes.
 
 ### Request pipeline (POST endpoints)
 

@@ -11,10 +11,10 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/server"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
-	"github.com/poorCode/sass-platform/backend/internal/token"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -38,7 +38,7 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 	db, _ := dbtest.TempDB(t)
 	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
 	suffix := strings.ToLower(ids.Real("g_"))
-	key, hash, _ := token.GenerateAPIKey()
+	key, hash, last4 := apikey.Generate()
 	fe := &fullEnv{
 		db:      db,
 		rds:     rds,
@@ -56,7 +56,7 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 		{`INSERT INTO organizations (id, name, status) VALUES ($1, 'Acme', 'active')`, []any{fe.orgID}},
 		{`INSERT INTO projects (id, org_id, name, status) VALUES ($1, $2, 'Default', 'active')`, []any{fe.projID, fe.orgID}},
 		{`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by)
-			VALUES ($1, $2, $3, 'default', $4, $5, 'active', 'usr_test')`, []any{fe.keyID, fe.orgID, fe.projID, fe.keyHash, key[len(key)-4:]}},
+			VALUES ($1, $2, $3, 'default', $4, $5, 'active', 'usr_test')`, []any{fe.keyID, fe.orgID, fe.projID, fe.keyHash, last4}},
 		{`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, created_at)
 			VALUES ('mdl_active', 'gpt-x', 'openai', 'openai/gpt-x', $1, 128000, 4096, 'active', $2)`,
 			[]any{[]string{"text"}, time.Unix(1730000000, 0).UTC()}},

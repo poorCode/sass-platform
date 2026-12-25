@@ -47,8 +47,8 @@ gateway/
   README.md          this file
   API.md             endpoint reference, configuration, examples, error codes
   internal/
-    auth/            API-key authenticator (Redis cache + PG fallback, auth
-                     cache format documented in cache.go)
+    auth/            API-key authenticator (Redis cache + PG fallback using the
+                     shared internal/apikey cache key/entry convention)
     catalog/         model catalog snapshot (atomic.Value; Resolve/List/Get)
     config/          config.Config (rest.RestConf + DatabaseURL/Redis/Auth/Router/Metering/Catalog)
     httpmw/          RequestID middleware + X-Client-Request-Id validation
@@ -60,8 +60,9 @@ gateway/
     tracing/         W3C traceparent generation/validation (OTel seam for IMP-17)
 ```
 
-Shared packages used: `internal/apperror` (envelope), `internal/reqid`,
-`internal/ratelimit` (IMP-09), `internal/estimator` (IMP-03),
+Shared packages used: `internal/apperror` (envelope), `internal/apikey` (key
+hash + auth-cache key/entry/negative-sentinel convention, ADR-0003),
+`internal/reqid`, `internal/ratelimit` (IMP-09), `internal/estimator` (IMP-03),
 `internal/metering` (event shape + Redis Stream enqueuer), `internal/dbtest`
 and `internal/testutil/fakerouter` in tests.
 
