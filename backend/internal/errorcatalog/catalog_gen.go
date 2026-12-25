@@ -57,7 +57,7 @@ var v1Entries = []Entry{
 		Status:      401,
 		Type:        "authentication_error",
 		Description: "Key 已吊销；创建新 Key",
-		Action:      "创建新 Key",
+		Action:      "在控制台创建新的 API Key",
 		Retryable:   false,
 	},
 	{

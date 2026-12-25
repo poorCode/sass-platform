@@ -1,6 +1,7 @@
 package cataloggen_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -108,5 +109,62 @@ func TestVerify_DetectsMissingAndDriftedFiles(t *testing.T) {
 	}
 	if err := cataloggen.VerifySource(doc, nil, "catalog_gen.go"); err == nil {
 		t.Fatal("VerifySource did not report a missing file")
+	}
+}
+
+func TestGenerateJSON_StableAndRoundTrips(t *testing.T) {
+	t.Parallel()
+	entries, err := cataloggen.ParseV1([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := cataloggen.GenerateJSON(entries)
+	if err != nil {
+		t.Fatalf("GenerateJSON: %v", err)
+	}
+	b, _ := cataloggen.GenerateJSON(entries)
+	if string(a) != string(b) {
+		t.Fatal("GenerateJSON is not deterministic")
+	}
+	// Round-trips as a JSON array of the catalog entries (camelCase keys for TS).
+	var got []map[string]any
+	if err := json.Unmarshal(a, &got); err != nil {
+		t.Fatalf("output is not valid JSON: %v\n%s", err, a)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %d entries, want 3", len(got))
+	}
+	first := got[0]
+	for _, key := range []string{"code", "status", "type", "description", "action", "retryable"} {
+		if _, ok := first[key]; !ok {
+			t.Errorf("entry missing %q: %v", key, first)
+		}
+	}
+	if got[1]["code"] != "quota_exceeded" || got[1]["retryable"] != false {
+		t.Errorf("quota_exceeded entry = %v", got[1])
+	}
+	if _, err := cataloggen.GenerateJSON(nil); err == nil {
+		t.Fatal("GenerateJSON(nil) returned nil error")
+	}
+}
+
+func TestVerifyJSON_DetectsDrift(t *testing.T) {
+	t.Parallel()
+	entries, err := cataloggen.ParseV1([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := cataloggen.GenerateJSON(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cataloggen.VerifyJSONSource(doc, src, "error-catalog.json"); err != nil {
+		t.Fatalf("VerifyJSONSource on matching source: %v", err)
+	}
+	if err := cataloggen.VerifyJSONSource(doc, []byte("[]"), "error-catalog.json"); err == nil {
+		t.Fatal("VerifyJSONSource did not detect drift")
+	}
+	if err := cataloggen.VerifyJSONSource(doc, nil, "error-catalog.json"); err == nil {
+		t.Fatal("VerifyJSONSource did not report missing file")
 	}
 }
