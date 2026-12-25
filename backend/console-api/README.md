@@ -73,3 +73,27 @@ console-api/
     svc/            ServiceContext
     types/          generated request/response types
 ```
+
+## Observability (IMP-17)
+
+- **Logs**: stdout JSON via go-zero `logx` with the unified field keys (`ts`,
+  `level`, `service`, `msg`, `trace_id`, `span_id`) configured by
+  `internal/obslog.ApplyLogConf`; one info summary log per request
+  (`internal/obslog.Middleware`) with `request_id`, `org_id`, `endpoint`,
+  `http_status`, `error_code`, `latency_ms`. Failed requests (>= 400) add an
+  error log with the scrubbed internal detail; every log line passes
+  `redact.Scrub`. go-zero's native `Log`/`Trace` middlewares are disabled.
+- **Tracing**: OpenTelemetry server span per handler (`internal/otelx`),
+  W3C `traceparent` extracted/injected, `otlpgrpc` exporter.
+  Config via env: `OTEL_EXPORTER_OTLP_ENDPOINT` (collector host:port; empty
+  disables export) and `OTEL_SAMPLING_RATIO` (ParentBased(TraceIDRatio);
+  prod 0.1, staging/local 1.0). `request_id` stays the unsampled lookup key.
+- **Metrics**: go-zero `DevServer` on internal port `6060`
+  (`EnableMetrics: true`, `EnablePprof: false`); `/metrics` is not on the
+  public port `8081`. Control-plane metrics: `console_api_requests_total`,
+  `console_login_failures_total` / `console_login_successes_total`,
+  `console_session_redis_fallbacks_total`, `console_client_errors_total`,
+  `infra_dependency_up`, `infra_pg_pool_connections` (refreshed on `/readyz`).
+- **Error catalog data**: `/docs` and the call-record detail consume
+  `web/src/lib/error-catalog.json`, generated from
+  `docs/api/v1-contract.md` §5.2 by `go run ./cmd/errorcatalog`.

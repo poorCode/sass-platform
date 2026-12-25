@@ -149,3 +149,19 @@ and inject `internal/clock` fake clocks for the daily jobs. Coverage gate:
 (≥80%, see `.github/workflows/backend.yml`).
 
 Endpoints and the event/stream wire format: `API.md`.
+
+## Observability (IMP-17)
+
+- **Logs**: stdout JSON via `internal/obslog` with the unified field keys and
+  one info summary log per HTTP request (`/healthz`, `/readyz`); metering
+  alerts are logged with `signal`/`request_id`/`count` fields.
+- **Tracing**: OTel server span per request; the consumer emits one `consume`
+  span per batch with `db.insert` and `aggregate` child spans
+  (`internal/metering` PGWriter); `otlpgrpc` exporter via
+  `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SAMPLING_RATIO` (prod 0.1, else 1.0).
+- **Metrics** (`/metrics` on the internal `DevServer` port `6060`):
+  `metering_stream_length`, `metering_consumer_lag`,
+  `metering_xadd_failures_total`, `metering_spool_files`,
+  `metering_dead_letter_length`, `metering_daily_reconciliation_diff`,
+  plus `infra_dependency_up` / `infra_pg_pool_connections` refreshed on
+  `/readyz`.

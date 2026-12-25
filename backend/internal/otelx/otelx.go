@@ -228,26 +228,6 @@ func Extract(ctx context.Context, h http.Header) context.Context {
 	return otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(h))
 }
 
-// ExtractTraceparent returns a context carrying the trace context parsed
-// from a raw traceparent header value ("" returns ctx unchanged).
-func ExtractTraceparent(ctx context.Context, traceparent string) context.Context {
-	if traceparent == "" {
-		return ctx
-	}
-	h := http.Header{}
-	h.Set("traceparent", traceparent)
-	return Extract(ctx, h)
-}
-
-// NewTraceparent builds a valid W3C traceparent for a parent-less outgoing
-// request when no span context is available (fallback used by callers outside
-// an instrumented path).
-func NewTraceparent() string {
-	h := http.Header{}
-	Inject(context.Background(), h)
-	return h.Get("traceparent")
-}
-
 // Tracer returns the platform tracer from the global provider.
 func Tracer() trace.Tracer {
 	return otel.Tracer("github.com/poorCode/sass-platform/backend")
@@ -266,13 +246,31 @@ func StartSpan(ctx context.Context, name string, kind trace.SpanKind, attrs ...a
 	return Tracer().Start(ctx, name, opts...)
 }
 
-// SetSpanAttr sets an attribute on ctx's current span (no-op without a span).
+// SetSpanAttr sets an attribute on ctx's current span (no-op without a
+// recording span). Supported value types: string, int, int64, bool, float64.
 func SetSpanAttr(ctx context.Context, key string, value any) {
 	span := trace.SpanFromContext(ctx)
 	if !span.IsRecording() {
 		return
 	}
-	span.SetAttributes(Attr(key, value))
+	span.SetAttributes(spanAttr(key, value))
+}
+
+func spanAttr(key string, value any) attribute.KeyValue {
+	switch v := value.(type) {
+	case string:
+		return attribute.String(key, v)
+	case int:
+		return attribute.Int(key, v)
+	case int64:
+		return attribute.Int64(key, v)
+	case bool:
+		return attribute.Bool(key, v)
+	case float64:
+		return attribute.Float64(key, v)
+	default:
+		return attribute.String(key, "")
+	}
 }
 
 // AddEvent records a named event on ctx's current span.
@@ -282,21 +280,6 @@ func AddEvent(ctx context.Context, name string, attrs ...attribute.KeyValue) {
 		return
 	}
 	span.AddEvent(name, trace.WithAttributes(attrs...))
-}
-
-// RecordError marks ctx's current span failed and records the error message.
-// Callers must pass an already-scrubbed message: span attributes never carry
-// credentials or body content.
-func RecordError(ctx context.Context, err error) {
-	if err == nil {
-		return
-	}
-	span := trace.SpanFromContext(ctx)
-	if !span.IsRecording() {
-		return
-	}
-	span.RecordError(err, trace.WithStackTrace(false))
-	span.SetStatus(codes.Error, "error")
 }
 
 // MarkFailed sets the span status to error with a short reason (no details).
@@ -324,36 +307,6 @@ func SpanIDFromContext(ctx context.Context) string {
 		return ""
 	}
 	return sc.SpanID().String()
-}
-
-// Attr builds a typed attribute value from a Go value.
-func Attr(key string, value any) attribute.KeyValue {
-	switch v := value.(type) {
-	case string:
-		return attribute.String(key, v)
-	case int:
-		return attribute.Int(key, v)
-	case int64:
-		return attribute.Int64(key, v)
-	case bool:
-		return attribute.Bool(key, v)
-	case float64:
-		return attribute.Float64(key, v)
-	default:
-		return attribute.String(key, "")
-	}
-}
-
-// SpanFromContext returns ctx's current span or nil when there is none.
-func SpanFromContext(ctx context.Context) trace.Span {
-	if ctx == nil {
-		return nil
-	}
-	span := trace.SpanFromContext(ctx)
-	if span.SpanContext().IsValid() {
-		return span
-	}
-	return nil
 }
 
 // Middleware returns a go-zero rest.Middleware that extracts incoming W3C

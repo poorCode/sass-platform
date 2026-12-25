@@ -86,6 +86,9 @@ func TestLoadGatewayYAML(t *testing.T) {
 	if c.Log.Encoding != "json" {
 		t.Fatalf("Log.Encoding = %q, want json", c.Log.Encoding)
 	}
+	if !c.Telemetry.Disabled {
+		t.Fatal("native go-zero Telemetry must be disabled (internal/otelx owns tracing)")
+	}
 	// Deployment §4: DevServer is the internal metrics port; pprof is off.
 	if c.DevServer.Port != 6060 || !c.DevServer.EnableMetrics || c.DevServer.EnablePprof {
 		t.Fatalf("DevServer = %+v, want port 6060 / metrics on / pprof off", c.DevServer)

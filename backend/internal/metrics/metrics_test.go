@@ -2,12 +2,15 @@ package metrics_test
 
 import (
 	"database/sql"
+	"net/http"
+	"net/http/httptest"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -364,4 +367,28 @@ func metricString(t *testing.T, reg *prometheus.Registry) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// The go-zero DevServer /metrics endpoint serves promhttp.Handler() over the
+// Prometheus default gatherer: after metrics.Default() is built, the business
+// metrics are scrapeable there (internal port only; deployment.md §4).
+func TestDefaultMetricsServedByPromHTTPHandler(t *testing.T) {
+	m := metrics.Default()
+	m.ClientError()
+	m.GatewayRequestStart()
+	m.GatewayRequestDone("/v1/chat/completions", "gpt-x", 200, 5, nil)
+	m.RouterForward("router-1", "success", 5)
+	m.SetDependencyUp("postgres", true)
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	promhttp.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("metrics status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, name := range []string{"gateway_requests_total", "router_requests_total", "console_client_errors_total", "infra_dependency_up"} {
+		if !strings.Contains(body, name) {
+			t.Errorf("/metrics missing %q", name)
+		}
+	}
 }

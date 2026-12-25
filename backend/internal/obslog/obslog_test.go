@@ -16,6 +16,8 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/redact"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/pathvar"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -392,5 +394,79 @@ func TestMiddleware_PanicStillEmitsSummary(t *testing.T) {
 	entries := buf.entries(t)
 	if len(entries) == 0 || entries[0]["http_status"] != float64(500) {
 		t.Fatalf("panic summary = %v", entries)
+	}
+}
+
+func TestDisableNativeRequestLogging(t *testing.T) {
+	rc := rest.RestConf{}
+	rc.Middlewares.Log = true
+	rc.Middlewares.Trace = true
+	obslog.DisableNativeRequestLogging(&rc)
+	if rc.Middlewares.Log || rc.Middlewares.Trace || !rc.Telemetry.Disabled {
+		t.Fatalf("native request logging not disabled: %+v telemetry=%+v", rc.Middlewares, rc.Telemetry)
+	}
+	obslog.DisableNativeRequestLogging(nil) // nil-safe
+}
+
+func TestSettersAndStreamHelpersAndOptions(t *testing.T) {
+	ctx, f := obslog.WithFields(context.Background())
+	obslog.SetOrg(ctx, "org_2")
+	obslog.SetStream(ctx)
+	obslog.MarkStreamInterrupted(ctx)
+	obslog.SetTTFT(ctx, 12)
+	snap := f.Snapshot()
+	if snap[obslog.FieldOrgID] != "org_2" {
+		t.Errorf("snapshot = %v", snap)
+	}
+	if obslog.FieldsFromContext(context.Background()) != nil {
+		t.Error("FieldsFromContext(empty) should be nil")
+	}
+	if got := obslog.TrimPath("/x"); got != "/x" {
+		t.Errorf("TrimPath(/x) = %q", got)
+	}
+	if got := obslog.TrimPath("x"); got != "/x" {
+		t.Errorf("TrimPath(x) = %q", got)
+	}
+	// WithIgnorePath suppresses the summary log for that path.
+	buf := captureLogs(t)
+	mw := obslog.Middleware("svc", obslog.WithIgnorePath("/healthz"))
+	h := mw(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	h(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if buf.raw() != "" {
+		t.Errorf("ignored path was logged: %s", buf.raw())
+	}
+	// Stream fields appear in the on-finish summary.
+	var got obslog.Summary
+	mw2 := obslog.Middleware("svc", obslog.WithOnFinish(func(s obslog.Summary) { got = s }))
+	h2 := mw2(func(w http.ResponseWriter, r *http.Request) {
+		obslog.SetStream(r.Context())
+		obslog.MarkStreamInterrupted(r.Context())
+		obslog.SetTTFT(r.Context(), 5)
+		w.WriteHeader(http.StatusOK)
+	})
+	h2(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/v1/chat/completions", nil))
+	if !got.HasStream || !got.StreamInterrupted || !got.HasTTFT || got.TTFTMs != 5 {
+		t.Errorf("summary stream fields = %+v", got)
+	}
+	// ScrubWriter passthrough for Alert/Close/Severe/Stack/Stat/Debug/Slow.
+	sw := obslog.NewScrubWriter(logx.NewWriter(buf))
+	sw.Debug("d")
+	sw.Severe("s")
+	sw.Stack("st")
+	sw.Stat("stat")
+	sw.Alert("a")
+	if err := sw.Close(); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestRouteLabelFor_UsesPathVars(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/console/api/projects/prj_01HZY4V7CQ3G8K5N2M9T1R6S5B/keys", nil)
+	req = pathvar.WithVars(req, map[string]string{"id": "prj_01HZY4V7CQ3G8K5N2M9T1R6S5B"})
+	if got := obslog.RouteLabelFor(req); got != "/console/api/projects/:id/keys" {
+		t.Errorf("RouteLabelFor = %q", got)
+	}
+	if got := obslog.RouteLabelFor(nil); got != "/" {
+		t.Errorf("RouteLabelFor(nil) = %q", got)
 	}
 }
