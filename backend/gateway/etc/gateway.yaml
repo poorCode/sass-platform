@@ -1,0 +1,49 @@
+Name: gateway
+Host: 0.0.0.0
+Port: 8080
+Timeout: 300000
+DatabaseURL: "${DATABASE_URL}"
+Redis:
+  Host: "${REDIS_ADDR}"
+  Type: node
+Auth:
+  CacheTTL: 60s
+  NegativeTTL: 5s
+Router:
+  Endpoints: "${ROUTER_ENDPOINTS}"
+  ServiceToken: "${X_PLATFORM_SERVICE_TOKEN}"
+  TokenHeader: X-Platform-Service-Token
+  ConnectTimeout: 1s
+  NonStreamTimeout: 300s
+  StreamFirstByteTimeout: 60s
+  StreamIdleTimeout: 120s
+  StreamTotalTimeout: 30m
+Metering:
+  Stream: metering:events
+  MaxLen: 100000
+Catalog:
+  RefreshInterval: 30s
+  VersionPollInterval: 1s
+# The gateway applies its own timeouts, body limit and rate limiting; go-zero's
+# default middleware stack would conflict with raw 8MB body reads and long
+# upstream calls.
+Middlewares:
+  Trace: true
+  Log: true
+  Prometheus: false
+  MaxConns: false
+  Breaker: false
+  Shedding: false
+  Timeout: false
+  Recover: true
+  Metrics: false
+  MaxBytes: false
+  Gunzip: false
+Log:
+  Mode: console
+  Level: info
+  Encoding: json
+DevServer:
+  Port: 6060
+  EnableMetrics: true
+  EnablePprof: false
