@@ -112,7 +112,7 @@ type AuthCacheEntry struct {
 	KeyID         string     `json:"key_id"`
 	OrgID         string     `json:"org_id"`
 	ProjectID     string     `json:"project_id"`
-	KeyStatus     string     `json:"key_status"`
+	KeyStatus     string     `json:"status"`
 	ProjectStatus string     `json:"project_status"`
 	OrgStatus     string     `json:"org_status"`
 	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
