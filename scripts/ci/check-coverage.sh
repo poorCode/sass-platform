@@ -9,7 +9,8 @@
 # have >= 80% statement coverage or the script exits non-zero. With no package
 # arguments the script only prints the overall coverage summary. The critical
 # package list is grown per ticket (IMP-02 named migrations, internal/partition,
-# internal/catalog and cmd/migrate; later tickets add their own).
+# internal/catalog and cmd/migrate; IMP-03 added the shared libraries listed in
+# docs/implementation-plan.md §3 IMP-03; later tickets add their own).
 set -euo pipefail
 
 profile="${1:-coverage.out}"
@@ -32,8 +33,14 @@ fi
 failed=0
 for pkg in "$@"; do
   prefix="${module}/${pkg}/"
+  # Match only files directly in the package: subpackage files (e.g.
+  # internal/errorcatalog/cataloggen/...) are not part of its coverage.
   pct="$(awk -v prefix="$prefix" '
-    index($0, prefix) != 0 {
+    index($0, prefix) == 1 {
+      rest = substr($0, length(prefix) + 1)
+      slash = index(rest, "/")
+      colon = index(rest, ":")
+      if (slash != 0 && (colon == 0 || slash < colon)) next
       # file:start.col,end.col numStmt count
       split($0, parts, " ")
       stmts = parts[2] + 0

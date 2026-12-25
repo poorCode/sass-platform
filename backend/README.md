@@ -7,13 +7,27 @@ backend/
   console-api/    goctl (--style go_zero) placeholder for the control-plane API (/console/api)
   ops-api/        goctl (--style go_zero) placeholder for the internal ops API (/ops/api)
   cmd/
+    errorcatalog/ regenerate/verify the error catalog from docs/api/v1-contract.md §5.2
     fakerouter/   thin binary exposing internal/testutil/fakerouter scenarios
     migrate/      migrate / seed-catalog / partition subcommands (schema migrations live in migrations/)
   internal/
+    apperror/     platform error type + unified JSON envelope + go-zero httpx handler
+    audit/        audit writer: action whitelist, email masking, same-tx tenant/ops/dual write
     catalog/      configs/models.yaml loader + one-shot seed (writes ops_audit_events actor=system)
+    clientinfo/   client IP (X-Forwarded-For leftmost valid / RemoteAddr) + UA truncation to 512 bytes
+    clock/        Clock interface + System/Fake clocks for non-hot-path logic
     dbtest/       TEST_DATABASE_URL / TEST_REDIS_ADDR defaults + temp-database helpers for integration tests
+    errorcatalog/ generated v1 error catalog (code -> 中文说明/建议动作/是否可重试) + Lookup/All
+    estimator/    local tokenizer + bytes/4 fallback estimator, usage_note constants, Reserve formula
+    httpmw/       CSRF double-check, JSON-only content type, security headers, request-ID middleware
+    ids/          injectable prefixed-ULID generator (Real / deterministic NewSequence)
+    pagination/   cursor pagination (limit default 50 max 100, opaque base64url cursor, Page{items,next_cursor})
     partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
+    redact/       redact.Scrub / Sensitive / ScrubMap / ScrubHeader (T-OBS-01)
+    reqid/        request_id (`req_` + ULID) context/header helpers
+    tenant/       tenant-scoped repository base (Scope + Scoped handle; org_id/project_id injected)
     testutil/fakerouter/  shared fake Router scenarios (single source of truth)
+    token/        API key (`sk-` + 43 base62) + token generation and SHA-256 hashing
   migrations/     embedded golang-migrate SQL migrations (up-only, forward compatible)
   docker-compose.test.yml   PostgreSQL 17 + Redis 7 for integration runs
 ```
@@ -63,6 +77,21 @@ Schema notes for later tickets:
 - Test helpers that need an isolated database use `dbtest.TempDB(t)` (creates a throwaway database
   on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.NewTempDB(t)` opens
   an empty throwaway database when a test exercises the migration itself.
+
+Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2:
+
+```sh
+cd backend
+go run ./cmd/errorcatalog -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
+go run ./cmd/errorcatalog -check -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
+```
+
+Shared-library conventions (IMP-03):
+
+- `apperror.Handler` is registered once at startup with `httpx.SetErrorHandlerCtx(apperror.Handler)`; middleware that runs outside httpx uses `apperror.Write(w, r, err)`.
+- `httpmw.RequestID` generates `req_` + ULID before auth, stores it in the context and sets `x-request-id` on every response; `httpmw.CSRFConfig` enforces the `X-CSRF-Token` + Origin/Referer double check on writes (exempt login / accept-invite / reset-password / client-errors via `Exempt`).
+- Config: `json:",default=value"` / `conf.UseEnv()`; time comes from `clock.Clock`, IDs from `ids.Generator` (`reqid.New` is injectable for deterministic tests).
+- `audit.NewWriter(db)` writes tenant (`audit_events`), ops (`ops_audit_events`) or dual-write events; pass the business transaction via `WriteTenantTx`/`WriteOpsTx`/`WriteTenantAndOpsTx` so a failed audit insert rolls the change back.
 
 Regenerate a service after editing its `.api` contract:
 
