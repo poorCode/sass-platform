@@ -12,6 +12,7 @@ import {
   validateModelForm,
   type ModelFormValues,
   type OpsModelItem,
+ opsUserFacingError,
 } from "@/lib/opsModel";
 
 function initialValues(model: OpsModelItem): ModelFormValues {
@@ -31,7 +32,13 @@ function initialValues(model: OpsModelItem): ModelFormValues {
  * max_output_tokens are editable with the optimistic-lock `version`. Success
  * shows a Toast and refreshes the server data.
  */
-export function ModelEditForm({ model }: { model: OpsModelItem }) {
+export function ModelEditForm({
+  model,
+  onUpdated,
+}: {
+  model: OpsModelItem;
+  onUpdated?: (updated: OpsModelItem) => void;
+}) {
   const router = useRouter();
   const { csrfToken } = useOpsSession();
   const [values, setValues] = useState<ModelFormValues>(() => initialValues(model));
@@ -63,11 +70,17 @@ export function ModelEditForm({ model }: { model: OpsModelItem }) {
     setSubmitting(true);
     setError(null);
     try {
-      await opsRequestJson<OpsModelItem>(`/models/${encodeURIComponent(model.id)}`, {
-        method: "PATCH",
-        csrfToken,
-        body: buildModelPatchPayload(values, model.version),
-      });
+      const updated = await opsRequestJson<OpsModelItem>(
+        `/models/${encodeURIComponent(model.id)}`,
+        {
+          method: "PATCH",
+          csrfToken,
+          body: buildModelPatchPayload(values, model.version),
+        },
+      );
+      if (updated && typeof updated.version === "number") {
+        onUpdated?.(updated);
+      }
       showSuccessToast("模型已保存");
       router.refresh();
     } catch (err) {
@@ -79,10 +92,11 @@ export function ModelEditForm({ model }: { model: OpsModelItem }) {
       if (isApiError(err) && err.param && err.param !== "modalities" && err.param in values) {
         setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
       }
-      setError({
-        message: isApiError(err) ? err.message : "网络异常，请检查网络连接后重试",
-        requestId: isApiError(err) ? err.requestId : null,
-      });
+      const info = opsUserFacingError(err);
+      setError({ message: info.message, requestId: info.requestId });
+      if (isApiError(err) && err.status === 409) {
+        router.refresh();
+      }
     } finally {
       setSubmitting(false);
     }

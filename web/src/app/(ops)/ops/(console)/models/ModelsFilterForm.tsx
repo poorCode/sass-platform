@@ -33,6 +33,7 @@ export function ModelsFilterForm({ status, q }: { status: string; q: string }) {
 
   return (
     <form
+      noValidate
       role="search"
       aria-label="筛选模型"
       onSubmit={onSubmit}

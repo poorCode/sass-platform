@@ -13,6 +13,7 @@ import {
   validateModelForm,
   type ModelFormValues,
   type OpsModelItem,
+ opsUserFacingError,
 } from "@/lib/opsModel";
 
 /**
@@ -65,12 +66,11 @@ export function NewModelForm() {
         router.refresh();
         return;
       }
-      const requestId = isApiError(err) ? err.requestId : null;
-      const message = isApiError(err) ? err.message : "网络异常，请检查网络连接后重试";
+      const info = opsUserFacingError(err);
       if (isApiError(err) && err.param && err.param !== "modalities") {
         setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
       }
-      setError({ message, requestId });
+      setError({ message: info.message, requestId: info.requestId });
     } finally {
       setSubmitting(false);
     }

@@ -33,6 +33,7 @@ export function OrgsFilterForm({ status, q }: { status: string; q: string }) {
 
   return (
     <form
+      noValidate
       role="search"
       aria-label="筛选 Organization"
       onSubmit={onSubmit}

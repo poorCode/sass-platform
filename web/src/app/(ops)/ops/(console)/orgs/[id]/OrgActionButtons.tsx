@@ -6,6 +6,7 @@ import { Button, Card } from "@heroui/react";
 import { AlertDialog, Spinner, showSuccessToast } from "@/components/ui";
 import { OpsErrorAlert, useOpsSession } from "@/components/ops";
 import { isApiError } from "@/lib/errors";
+import { opsUserFacingError } from "@/lib/opsModel";
 import { opsRequestJson } from "@/lib/opsApi";
 import type { OpsOrgItem } from "@/lib/opsModel";
 
@@ -39,10 +40,8 @@ export function OrgActionButtons({ org }: { org: OpsOrgItem }) {
         router.refresh();
         return;
       }
-      setError({
-        message: isApiError(err) ? err.message : "网络异常，请检查网络连接后重试",
-        requestId: isApiError(err) ? err.requestId : null,
-      });
+      const info = opsUserFacingError(err);
+      setError({ message: info.message, requestId: info.requestId });
     } finally {
       setSubmitting(false);
     }

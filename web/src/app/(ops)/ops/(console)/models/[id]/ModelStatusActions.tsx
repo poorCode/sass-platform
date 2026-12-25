@@ -14,6 +14,7 @@ import {
   type ModelStatus,
   type ModelTransition,
   type OpsModelItem,
+ opsUserFacingError,
 } from "@/lib/opsModel";
 
 /**
@@ -24,7 +25,13 @@ import {
  * explains the 30-day notice constraint and `deprecated_at`. Success shows a
  * Toast and refreshes the server data (so the new version is picked up).
  */
-export function ModelStatusActions({ model }: { model: OpsModelItem }) {
+export function ModelStatusActions({
+  model,
+  onUpdated,
+}: {
+  model: OpsModelItem;
+  onUpdated?: (updated: OpsModelItem) => void;
+}) {
   const router = useRouter();
   const { csrfToken } = useOpsSession();
   const [submitting, setSubmitting] = useState<ModelStatus | null>(null);
@@ -41,11 +48,17 @@ export function ModelStatusActions({ model }: { model: OpsModelItem }) {
     setSubmitting(transition.to);
     setError(null);
     try {
-      await opsRequestJson<OpsModelItem>(`/models/${encodeURIComponent(model.id)}/status`, {
-        method: "POST",
-        csrfToken,
-        body: { status: transition.to, version: model.version },
-      });
+      const updated = await opsRequestJson<OpsModelItem>(
+        `/models/${encodeURIComponent(model.id)}/status`,
+        {
+          method: "POST",
+          csrfToken,
+          body: { status: transition.to, version: model.version },
+        },
+      );
+      if (updated && typeof updated.version === "number") {
+        onUpdated?.(updated);
+      }
       showSuccessToast(`状态已更新为「${modelStatusLabel(transition.to)}」`);
       router.refresh();
       return true;
@@ -55,10 +68,12 @@ export function ModelStatusActions({ model }: { model: OpsModelItem }) {
         router.refresh();
         return true;
       }
-      setError({
-        message: isApiError(err) ? err.message : "网络异常，请检查网络连接后重试",
-        requestId: isApiError(err) ? err.requestId : null,
-      });
+      const info = opsUserFacingError(err);
+      setError({ message: info.message, requestId: info.requestId });
+      if (isApiError(err) && err.status === 409) {
+        // A stale version: refresh so the latest status/version is shown.
+        router.refresh();
+      }
       return false;
     } finally {
       setSubmitting(null);

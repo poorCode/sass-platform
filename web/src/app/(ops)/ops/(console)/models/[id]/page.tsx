@@ -11,9 +11,7 @@ import {
   type OpsModelItem,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
-import { ModelEditForm } from "./ModelEditForm";
-import { ModelStatusActions } from "./ModelStatusActions";
-import { PriceVersionsCard } from "./PriceVersionsCard";
+import { ModelDetailClient } from "./ModelDetailClient";
 
 type ModelDetailPageProps = {
   params: Promise<{ id: string }>;
@@ -92,14 +90,7 @@ export default async function OpsModelDetailPage({ params }: ModelDetailPageProp
         </p>
       </div>
 
-      <ModelStatusActions model={model} />
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <TitledCard title="基本信息">
-          <ModelEditForm key={`${model.id}:${model.version}`} model={model} />
-        </TitledCard>
-        <PriceVersionsCard key={`prices:${model.id}:${model.version}`} model={model} />
-      </div>
+      <ModelDetailClient model={model} />
     </div>
   );
 }

@@ -84,6 +84,9 @@ export type SeedResult = {
   ops_admin: SeedIdentity;
   /** Per-(viewport, retry) tenant users targeted by ops disable/reset specs. */
   ops_users: SeedIdentity[];
+  /** Per-(viewport, retry) ops-only Organizations and their active Projects. */
+  ops_orgs: { id: string; name: string; status: string }[];
+  ops_projects: { id: string; name: string; status: string }[];
   login_lock_email: string;
   request_ids: string[];
   error_request_ids: string[];

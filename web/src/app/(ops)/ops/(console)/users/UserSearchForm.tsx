@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
 import { FormField } from "@/components/ui";
+import { OpsErrorAlert } from "@/components/ops";
 
 /**
  * Exact email search for `/ops/users`: writes `?email=` into the URL so the
@@ -31,6 +32,7 @@ export function UserSearchForm({ email }: { email: string }) {
 
   return (
     <form
+      noValidate
       role="search"
       aria-label="搜索用户"
       onSubmit={onSubmit}
@@ -46,13 +48,13 @@ export function UserSearchForm({ email }: { email: string }) {
           setValue(next);
           if (error) setError(null);
         }}
-        error={error}
         isRequired
         className="w-[320px] max-w-full"
       />
       <Button type="submit" size="sm">
         搜索
       </Button>
+      {error ? <OpsErrorAlert message={error} className="w-full" /> : null}
     </form>
   );
 }
