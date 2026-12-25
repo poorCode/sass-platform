@@ -10,7 +10,11 @@ TEST_DATABASE_URL ?= postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?
 TEST_REDIS_ADDR ?= 127.0.0.1:16379
 export TEST_DATABASE_URL TEST_REDIS_ADDR
 
-.PHONY: test test-web test-integration compose-up compose-down migrate build lint
+.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down migrate build lint
+
+## bootstrap: one-time fresh-checkout setup (initialise the .ai-context submodules)
+bootstrap:
+	git submodule update --init --depth 1
 
 ## test: backend unit + contract + integration tests (expects the test stack)
 test:
@@ -19,6 +23,10 @@ test:
 ## test-web: web unit tests (Vitest)
 test-web:
 	cd web && pnpm test
+
+## test-web-e2e: install Playwright Chromium if missing, then run E2E (desktop + mobile)
+test-web-e2e:
+	cd web && pnpm exec playwright install chromium && pnpm test:e2e
 
 ## compose-up: start PG + Redis for integration tests
 compose-up:

@@ -15,4 +15,5 @@ removed (IMP-01 / T-WEB-07).
 
 Commands (run in `web/`): `pnpm install --frozen-lockfile`, `pnpm lint`,
 `pnpm exec next typegen && pnpm typecheck`, `pnpm test`, `pnpm build`,
-`pnpm test:e2e`.
+`pnpm test:e2e`. E2E needs Chromium once: `pnpm exec playwright install chromium`
+(or `make test-web-e2e` from the repo root, which installs it if missing).

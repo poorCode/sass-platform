@@ -1,5 +1,10 @@
 import type { Locator } from "@playwright/test";
 
+// E2E runs on macOS locally and Linux (ubuntu-latest) in CI. Computed-style
+// assertions must be platform-neutral: normalise OS-dependent values (e.g. the
+// font stack's `BlinkMacSystemFont` vs `system-ui` slot) instead of asserting
+// one platform's exact output. See CODING_STANDARDS.md.
+
 /** Desktop layout is ≥768px (Tailwind `md`), matching the app breakpoint. */
 export const isDesktop = ({ viewport }: { viewport: { width: number } | null }) =>
   (viewport?.width ?? 1440) >= 768;

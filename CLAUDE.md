@@ -12,6 +12,14 @@ The five canonical labels: `needs-triage`, `needs-info`, `ready-for-agent`, `rea
 
 Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
 
+### Implementation & acceptance
+
+- Ticket order, scope and acceptance per IMP-01..19: `docs/implementation-plan.md`.
+- `T-*` acceptance IDs and the CI gates every ticket's 验收 cites: `docs/operations/testing-strategy.md`.
+
+## Fresh checkout
+
+Run `make bootstrap` once to initialise the `.ai-context/*` submodules (they are empty until then).
 
 ## go-zero
 
