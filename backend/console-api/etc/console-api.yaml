@@ -9,6 +9,8 @@ Redis:
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
+Usage:
+  ExportDir: "${USAGE_EXPORT_DIR}"
 Log:
   Mode: console
   Level: info

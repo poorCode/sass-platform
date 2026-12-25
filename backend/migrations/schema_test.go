@@ -20,6 +20,7 @@ func TestSchema_AllTablesExist(t *testing.T) {
 		"usage_events", "call_records", "usage_aggregates",
 		"audit_events", "ops_audit_events",
 		"ops_users", "ops_sessions", "password_reset_tokens",
+		"usage_exports",
 	}
 	rows, err := db.Query(`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`)
 	if err != nil {
@@ -71,7 +72,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 	// Tenant-scoped, org-level: org_id must exist.
 	for _, table := range []string{
 		"memberships", "invitations", "projects", "quotas",
-		"api_keys", "audit_events", "ops_audit_events",
+		"api_keys", "audit_events", "ops_audit_events", "usage_exports",
 	} {
 		if !columns(table)["org_id"] {
 			t.Errorf("tenant table %s is missing org_id", table)

@@ -705,6 +705,9 @@ service console-api {
 
 	@handler GetUsageExport
 	get /usage/exports/:id (ExportIDReq) returns (ExportJobResp)
+
+	@handler DownloadUsageExport
+	get /usage/exports/:id/download (ExportIDReq)
 }
 
 @server (

@@ -1,9 +1,9 @@
 # console-api
 
 Control-plane API service (`/console/api`), generated with goctl `--style go_zero`.
-The full contract lives in `console-api.api` (45 endpoints across auth/session,
+The full contract lives in `console-api.api` (46 endpoints across auth/session,
 org/members/invitations, projects, API keys, quota, usage, call records, model
-catalog and audit); handlers, logic stubs and types are generated from it.
+catalog and audit); handlers, logic and types are generated from it.
 Endpoint reference: `API.md`.
 
 IMP-04 defines the contract and generated skeletons. IMP-05 implements the
@@ -20,7 +20,11 @@ IMP-07 implements the projects and API keys groups
 `GET /keys/:id/events`) in `internal/projects`, `internal/keys` and
 `internal/access`, plus the `Idempotency-Key` support (`internal/idempotency`,
 wired on create project / create key / rotate key / create invitation; created
-resources return 201). The remaining groups are generated stubs until IMP-08.
+resources return 201). IMP-08 implements quota, usage + CSV exports, call
+records, model catalog, audit events and client-errors (`internal/quota`,
+`internal/usage`, `internal/callrecords`, `internal/catalog`,
+`internal/audit`, `internal/clienterrors`, `internal/timeparams`). All
+contract endpoints are implemented.
 
 ```sh
 goctl api validate -api console-api.api
@@ -50,7 +54,7 @@ Layout:
 
 ```
 console-api/
-  console-api.api   contract (45 /console/api endpoints + 2 health probes)
+  console-api.api   contract (46 /console/api endpoints + 2 health probes)
   API.md            endpoint reference + error codes + examples
   etc/              console-api.yaml (port 8081, DevServer metrics 6060, pprof off)
   internal/
