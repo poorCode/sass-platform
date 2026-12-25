@@ -278,23 +278,30 @@ func TestRun_UsageAndErrorPaths(t *testing.T) {
 		name     string
 		args     []string
 		dsn      string
+		clearEnv []string
 		wantCode int
 		wantErr  string
 	}{
-		{"no args", nil, dsn, 2, "usage: opsctl"},
-		{"unknown group", []string{"bogus"}, dsn, 2, "unknown command"},
-		{"ops-admin no sub", []string{"ops-admin"}, dsn, 2, "missing subcommand"},
-		{"ops-admin unknown sub", []string{"ops-admin", "bogus"}, dsn, 2, "unknown subcommand"},
-		{"create wrong arg count", []string{"ops-admin", "create"}, dsn, 2, "exactly one argument"},
-		{"list extra arg", []string{"ops-admin", "list", "x"}, dsn, 2, "takes no arguments"},
-		{"ops-admin no dsn", []string{"ops-admin", "list"}, "", 1, "DATABASE_URL"},
-		{"canary no redis", []string{"canary", "list"}, dsn, 1, "REDIS_ADDR"},
-		{"create invalid email", []string{"ops-admin", "create", "not-an-email"}, dsn, 2, "invalid email"},
-		{"disable missing user", []string{"ops-admin", "disable", "nobody@example.com"}, dsn, 1, "not found"},
-		{"help", []string{"help"}, dsn, 0, ""},
+		{"no args", nil, dsn, nil, 2, "usage: opsctl"},
+		{"unknown group", []string{"bogus"}, dsn, nil, 2, "unknown command"},
+		{"ops-admin no sub", []string{"ops-admin"}, dsn, nil, 2, "missing subcommand"},
+		{"ops-admin unknown sub", []string{"ops-admin", "bogus"}, dsn, nil, 2, "unknown subcommand"},
+		{"create wrong arg count", []string{"ops-admin", "create"}, dsn, nil, 2, "exactly one argument"},
+		{"list extra arg", []string{"ops-admin", "list", "x"}, dsn, nil, 2, "takes no arguments"},
+		{"ops-admin no dsn", []string{"ops-admin", "list"}, "", []string{"DATABASE_URL", "TEST_DATABASE_URL"}, 1, "DATABASE_URL"},
+		{"canary no redis", []string{"canary", "list"}, dsn, []string{"REDIS_ADDR", "TEST_REDIS_ADDR"}, 1, "REDIS_ADDR"},
+		{"create invalid email", []string{"ops-admin", "create", "not-an-email"}, dsn, nil, 2, "invalid email"},
+		{"disable missing user", []string{"ops-admin", "disable", "nobody@example.com"}, dsn, nil, 1, "not found"},
+		{"help", []string{"help"}, dsn, nil, 0, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			// The "missing DSN / missing Redis" cases rely on the environment
+			// being empty; CI and `make test` export TEST_DATABASE_URL and
+			// TEST_REDIS_ADDR, which the CLI falls back to.
+			for _, k := range tc.clearEnv {
+				t.Setenv(k, "")
+			}
 			var out, errOut bytes.Buffer
 			code := run(ctx, tc.args, tc.dsn, "", strings.NewReader(""), &out, &errOut)
 			if code != tc.wantCode {
