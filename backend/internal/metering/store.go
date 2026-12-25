@@ -126,6 +126,33 @@ func (w *PGWriter) writeBatch(ctx context.Context, tx *sql.Tx, events []Event) (
 	return results, nil
 }
 
+// WriteBatch writes a batch of events in one transaction (the stream consumer
+// contract: batch XREADGROUP → one transaction for the batch). It returns one
+// WriteResult per event in order. If any event fails the whole transaction
+// rolls back and the error is returned; the caller redelivers the batch via
+// XAUTOCLAIM.
+func (w *PGWriter) WriteBatch(ctx context.Context, db *sql.DB, events []Event) ([]WriteResult, error) {
+	if db == nil {
+		return nil, errors.New("metering: nil database")
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("metering: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	results, err := w.writeBatch(ctx, tx, events)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("metering: commit: %w", err)
+	}
+	return results, nil
+}
+
 // Write writes one event in its own transaction. The caller is responsible for
 // bounds on the event (see NormalizeEvent). Errors are returned for the caller
 // to log/spool; a duplicate is not an error.
