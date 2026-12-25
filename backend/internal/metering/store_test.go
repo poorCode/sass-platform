@@ -155,3 +155,110 @@ func assertCount(t *testing.T, db *sql.DB, query string, want int64, args ...any
 		t.Fatalf("query %q = %d, want %d", query, got, want)
 	}
 }
+
+// T-MT-03: out-of-order / late events are accepted regardless of watermark;
+// aggregates are purely additive.
+func TestPGWriter_OutOfOrderEventsAreAccepted(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := metering.NewPGWriter()
+	// Event for 12:00 arrives first, then an earlier event for 09:00, then an
+	// even later one for the same day.
+	for _, tc := range []struct {
+		id  string
+		ts  time.Time
+		tot int64
+	}{
+		{"req_1200", at.Add(2 * time.Hour), 30},
+		{"req_0900", at.Add(-1 * time.Hour), 10},
+		{"req_1100", at.Add(1 * time.Hour), 20},
+	} {
+		res, err := w.Write(context.Background(), db, testEvent(tc.ts, tc.id, tc.tot))
+		if err != nil || !res.UsageEventInserted {
+			t.Fatalf("late event %s: %+v err %v", tc.id, res, err)
+		}
+	}
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	assertCount(t, db, `SELECT total_tokens FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1`, 60, day)
+	assertCount(t, db, `SELECT requests FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1`, 3, day)
+	assertCount(t, db, `SELECT total_tokens FROM usage_aggregates WHERE granularity='hour' AND bucket_start=$1`, 10, at.Add(-1*time.Hour))
+	assertCount(t, db, `SELECT total_tokens FROM usage_aggregates WHERE granularity='hour' AND bucket_start=$1`, 30, at.Add(2*time.Hour))
+}
+
+// T-MT-10: the application role sass_app can INSERT/SELECT the append-only
+// detail tables and dedup registries (the consumer path works as sass_app),
+// but UPDATE/DELETE are rejected both by privilege and by the trigger; no
+// code path updates or deletes usage_events / call_records.
+func TestAppendOnly_AppRoleCanInsertButNotUpdateOrDelete(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// INSERT/SELECT as sass_app works for the consumer path (append-only detail
+	// tables + dedup registries + read/write aggregates).
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`SET LOCAL ROLE sass_app`); err != nil {
+		t.Fatalf("set role sass_app: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO usage_event_keys (request_id, event_time) VALUES ('req_app', $1)`, at); err != nil {
+		t.Fatalf("sass_app insert usage_event_keys: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO usage_events (request_id, org_id, project_id, api_key_id, model_id, model_name,
+		input_tokens, output_tokens, total_tokens, status, event_time)
+		VALUES ('req_app', 'o', 'p', 'k', 'm', 'm', 1, 1, 2, 'success', $1)`, at); err != nil {
+		t.Fatalf("sass_app insert usage_events: %v", err)
+	}
+	if _, err := tx.Exec(`INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, total_tokens)
+		VALUES ('day', '2026-12-15T00:00:00Z', 'o', 'p', 'k', 'm', 1, 2)
+		ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id)
+		DO UPDATE SET requests = usage_aggregates.requests + 1`); err != nil {
+		t.Fatalf("sass_app upsert usage_aggregates: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit as sass_app: %v", err)
+	}
+	// UPDATE/DELETE denied to sass_app (privilege check, separate tx so one
+	// error does not abort the other checks).
+	for _, q := range []string{
+		`UPDATE usage_events SET total_tokens = 999 WHERE request_id = 'req_app'`,
+		`DELETE FROM usage_events WHERE request_id = 'req_app'`,
+		`UPDATE call_records SET http_status = 500`,
+	} {
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`SET LOCAL ROLE sass_app`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Exec(q)
+		_ = tx.Rollback()
+		if err == nil {
+			t.Fatalf("sass_app %q succeeded, want permission denied", q)
+		}
+	}
+	assertCount(t, db, `SELECT total_tokens FROM usage_events WHERE request_id='req_app'`, 2)
+	// As superuser the row-level trigger still rejects UPDATE/DELETE.
+	if _, err := db.Exec(`UPDATE usage_events SET total_tokens = 999 WHERE request_id = 'req_app'`); err == nil {
+		t.Fatal("trigger did not reject UPDATE usage_events")
+	}
+	if _, err := db.Exec(`INSERT INTO call_records (request_id, org_id, project_id, api_key_id, endpoint, http_status, latency_ms, recorded_at)
+		VALUES ('req_cr', 'o', 'p', 'k', '/v1/chat/completions', 200, 0, $1)`, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM call_records`); err == nil {
+		t.Fatal("trigger did not reject DELETE call_records")
+	}
+}
