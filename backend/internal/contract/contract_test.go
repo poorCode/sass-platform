@@ -18,42 +18,28 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/poorCode/sass-platform/backend/internal/contract"
 )
 
 const (
-	goldenDir = "../../testdata/golden"
+	goldenDir = contract.GoldenDir
 	repoRoot  = "../../.."
 )
 
 // ---------------------------------------------------------------------------
-// Golden fixture loading
+// Golden fixture loading (via internal/contract)
 // ---------------------------------------------------------------------------
 
-type fixture struct {
-	rel  string
-	body []byte
-}
+type fixture = contract.Fixture
 
 func loadDir(t *testing.T, sub string) []fixture {
 	t.Helper()
-	dir := filepath.Join(goldenDir, sub)
-	entries, err := os.ReadDir(dir)
+	fs, err := contract.LoadDir(sub)
 	if err != nil {
-		t.Fatalf("read golden dir %s: %v", dir, err)
+		t.Fatalf("load golden dir %s: %v", sub, err)
 	}
-	var out []fixture
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			t.Fatalf("read fixture %s: %v", e.Name(), err)
-		}
-		out = append(out, fixture{rel: sub + "/" + e.Name(), body: b})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].rel < out[j].rel })
-	return out
+	return fs
 }
 
 func TestGolden_DirectoriesExistWithFixtures(t *testing.T) {
@@ -71,7 +57,7 @@ func TestGolden_V1FixturesCoverRequiredShapes(t *testing.T) {
 	fs := loadDir(t, "v1")
 	names := map[string]bool{}
 	for _, f := range fs {
-		names[filepath.Base(f.rel)] = true
+		names[filepath.Base(f.Rel)] = true
 	}
 	for _, required := range []string{
 		"error_envelope_400.json",
@@ -93,12 +79,12 @@ func TestGolden_JSONFixturesAreValidAndShaped(t *testing.T) {
 	envelopeKeys := []string{"message", "type", "param", "code", "request_id"}
 	for _, sub := range []string{"v1", "console", "ops"} {
 		for _, f := range loadDir(t, sub) {
-			if !strings.HasSuffix(f.rel, ".json") {
+			if !strings.HasSuffix(f.Rel, ".json") {
 				continue
 			}
-			t.Run(f.rel, func(t *testing.T) {
+			t.Run(f.Rel, func(t *testing.T) {
 				var v any
-				if err := json.Unmarshal(f.body, &v); err != nil {
+				if err := json.Unmarshal(f.Body, &v); err != nil {
 					t.Fatalf("invalid JSON: %v", err)
 				}
 				// Any fixture with a top-level error object (error_envelope_*,
@@ -119,7 +105,7 @@ func TestGolden_JSONFixturesAreValidAndShaped(t *testing.T) {
 				}
 				// Golden fixtures never embed credential-like content; the
 				// create-key fixture uses an obviously non-key placeholder.
-				raw := string(f.body)
+				raw := string(f.Body)
 				for _, banned := range []string{"Bearer ", "password", "Cookie"} {
 					if strings.Contains(raw, banned) {
 						t.Errorf("fixture contains credential-like content %q", banned)
@@ -435,5 +421,59 @@ func assertParity(t *testing.T, prefix string, doc, api []docEndpoint, wantCount
 	}
 	if len(extra) > 0 {
 		t.Errorf("endpoints in .api but not in doc: %v", extra)
+	}
+}
+
+func TestGolden_ConsoleModelsAndCallRecordDetailShape(t *testing.T) {
+	t.Parallel()
+	models, err := os.ReadFile(filepath.Join(goldenDir, "console/models_list.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ml struct {
+		Items []struct {
+			ID        string `json:"id"`
+			ModelName string `json:"model_name"`
+			Provider  string `json:"provider"`
+			Price     struct {
+				InputPrice int64 `json:"input_price"`
+			} `json:"price"`
+		} `json:"items"`
+		NextCursor *string `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(models, &ml); err != nil {
+		t.Fatal(err)
+	}
+	if len(ml.Items) == 0 || ml.Items[0].ID != ml.Items[0].ModelName || ml.Items[0].Price.InputPrice == 0 {
+		t.Fatalf("console models fixture shape invalid: %+v", ml)
+	}
+	if strings.Contains(string(models), "router_model_id") {
+		t.Error("console models fixture must not expose router_model_id")
+	}
+	if ml.NextCursor != nil {
+		t.Errorf("console models next_cursor = %v, want null", ml.NextCursor)
+	}
+
+	detail, err := os.ReadFile(filepath.Join(goldenDir, "console/call_record_detail.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Record struct {
+			RequestID string  `json:"request_id"`
+			TTFTMs    *int    `json:"ttft_ms"`
+			UsageNote *string `json:"usage_note"`
+		} `json:"record"`
+		UsageEventFound bool `json:"usage_event_found"`
+		UsageEvent      struct {
+			RequestID string `json:"request_id"`
+			Found     bool   `json:"found"`
+		} `json:"usage_event"`
+	}
+	if err := json.Unmarshal(detail, &d); err != nil {
+		t.Fatal(err)
+	}
+	if d.Record.RequestID == "" || !d.UsageEventFound || d.UsageEvent.RequestID != d.Record.RequestID || !d.UsageEvent.Found {
+		t.Fatalf("call record detail fixture shape invalid: %+v", d)
 	}
 }

@@ -62,8 +62,9 @@ type CallRecordDetailReq struct {
 }
 
 type CallRecordDetailResp struct {
-	Record          CallRecordItem `json:"record"`
-	UsageEventFound bool           `json:"usage_event_found"`
+	Record          CallRecordItem    `json:"record"`
+	UsageEventFound bool              `json:"usage_event_found"`
+	UsageEvent      UsageEventLocator `json:"usage_event"`
 }
 
 type CallRecordItem struct {
@@ -239,7 +240,8 @@ type LoginResp struct {
 }
 
 type MemberIDReq struct {
-	ID string `path:"id"`
+	ID       string `path:"id"`
+	Password string `json:"password" validate:"required"`
 }
 
 type MemberItem struct {
@@ -259,6 +261,7 @@ type MemberListResp struct {
 
 type ModelItem struct {
 	ID              string         `json:"id"`
+	ModelName       string         `json:"model_name"`
 	Provider        string         `json:"provider"`
 	Modalities      []string       `json:"modalities"`
 	ContextWindow   int            `json:"context_window"`
@@ -271,7 +274,8 @@ type ModelItem struct {
 }
 
 type ModelListResp struct {
-	Items []ModelItem `json:"items"`
+	Items      []ModelItem `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
 }
 
 type ModelPriceItem struct {
@@ -301,8 +305,9 @@ type PatchKeyReq struct {
 }
 
 type PatchMemberReq struct {
-	ID   string `path:"id"`
-	Role string `json:"role" validate:"required"`
+	ID       string `path:"id"`
+	Role     string `json:"role" validate:"required"`
+	Password string `json:"password,optional"`
 }
 
 type PatchOrgReq struct {
@@ -373,6 +378,7 @@ type SwitchOrgResp struct {
 
 type UsageBucket struct {
 	BucketStart         string `json:"bucket_start"`
+	DimensionValue      string `json:"dimension_value"`
 	ProjectID           string `json:"project_id"`
 	APIKeyID            string `json:"api_key_id"`
 	ModelID             string `json:"model_id"`
@@ -385,8 +391,15 @@ type UsageBucket struct {
 	EstimatedEvents     int64  `json:"estimated_events"`
 }
 
+type UsageEventLocator struct {
+	RequestID string `json:"request_id"`
+	Found     bool   `json:"found"`
+	Status    string `json:"status"`
+}
+
 type UsageQuery struct {
 	Granularity string `form:"granularity,optional"`
+	Dimension   string `form:"dimension,optional"`
 	Project     string `form:"project,optional"`
 	Key         string `form:"key,optional"`
 	Model       string `form:"model,optional"`
@@ -396,6 +409,7 @@ type UsageQuery struct {
 
 type UsageResp struct {
 	Granularity string        `json:"granularity"`
+	Dimension   string        `json:"dimension"`
 	Buckets     []UsageBucket `json:"buckets"`
 }
 

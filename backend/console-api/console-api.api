@@ -140,10 +140,14 @@ type MemberListResp {
 type PatchMemberReq {
 	ID   string `path:"id"`
 	Role string `json:"role" validate:"required"`
+	// Password confirms the current user for sensitive role changes
+	// (demoting/removing an Owner; docs/architecture/console-identity.md §7).
+	Password string `json:"password,optional"`
 }
 
 type MemberIDReq {
-	ID string `path:"id"`
+	ID       string `path:"id"`
+	Password string `json:"password" validate:"required"`
 }
 
 type InvitationItem {
@@ -284,16 +288,20 @@ type QuotaResp {
 // Usage (docs/api/console-api.md §2.6)
 // ---------------------------------------------------------------------------
 type UsageQuery {
+	// Granularity is "hour" or "day" (docs/data/metering-model.md §4.3).
 	Granularity string `form:"granularity,optional"`
-	Project     string `form:"project,optional"`
-	Key         string `form:"key,optional"`
-	Model       string `form:"model,optional"`
-	From        string `form:"from,optional"`
-	To          string `form:"to,optional"`
+	// Dimension is the grouping dimension: "project", "key" or "model".
+	Dimension string `form:"dimension,optional"`
+	Project   string `form:"project,optional"`
+	Key       string `form:"key,optional"`
+	Model     string `form:"model,optional"`
+	From      string `form:"from,optional"`
+	To        string `form:"to,optional"`
 }
 
 type UsageBucket {
 	BucketStart         string `json:"bucket_start"`
+	DimensionValue      string `json:"dimension_value"`
 	ProjectID           string `json:"project_id"`
 	APIKeyID            string `json:"api_key_id"`
 	ModelID             string `json:"model_id"`
@@ -308,6 +316,7 @@ type UsageBucket {
 
 type UsageResp {
 	Granularity string        `json:"granularity"`
+	Dimension   string        `json:"dimension"`
 	Buckets     []UsageBucket `json:"buckets"`
 }
 
@@ -398,9 +407,18 @@ type CallRecordDetailReq {
 	RequestID string `path:"request_id"`
 }
 
+// UsageEventLocator points at the UsageEvent matching a CallRecord's
+// request_id for reconciliation/audit drill-down (docs/api/console-api.md §2.7).
+type UsageEventLocator {
+	RequestID string `json:"request_id"`
+	Found     bool   `json:"found"`
+	Status    string `json:"status"`
+}
+
 type CallRecordDetailResp {
-	Record          CallRecordItem `json:"record"`
-	UsageEventFound bool           `json:"usage_event_found"`
+	Record          CallRecordItem    `json:"record"`
+	UsageEventFound bool              `json:"usage_event_found"`
+	UsageEvent      UsageEventLocator `json:"usage_event"`
 }
 
 // ---------------------------------------------------------------------------
@@ -415,8 +433,10 @@ type ModelPriceItem {
 }
 
 // ModelItem is the public catalog view; router_model_id is never exposed.
+// ID is the public model name (model_name), matching GET /v1/models id.
 type ModelItem {
 	ID              string         `json:"id"`
+	ModelName       string         `json:"model_name"`
 	Provider        string         `json:"provider"`
 	Modalities      []string       `json:"modalities"`
 	ContextWindow   int            `json:"context_window"`
@@ -429,7 +449,8 @@ type ModelItem {
 }
 
 type ModelListResp {
-	Items []ModelItem `json:"items"`
+	Items      []ModelItem `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
 }
 
 type AuditEventsQuery {
@@ -652,7 +673,7 @@ service console-api {
 )
 service console-api {
 	@handler ListModels
-	get /models returns (ModelListResp)
+	get /models (ListQuery) returns (ModelListResp)
 }
 
 @server (

@@ -100,8 +100,8 @@ type CreateModelReq {
 	Provider        string   `json:"provider" validate:"required"`
 	RouterModelID   string   `json:"router_model_id" validate:"required"`
 	Modalities      []string `json:"modalities" validate:"required"`
-	ContextWindow   int      `json:"context_window" validate:"required"`
-	MaxOutputTokens int      `json:"max_output_tokens" validate:"required"`
+	ContextWindow   int      `json:"context_window" validate:"required,gt=0"`
+	MaxOutputTokens int      `json:"max_output_tokens" validate:"required,gt=0"`
 }
 
 type ModelIDReq {
@@ -116,7 +116,7 @@ type PatchModelReq {
 	ContextWindow   *int     `json:"context_window,optional"`
 	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
 	Version         int64    `json:"version" validate:"required"`
-	ModelName       *string  `json:"model_name,optional"`
+	ModelName       *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
 }
 
 type ModelStatusReq {
@@ -125,14 +125,21 @@ type ModelStatusReq {
 	Version int64  `json:"version" validate:"required"`
 }
 
+type ListModelPricesReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
 type ModelPricesResp {
-	Items []ModelPriceItem `json:"items"`
+	Items      []ModelPriceItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
 }
 
 type AddPriceReq {
 	ID              string `path:"id"`
-	InputPrice      int64  `json:"input_price"`
-	OutputPrice     int64  `json:"output_price"`
+	InputPrice      int64  `json:"input_price" validate:"gte=0"`
+	OutputPrice     int64  `json:"output_price" validate:"gte=0"`
 	CacheReadPrice  *int64 `json:"cache_read_price,optional"`
 	CacheWritePrice *int64 `json:"cache_write_price,optional"`
 	ReasoningPrice  *int64 `json:"reasoning_price,optional"`
@@ -178,8 +185,15 @@ type OrgIDReq {
 	ID string `path:"id"`
 }
 
+type ListOrgProjectsReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
 type OrgProjectsResp {
-	Items []OrgProjectItem `json:"items"`
+	Items      []OrgProjectItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
 }
 
 type OrgProjectItem {
@@ -201,10 +215,10 @@ type QuotaResp {
 
 type PatchQuotaReq {
 	ID                string `path:"id"`
-	RPM               int    `json:"rpm" validate:"required"`
-	TPM               int64  `json:"tpm" validate:"required"`
-	Concurrency       int    `json:"concurrency" validate:"required"`
-	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"required"`
+	RPM               int    `json:"rpm" validate:"required,gt=0"`
+	TPM               int64  `json:"tpm" validate:"required,gt=0"`
+	Concurrency       int    `json:"concurrency" validate:"required,gt=0"`
+	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"gte=0"`
 	ProjectVersion    int64  `json:"project_version" validate:"required"`
 }
 
@@ -300,7 +314,7 @@ service ops-api {
 	post /models/:id/status (ModelStatusReq) returns (ModelItem)
 
 	@handler ListModelPrices
-	get /models/:id/prices (ModelIDReq) returns (ModelPricesResp)
+	get /models/:id/prices (ListModelPricesReq) returns (ModelPricesResp)
 
 	@handler AddModelPrice
 	post /models/:id/prices (AddPriceReq) returns (ModelPriceItem)
@@ -327,7 +341,7 @@ service ops-api {
 	post /orgs/:id/resume (OrgIDReq) returns (OrgItem)
 
 	@handler ListOrgProjects
-	get /orgs/:id/projects (OrgIDReq) returns (OrgProjectsResp)
+	get /orgs/:id/projects (ListOrgProjectsReq) returns (OrgProjectsResp)
 }
 
 @server (

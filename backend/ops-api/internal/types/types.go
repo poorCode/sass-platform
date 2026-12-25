@@ -5,8 +5,8 @@ package types
 
 type AddPriceReq struct {
 	ID              string `path:"id"`
-	InputPrice      int64  `json:"input_price"`
-	OutputPrice     int64  `json:"output_price"`
+	InputPrice      int64  `json:"input_price" validate:"gte=0"`
+	OutputPrice     int64  `json:"output_price" validate:"gte=0"`
 	CacheReadPrice  *int64 `json:"cache_read_price,optional"`
 	CacheWritePrice *int64 `json:"cache_write_price,optional"`
 	ReasoningPrice  *int64 `json:"reasoning_price,optional"`
@@ -18,8 +18,8 @@ type CreateModelReq struct {
 	Provider        string   `json:"provider" validate:"required"`
 	RouterModelID   string   `json:"router_model_id" validate:"required"`
 	Modalities      []string `json:"modalities" validate:"required"`
-	ContextWindow   int      `json:"context_window" validate:"required"`
-	MaxOutputTokens int      `json:"max_output_tokens" validate:"required"`
+	ContextWindow   int      `json:"context_window" validate:"required,gt=0"`
+	MaxOutputTokens int      `json:"max_output_tokens" validate:"required,gt=0"`
 }
 
 type CreateOrgReq struct {
@@ -41,6 +41,18 @@ type ErrorResponse struct {
 
 type HealthResp struct {
 	Status string `json:"status"`
+}
+
+type ListModelPricesReq struct {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type ListOrgProjectsReq struct {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
 }
 
 type LoginReq struct {
@@ -98,7 +110,8 @@ type ModelPriceItem struct {
 }
 
 type ModelPricesResp struct {
-	Items []ModelPriceItem `json:"items"`
+	Items      []ModelPriceItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
 }
 
 type ModelStatusReq struct {
@@ -158,7 +171,8 @@ type OrgProjectItem struct {
 }
 
 type OrgProjectsResp struct {
-	Items []OrgProjectItem `json:"items"`
+	Items      []OrgProjectItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
 }
 
 type PatchModelReq struct {
@@ -169,15 +183,15 @@ type PatchModelReq struct {
 	ContextWindow   *int     `json:"context_window,optional"`
 	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
 	Version         int64    `json:"version" validate:"required"`
-	ModelName       *string  `json:"model_name,optional"`
+	ModelName       *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
 }
 
 type PatchQuotaReq struct {
 	ID                string `path:"id"`
-	RPM               int    `json:"rpm" validate:"required"`
-	TPM               int64  `json:"tpm" validate:"required"`
-	Concurrency       int    `json:"concurrency" validate:"required"`
-	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"required"`
+	RPM               int    `json:"rpm" validate:"required,gt=0"`
+	TPM               int64  `json:"tpm" validate:"required,gt=0"`
+	Concurrency       int    `json:"concurrency" validate:"required,gt=0"`
+	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"gte=0"`
 	ProjectVersion    int64  `json:"project_version" validate:"required"`
 }
 
