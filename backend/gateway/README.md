@@ -179,3 +179,31 @@ table, T-GW-11 graceful shutdown & health, T-GW-12 snapshot hot reload),
 T-AUTH-02/T-AUTH-03 (auth package), T-CAT-01 (`/v1/models*`), T-MT-04 (XADD →
 direct PG → spool → replay fault injection), T-AUD-10 (`upstream_error`
 whitelist/scrub).
+
+## Observability (IMP-17)
+
+- **Logs**: stdout JSON via go-zero `logx` with unified key names (`ts`,
+  `level`, `service`, `msg`, `trace_id`, `span_id`; `internal/obslog`); one
+  summary info log per request with `request_id`, `org_id`, `project_id`,
+  `api_key_id`, `model`, `endpoint`, `http_status`, `error_code`,
+  `latency_ms`, `ttft_ms` (streams); failed requests add an error log with
+  scrubbed detail. No request/response body, SSE frame or credential is ever
+  logged (`redact.Scrub` writer). `Verbose` and native `Log`/`Trace`/`DetailedLogHandler`
+  stay off.
+- **Tracing**: server span `POST /v1/chat/completions` (ends when a stream
+  ends, carries `ttft_ms`) with child spans `auth`, `quota`,
+  `router.forward` (client span with the W3C `traceparent` injected for the
+  Router) and `meter.enqueue`; `otlpgrpc` exporter via
+  `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_SAMPLING_RATIO` (prod 0.1, else 1.0).
+  Unsampled requests still forward a valid `traceparent` with flags `00`.
+- **Metrics** (internal `DevServer` port `6060`, pprof off): data-plane
+  `gateway_requests_total` (endpoint, model, class),
+  `gateway_request_duration_ms`, `gateway_ttft_ms`,
+  `gateway_streams_total`, `gateway_stream_interruptions_total`,
+  `gateway_inflight_requests`, `gateway_breaker_open_instances`,
+  `gateway_auth_redis_fallbacks_total`; Router per instance
+  `router_requests_total`, `router_request_duration_ms`,
+  `router_breaker_state`; metering `metering_xadd_failures_total`,
+  `metering_spool_files`, `metering_dead_letter_length`,
+  `metering_daily_reconciliation_diff`; infrastructure `infra_dependency_up`,
+  `infra_pg_pool_connections` (refreshed on `/readyz`).

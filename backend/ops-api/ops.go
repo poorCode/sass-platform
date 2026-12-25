@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/config"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/server"
 
@@ -39,6 +40,8 @@ func main() {
 	}
 
 	srv := server.New(c, db, rds)
+	// JSON stdout logs scrubbed through redact.Scrub (T-OBS-02).
+	obslog.InstallWriter()
 	defer srv.Stop()
 
 	fmt.Printf("Starting server at %s:%d...\n", c.Host, c.Port)

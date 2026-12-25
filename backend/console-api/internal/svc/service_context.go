@@ -19,6 +19,8 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
 )
@@ -39,14 +41,23 @@ type ServiceContext struct {
 	Usage        *usage.Service
 	ClientErrors *clienterrors.Service
 
+	// Metrics is the process-wide Prometheus business metrics registry
+	// (observability.md §3.4).
+	Metrics *metrics.Registry
+
 	// Middleware fields consumed by the goctl-generated routes.go
 	// (rest.WithMiddlewares([]{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware}, ...)).
 	AuthMiddleware rest.Middleware
 	CSRFMiddleware rest.Middleware
 	RBACMiddleware rest.Middleware
+
+	// LogMiddleware emits the one-per-request unified summary log (T-OBS-02)
+	// and records the control-plane request counter.
+	LogMiddleware rest.Middleware
 }
 
 func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceContext {
+	reg := metrics.Default()
 	authSvc := auth.NewService(db, rds, clock.System{}, auth.Config{
 		SessionSecret:         c.Auth.SessionSecret,
 		IdleTTL:               c.Auth.IdleTTL,
@@ -54,7 +65,12 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		LoginMaxFailures:      c.Auth.LoginMaxFailures,
 		LoginWindow:           c.Auth.LoginWindow,
 		ResetPasswordMaxPerIP: c.Auth.ResetPasswordMaxPerIP,
+		LoginSuccessHook:      reg.LoginSuccess,
+		LoginFailureHook:      reg.LoginFailure,
+		SessionFallbackHook:   reg.SessionRedisFallback,
 	})
+	clientErrorsSvc := clienterrors.NewService(rds)
+	clientErrorsSvc.OnAccepted = reg.ClientError
 	orgSvc := org.NewService(db, clock.System{}, org.Config{SiteOrigin: c.Auth.SiteOrigin})
 	projectsSvc := projects.NewService(db, rds, clock.System{})
 	keysSvc := keys.NewService(db, rds, clock.System{})
@@ -75,10 +91,14 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Audit:        auditSvc,
 		CallRecords:  callRecordsSvc,
 		Usage:        usage.NewService(db, clock.System{}, usage.Config{ExportDir: c.Usage.ExportDir}),
-		ClientErrors: clienterrors.NewService(rds),
+		ClientErrors: clientErrorsSvc,
+		Metrics:      reg,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
 	ctx.RBACMiddleware = middleware.NewRBACMiddleware(db).Handle
+	ctx.LogMiddleware = obslog.Middleware(obslog.ServiceConsoleAPI, obslog.WithOnFinish(func(sum obslog.Summary) {
+		reg.ConsoleRequest(sum.Endpoint, sum.HTTPStatus)
+	}))
 	return ctx
 }

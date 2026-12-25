@@ -15,6 +15,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/config"
@@ -159,10 +160,12 @@ func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string
 }
 
 func restConf(port int) rest.RestConf {
+	lc := logx.LogConf{Mode: "console", Level: "error"}
+	obslog.ApplyLogConf(&lc, "ops-api-test")
 	return rest.RestConf{
 		ServiceConf: service.ServiceConf{
 			Name: "ops-api-test",
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
+			Log:  lc,
 		},
 		Host: "127.0.0.1",
 		Port: port,

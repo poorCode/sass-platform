@@ -135,3 +135,20 @@ goctl api validate -api ops-api.api
 goctl api go -api ops-api.api -dir . --style go_zero
 go run . -f etc/ops-api.yaml
 ```
+
+## Observability (IMP-17)
+
+- **Logs**: stdout JSON with the unified fields (`internal/obslog`); one
+  summary info log per request (`request_id`, `endpoint`, `http_status`,
+  `error_code`, `latency_ms`) and an error log with scrubbed detail on
+  failures; no body/cookies/passwords. Native go-zero `Log`/`Trace` are
+  disabled.
+- **Tracing**: OTel server span per handler (`internal/otelx`), W3C
+  `traceparent`, `otlpgrpc` exporter (`OTEL_EXPORTER_OTLP_ENDPOINT`,
+  `OTEL_SAMPLING_RATIO`; prod 0.1, staging/local 1.0).
+- **Metrics**: `DevServer` internal port `6060` (`/metrics`), pprof off;
+  public port `8082` exposes only `/ops/api` + `/healthz` + `/readyz`.
+  Control-plane metrics (`console_api_requests_total`,
+  `console_login_{failures,successes}_total`,
+  `console_session_redis_fallbacks_total`, `infra_dependency_up`,
+  `infra_pg_pool_connections`).

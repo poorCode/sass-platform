@@ -76,7 +76,8 @@ jobs:
             usage/internal/rebuild usage/internal/retention usage/internal/server \
             console-api/internal/timeparams console-api/internal/quota console-api/internal/catalog \
             console-api/internal/audit console-api/internal/callrecords console-api/internal/usage \
-            console-api/internal/clienterrors
+            console-api/internal/clienterrors \
+            internal/obslog internal/otelx internal/metrics
 
       - name: Stop test compose
         if: always()

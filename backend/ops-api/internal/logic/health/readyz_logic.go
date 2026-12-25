@@ -27,8 +27,8 @@ func NewReadyzLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ReadyzLogi
 }
 
 func (l *ReadyzLogic) Readyz() (resp *types.HealthResp, err error) {
-	// Placeholder readiness: dependency checks (Redis/PG) arrive with the
-	// service implementation; a running process reports ready so the skeleton
-	// can serve probes in the Compose stack.
+	// Refresh the infrastructure availability / connection-pool metrics
+	// (observability.md §3.5) on every readiness probe.
+	l.svcCtx.Metrics.RecordInfraHealth(l.ctx, l.svcCtx.DB, l.svcCtx.RDS)
 	return &types.HealthResp{Status: "ready"}, nil
 }

@@ -71,4 +71,26 @@ func TestLoadGatewayYAML(t *testing.T) {
 	if c.Middlewares.Timeout || c.Middlewares.MaxBytes || c.Middlewares.Breaker || c.Middlewares.Shedding || c.Middlewares.MaxConns {
 		t.Fatalf("native middlewares = %+v", c.Middlewares)
 	}
+	// T-OBS-02/§2: native Log/Trace are replaced by internal/obslog and
+	// internal/otelx; Verbose must stay off (it buffers full response bodies);
+	// built-in Prometheus HTTP metrics stay enabled.
+	if c.Middlewares.Log || c.Middlewares.Trace {
+		t.Fatalf("native Log/Trace must be disabled: %+v", c.Middlewares)
+	}
+	if !c.Middlewares.Prometheus {
+		t.Fatalf("native Prometheus middleware should be enabled: %+v", c.Middlewares)
+	}
+	if c.Verbose {
+		t.Fatal("gateway Verbose must be disabled (buffers full response bodies)")
+	}
+	if c.Log.Encoding != "json" {
+		t.Fatalf("Log.Encoding = %q, want json", c.Log.Encoding)
+	}
+	if !c.Telemetry.Disabled {
+		t.Fatal("native go-zero Telemetry must be disabled (internal/otelx owns tracing)")
+	}
+	// Deployment §4: DevServer is the internal metrics port; pprof is off.
+	if c.DevServer.Port != 6060 || !c.DevServer.EnableMetrics || c.DevServer.EnablePprof {
+		t.Fatalf("DevServer = %+v, want port 6060 / metrics on / pprof off", c.DevServer)
+	}
 }

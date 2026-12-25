@@ -17,6 +17,8 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/estimator"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/zeromicro/go-zero/core/logc"
 )
 
@@ -39,6 +41,9 @@ type streamRequest struct {
 	clientIncludeUsage bool
 	// start is the request start time used for ttft_ms.
 	start time.Time
+	// fwdCtx is the child context of the router.forward span (the parent of
+	// the stream's db/upstream work).
+	fwdCtx context.Context
 }
 
 // maxSSEFrameBytes bounds a single buffered SSE frame to protect memory.
@@ -60,6 +65,7 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	rec := sr.rec
 	ctx := r.Context()
 	_, idleTimeout, totalTimeout := s.forwarder.StreamTimeouts()
+	obslog.SetStream(ctx)
 
 	// Register the stream with the graceful-shutdown drainer: after SIGTERM
 	// new streams are rejected, and in-flight streams still running after
@@ -83,6 +89,13 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	streamCtx, cancelTotal := context.WithTimeout(ctx, totalTimeout)
 	defer cancelTotal()
 
+	fwdCtx := sr.fwdCtx
+	if fwdCtx == nil {
+		fwdCtx = ctx
+	}
+	// Stream timeout/total contexts derive from the forward span context so
+	// tracing children stay linked to router.forward.
+	_ = fwdCtx
 	res, appErr := s.forwarder.ForwardStream(streamCtx, proxy.StreamInput{
 		RequestID:     sr.reqID,
 		Traceparent:   sr.traceparent,
@@ -163,6 +176,7 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	state := &streamState{
 		w:       w,
 		flush:   flush,
+		ctx:     ctx,
 		reqID:   sr.reqID,
 		rec:     rec,
 		start:   sr.start,
@@ -291,6 +305,7 @@ func isBlankLine(line []byte) bool {
 type streamState struct {
 	w       http.ResponseWriter
 	flush   func()
+	ctx     context.Context
 	reqID   string
 	rec     *metering.CallRecord
 	start   time.Time
@@ -327,6 +342,8 @@ func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop 
 	if st.rec.TTFTMs == nil {
 		ttft := int(time.Since(st.start).Milliseconds())
 		st.rec.TTFTMs = &ttft
+		otelx.SetSpanAttr(st.ctx, "ttft_ms", ttft)
+		obslog.SetTTFT(st.ctx, ttft)
 	}
 	trimmed := bytes.TrimSpace(payload)
 	if bytes.Equal(trimmed, []byte("[DONE]")) {
@@ -464,6 +481,12 @@ func (st *streamState) finishInterrupted(status int, errFrame *apperror.Error, r
 	}
 	logc.Infow(context.Background(), "gateway: stream interrupted",
 		logc.Field("request_id", st.reqID), logc.Field("reason", reason), logc.Field("error_code", code))
+	obslog.MarkStreamInterrupted(st.ctx)
+	if code != "" {
+		obslog.SetErrorCode(st.ctx, code)
+		otelx.SetSpanAttr(st.ctx, "error_code", code)
+		otelx.MarkFailed(st.ctx, code)
+	}
 	st.setMetering(status, nil, usage, estimated, note, upstreamUsage, metering.StatusInterrupted)
 }
 

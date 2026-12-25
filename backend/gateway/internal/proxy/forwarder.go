@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -49,6 +50,28 @@ type Forwarder struct {
 	endpoints []*endpoint
 	next      atomic.Uint64
 	est       *estimator.Estimator
+	mu        sync.Mutex
+	observer  func(instance, result string, latencyMs int)
+}
+
+// SetObserver sets a callback invoked once per upstream attempt (across
+// retries, one call per attempt) with the Router instance URL, the result
+// classification (success, upstream_error, upstream_timeout, service_unavailable,
+// ...) and the latency in milliseconds
+// (router_requests_total / router_request_duration_ms metrics).
+func (f *Forwarder) SetObserver(fn func(instance, result string, latencyMs int)) {
+	f.mu.Lock()
+	f.observer = fn
+	f.mu.Unlock()
+}
+
+func (f *Forwarder) observe(instance, result string, latencyMs int) {
+	f.mu.Lock()
+	fn := f.observer
+	f.mu.Unlock()
+	if fn != nil {
+		fn(instance, result, latencyMs)
+	}
 }
 
 // NewForwarder builds a Forwarder with an HTTP/1.1 keep-alive pool sized per
@@ -338,9 +361,11 @@ func (f *Forwarder) do(ctx context.Context, in ForwardInput, body []byte, stream
 			return nil, nil, mapTransportError(ctx, err)
 		}
 		ep := f.endpoints[(start+i)%n]
+		epStart := time.Now()
 		promise, err := ep.br.Allow()
 		if err != nil {
 			// Breaker open: fast-fail this instance and try another one.
+			f.observe(ep.url, "breaker_open", int(time.Since(epStart).Milliseconds()))
 			lastErr = unavailableError()
 			continue
 		}
@@ -348,6 +373,7 @@ func (f *Forwarder) do(ctx context.Context, in ForwardInput, body []byte, stream
 		if reqErr != nil {
 			promise.Reject(reqErr.Error())
 			lastErr = mapTransportError(ctx, reqErr)
+			f.observe(ep.url, lastErr.Code, int(time.Since(epStart).Milliseconds()))
 			if retriesLeft > 0 && i < n-1 && retryableBeforeResponse(reqErr, ctx) {
 				retriesLeft--
 				continue
@@ -356,8 +382,10 @@ func (f *Forwarder) do(ctx context.Context, in ForwardInput, body []byte, stream
 		}
 		if resp.StatusCode >= 500 {
 			promise.Reject(resp.Status)
+			f.observe(ep.url, "upstream_5xx", int(time.Since(epStart).Milliseconds()))
 		} else {
 			promise.Accept()
+			f.observe(ep.url, "success", int(time.Since(epStart).Milliseconds()))
 		}
 		return resp, cancelReq, nil
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/usage/internal/config"
 	"github.com/poorCode/sass-platform/backend/usage/internal/server"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -34,11 +35,13 @@ func freePort(t *testing.T) int {
 func start(t *testing.T, db *sql.DB, rds *redis.Redis) string {
 	t.Helper()
 	port := freePort(t)
+	lc := logx.LogConf{Mode: "console", Level: "error"}
+	obslog.ApplyLogConf(&lc, "usage-test")
 	c := config.Config{
 		RestConf: rest.RestConf{
 			ServiceConf: service.ServiceConf{
 				Name: "usage-test",
-				Log:  logx.LogConf{Mode: "console", Level: "error"},
+				Log:  lc,
 			},
 			Host: "127.0.0.1",
 			Port: port,

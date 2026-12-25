@@ -1,6 +1,7 @@
 package errorcatalog_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,5 +172,40 @@ func TestAll_ReturnsContractOrderCopy(t *testing.T) {
 	all[0].Code = "mutated"
 	if e, _ := errorcatalog.Lookup("invalid_request"); e.Code != "invalid_request" {
 		t.Fatal("All() returned an aliased slice")
+	}
+}
+
+// T-OBS-04: the web console's error-catalog.json (consumed by /docs and the
+// call-record detail) is generated from the same contract table and must stay
+// in sync (regenerate with `go run ./cmd/errorcatalog`).
+func TestVerify_WebErrorCatalogJSONMatchesContractDoc(t *testing.T) {
+	t.Parallel()
+	const webCatalog = "../../../web/src/lib/error-catalog.json"
+	doc := readContract(t)
+	if err := cataloggen.VerifyJSON(string(doc), webCatalog); err != nil {
+		t.Fatalf("web error catalog is stale; regenerate with `go run ./cmd/errorcatalog -json-out ../web/src/lib/error-catalog.json`: %v", err)
+	}
+	got, err := os.ReadFile(webCatalog)
+	if err != nil {
+		t.Fatalf("read %s: %v", webCatalog, err)
+	}
+	entries, err := cataloggen.ParseV1(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded []struct {
+		Code  string `json:"code"`
+		Retry bool   `json:"retryable"`
+	}
+	if err := json.Unmarshal(got, &decoded); err != nil {
+		t.Fatalf("web catalog is not valid JSON: %v", err)
+	}
+	if len(decoded) != len(entries) {
+		t.Fatalf("web catalog has %d entries, contract has %d", len(decoded), len(entries))
+	}
+	for i, e := range entries {
+		if decoded[i].Code != e.Code || decoded[i].Retry != e.Retryable {
+			t.Errorf("entry %d = %+v, want code=%s retryable=%v", i, decoded[i], e.Code, e.Retryable)
+		}
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/estimator"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -36,6 +37,7 @@ type service struct {
 	limiter   *ratelimit.Limiter
 	forwarder *proxy.Forwarder
 	metering  metering.Enqueuer
+	metrics   *metrics.Registry
 	drainer   *drainer
 }
 
@@ -52,23 +54,43 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	}
 	snap := catalog.NewSnapshotterWithConfig(db, rds, snapCfg)
 	s := &service{
-		cfg:       c,
-		db:        db,
-		rds:       rds,
-		clk:       clk,
-		auth:      auth.New(db, rds, auth.Config{CacheTTL: c.Auth.CacheTTL, NegativeTTL: c.Auth.NegativeTTL}, clk),
-		catalog:   snap,
-		est:       est,
-		forwarder: proxy.NewForwarder(c.Router, est),
-		metering: metering.NewFallbackEnqueuer(metering.FallbackConfig{
-			Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
-			DB:       db,
-			SpoolDir: c.Metering.SpoolDir,
-			Retries:  c.Metering.PGRetries,
-			Observer: metering.ObserverFunc(observeMeteringSignal),
-		}),
+		cfg:     c,
+		db:      db,
+		rds:     rds,
+		clk:     clk,
+		metrics: metrics.Default(),
+		est:     est,
 		drainer: newDrainer(c.Graceful.DrainTimeout),
 	}
+	s.auth = auth.New(db, rds, auth.Config{
+		CacheTTL:     c.Auth.CacheTTL,
+		NegativeTTL:  c.Auth.NegativeTTL,
+		FallbackHook: s.metrics.AuthRedisFallback,
+	}, clk)
+	s.catalog = snap
+	s.forwarder = proxy.NewForwarder(c.Router, est)
+	s.forwarder.SetObserver(func(instance, result string, latencyMs int) {
+		s.metrics.RouterForward(instance, result, latencyMs)
+		// Router per-instance breaker state (observability.md §3.2): a
+		// breaker_open rejection marks the instance open (and counts it in
+		// gateway_breaker_open_instances); the next passing request closes it.
+		switch result {
+		case "breaker_open":
+			s.metrics.SetRouterBreakerState(instance, true)
+		case "success":
+			s.metrics.SetRouterBreakerState(instance, false)
+		}
+	})
+	s.metering = metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
+		DB:       db,
+		SpoolDir: c.Metering.SpoolDir,
+		Retries:  c.Metering.PGRetries,
+		Observer: metering.ObserverFunc(func(sig metering.Signal) {
+			observeMeteringSignal(sig)
+			observeMeteringMetric(s.metrics, sig)
+		}),
+	})
 	// The rate limiter reads per-project quotas and the default quota from
 	// the in-process snapshot (ADR-0012): no PG round trip on the hot path,
 	// and a missing snapshot fails with 503 service_unavailable.
@@ -121,7 +143,10 @@ func (s *service) startSpoolReplay() {
 	proc.AddShutdownListener(cancel)
 	replayer := metering.NewSpoolReplayer(
 		s.db, s.cfg.Metering.SpoolDir,
-		metering.ObserverFunc(observeMeteringSignal), nil)
+		metering.ObserverFunc(func(sig metering.Signal) {
+			observeMeteringSignal(sig)
+			observeMeteringMetric(s.metrics, sig)
+		}), nil)
 	go func() {
 		replay := func() {
 			rctx, rcancel := context.WithTimeout(ctx, 30*time.Second)
@@ -192,5 +217,28 @@ func observeMeteringSignal(s metering.Signal) {
 			logc.Field("signal", string(s.Kind)),
 			logc.Field("request_id", s.RequestID),
 			logc.Field("detail", s.Detail))
+	}
+}
+
+// observeMeteringMetric maps metering signals to the metering business
+// metrics (observability.md §3.3): XADD failures, spool files, dead-letter
+// length and the daily reconciliation difference.
+func observeMeteringMetric(m *metrics.Registry, sig metering.Signal) {
+	if m == nil {
+		return
+	}
+	switch sig.Kind {
+	case metering.SignalXAddFailed:
+		m.AddXADDFailure()
+	case metering.SignalSpooled:
+		// A spool file was written; the gauge is refreshed by the spool
+		// directory count when known.
+		m.SetSpoolFiles(int(sig.Count))
+	case metering.SignalPGDirectFailed:
+		m.SetSpoolFiles(int(sig.Count))
+	case metering.SignalDeadLetter:
+		m.SetDeadLetterLength(sig.Count)
+	case metering.SignalReconcileDiff:
+		m.SetDailyReconciliationDiff(float64(sig.Count))
 	}
 }

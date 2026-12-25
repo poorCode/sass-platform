@@ -6,6 +6,7 @@ package cataloggen
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"go/format"
 	"os"
@@ -117,6 +118,7 @@ func splitRow(line string) []string {
 var actionOverrides = map[string]string{
 	"missing_api_key":    "检查 Authorization 头，携带 `Bearer sk-...` 形式的 API Key 后重试",
 	"invalid_api_key":    "检查 API Key 是否正确（未知 Key）；必要时在控制台创建新的 API Key",
+	"api_key_revoked":    "在控制台创建新的 API Key",
 	"project_archived":   "项目已归档不可调用；请管理员在控制台恢复项目（取消归档）后重试",
 	"model_not_allowed":  "该模型不在平台/项目允许范围；联系平台确认可用模型",
 	"model_not_found":    "确认模型名是否在 GET /v1/models 列表中；模型未启用时联系平台",
@@ -225,4 +227,71 @@ func VerifySource(doc string, got []byte, path string) error {
 		return fmt.Errorf("errorcatalog: %s is out of date with docs/api/v1-contract.md §5.2", path)
 	}
 	return nil
+}
+
+// GenerateJSON renders the error catalog as deterministic JSON for the web
+// console (web/src/lib/error-catalog.json), consumed by the /docs error table
+// and the call-record detail (T-OBS-04). Keys are camelCase to match the
+// TypeScript consumer; entries stay in contract order.
+func GenerateJSON(entries []Entry) ([]byte, error) {
+	if len(entries) == 0 {
+		return nil, fmt.Errorf("errorcatalog: no entries to generate")
+	}
+	out := make([]jsonEntry, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, jsonEntry{
+			Code:        e.Code,
+			Status:      e.Status,
+			Type:        e.Type,
+			Description: e.Description,
+			Action:      e.Action,
+			Retryable:   e.Retryable,
+		})
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(out); err != nil {
+		return nil, fmt.Errorf("errorcatalog: encode JSON: %w", err)
+	}
+	return b.Bytes(), nil
+}
+
+type jsonEntry struct {
+	Code        string `json:"code"`
+	Status      int    `json:"status"`
+	Type        string `json:"type"`
+	Description string `json:"description"`
+	Action      string `json:"action"`
+	Retryable   bool   `json:"retryable"`
+}
+
+// VerifyJSONSource compares checked-in JSON source against the doc. A nil got
+// (missing file) is an error.
+func VerifyJSONSource(doc string, got []byte, path string) error {
+	if got == nil {
+		return fmt.Errorf("errorcatalog: read %s: file missing or unreadable", path)
+	}
+	entries, err := ParseV1([]byte(doc))
+	if err != nil {
+		return err
+	}
+	want, err := GenerateJSON(entries)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(got, want) {
+		return fmt.Errorf("errorcatalog: %s is out of date with docs/api/v1-contract.md §5.2", path)
+	}
+	return nil
+}
+
+// VerifyJSON checks that the JSON file at path matches the contract doc.
+func VerifyJSON(doc, path string) error {
+	got, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("errorcatalog: read %s: %w", path, err)
+	}
+	return VerifyJSONSource(doc, got, path)
 }
