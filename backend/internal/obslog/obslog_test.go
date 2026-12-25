@@ -301,7 +301,12 @@ func TestMiddleware_RedactsTokenPathAndHooksFire(t *testing.T) {
 	buf := captureLogs(t)
 	var started, finished int
 	mw := obslog.Middleware("console-api",
-		obslog.WithOnStart(func() { started++ }),
+		obslog.WithOnStart(func(endpoint string) {
+			started++
+			if endpoint == "" {
+				t.Error("empty endpoint")
+			}
+		}),
 		obslog.WithOnFinish(func(s obslog.Summary) {
 			finished++
 			if s.HTTPStatus != 400 || s.Endpoint == "" {

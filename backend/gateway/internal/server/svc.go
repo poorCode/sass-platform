@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/estimator"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -35,6 +36,7 @@ type service struct {
 	limiter   *ratelimit.Limiter
 	forwarder *proxy.Forwarder
 	metering  metering.Enqueuer
+	metrics   *metrics.Registry
 }
 
 func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *service {
@@ -43,16 +45,22 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	}
 	est := estimator.New()
 	s := &service{
-		cfg:       c,
-		db:        db,
-		rds:       rds,
-		clk:       clk,
-		auth:      auth.New(db, rds, auth.Config{CacheTTL: c.Auth.CacheTTL, NegativeTTL: c.Auth.NegativeTTL}, clk),
-		catalog:   catalog.NewSnapshotter(db),
-		est:       est,
-		forwarder: proxy.NewForwarder(c.Router, est),
-		metering:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
+		cfg:     c,
+		db:      db,
+		rds:     rds,
+		clk:     clk,
+		metrics: metrics.Default(),
+		est:     est,
 	}
+	s.auth = auth.New(db, rds, auth.Config{
+		CacheTTL:     c.Auth.CacheTTL,
+		NegativeTTL:  c.Auth.NegativeTTL,
+		FallbackHook: s.metrics.AuthRedisFallback,
+	}, clk)
+	s.catalog = catalog.NewSnapshotter(db)
+	s.forwarder = proxy.NewForwarder(c.Router, est)
+	s.forwarder.SetObserver(s.metrics.RouterForward)
+	s.metering = metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen)
 	quotaSource := ratelimit.NewPGQuotaSource(db, rds, ratelimit.DefaultQuota(), 10*time.Second)
 	s.limiter = ratelimit.New(rds, quotaSource, ratelimit.Config{})
 

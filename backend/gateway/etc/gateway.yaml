@@ -28,10 +28,14 @@ Catalog:
 # The gateway applies its own timeouts, body limit and rate limiting; go-zero's
 # default middleware stack would conflict with raw 8MB body reads and long
 # upstream calls.
+# Native Trace/Log are disabled: telemetry middleware (internal/otelx) and the
+# unified one-per-request summary log (internal/obslog) replace them so logs
+# are JSON with the standard fields and request bodies are never captured.
+# Prometheus stays enabled for the built-in go-zero HTTP metrics.
 Middlewares:
-  Trace: true
-  Log: true
-  Prometheus: false
+  Trace: false
+  Log: false
+  Prometheus: true
   MaxConns: false
   Breaker: false
   Shedding: false

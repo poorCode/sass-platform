@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,10 +27,31 @@ const maxUpstreamBody = 32 << 20
 // Forwarder forwards non-streaming requests to the upstream Router pool
 // (docs/architecture/data-plane-gateway.md §3).
 type Forwarder struct {
-	cfg    config.RouterConf
-	client *http.Client
-	next   atomic.Uint64
-	est    *estimator.Estimator
+	cfg      config.RouterConf
+	client   *http.Client
+	next     atomic.Uint64
+	est      *estimator.Estimator
+	mu       sync.Mutex
+	observer func(instance, result string, latencyMs int)
+}
+
+// SetObserver sets a callback invoked once per upstream attempt with the
+// Router instance endpoint, the result classification (success,
+// upstream_error, upstream_timeout, ...) and the latency in milliseconds
+// (router_requests_total / router_request_duration_ms metrics).
+func (f *Forwarder) SetObserver(fn func(instance, result string, latencyMs int)) {
+	f.mu.Lock()
+	f.observer = fn
+	f.mu.Unlock()
+}
+
+func (f *Forwarder) observe(instance, result string, latencyMs int) {
+	f.mu.Lock()
+	fn := f.observer
+	f.mu.Unlock()
+	if fn != nil {
+		fn(instance, result, latencyMs)
+	}
 }
 
 // NewForwarder builds a Forwarder with an HTTP/1.1 keep-alive pool sized per
@@ -147,6 +169,7 @@ func (f *Forwarder) Forward(ctx context.Context, in ForwardInput) (*Result, *app
 
 	req, err := http.NewRequestWithContext(rctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
+		f.observe(endpoint, "internal_error", 0)
 		return nil, apperror.NewV1("internal_error", "")
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -159,20 +182,26 @@ func (f *Forwarder) Forward(ctx context.Context, in ForwardInput) (*Result, *app
 		req.Header.Set(f.cfg.TokenHeader, f.cfg.ServiceToken)
 	}
 
+	start := time.Now()
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return nil, mapTransportError(ctx, err)
+		appErr := mapTransportError(ctx, err)
+		f.observe(endpoint, appErr.Code, int(time.Since(start).Milliseconds()))
+		return nil, appErr
 	}
 	defer resp.Body.Close()
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamBody+1))
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(rctx.Err(), context.DeadlineExceeded) {
+			f.observe(endpoint, "upstream_timeout", int(time.Since(start).Milliseconds()))
 			return nil, apperror.NewV1("upstream_timeout", "")
 		}
+		f.observe(endpoint, "upstream_error", int(time.Since(start).Milliseconds()))
 		return nil, apperror.NewV1("upstream_error", "")
 	}
 	if len(raw) > maxUpstreamBody {
+		f.observe(endpoint, "upstream_error", int(time.Since(start).Milliseconds()))
 		return nil, apperror.NewV1("upstream_error", "")
 	}
 
@@ -183,8 +212,11 @@ func (f *Forwarder) Forward(ctx context.Context, in ForwardInput) (*Result, *app
 		UpstreamRequestID: resp.Header.Get("x-request-id"),
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return res, MapUpstreamStatus(resp.StatusCode, raw, resp.Header.Get("Retry-After"))
+		appErr := MapUpstreamStatus(resp.StatusCode, raw, resp.Header.Get("Retry-After"))
+		f.observe(endpoint, appErr.Code, int(time.Since(start).Milliseconds()))
+		return res, appErr
 	}
+	f.observe(endpoint, "success", int(time.Since(start).Milliseconds()))
 	if in.Kind == KindChat {
 		res.Usage, res.Estimated, res.UsageNote, res.UpstreamUsage, res.Body = f.resolveChatUsage(in.ModelName, in.Body, raw)
 	} else {

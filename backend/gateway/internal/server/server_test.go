@@ -13,6 +13,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/server"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/proc"
 	"github.com/zeromicro/go-zero/core/service"
@@ -39,10 +40,12 @@ func freePort(t *testing.T) int {
 }
 
 func restConf(port int) rest.RestConf {
+	lc := logx.LogConf{Mode: "console", Level: "error"}
+	obslog.ApplyLogConf(&lc, "gateway-test")
 	return rest.RestConf{
 		ServiceConf: service.ServiceConf{
 			Name: "gateway-test",
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
+			Log:  lc,
 		},
 		Host: "127.0.0.1",
 		Port: port,

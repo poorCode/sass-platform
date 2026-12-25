@@ -1,8 +1,11 @@
 package obslog
 
 import (
+	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/zeromicro/go-zero/rest/pathvar"
 )
 
 var (
@@ -16,6 +19,33 @@ var (
 	// opaqueTokenRe matches long opaque tokens (invite/reset tokens, etc).
 	opaqueTokenRe = regexp.MustCompile(`^[A-Za-z0-9_-]{20,}$`)
 )
+
+// RouteLabelFor returns the route label of an HTTP request: segments bound to
+// go-zero path parameters (`:id` etc, available after routing) collapse to
+// ":<name>", and remaining identifier-looking segments collapse to ":id".
+func RouteLabelFor(r *http.Request) string {
+	if r == nil {
+		return "/"
+	}
+	vars := pathvar.Vars(r)
+	if len(vars) == 0 {
+		return RouteLabel(r.URL.Path)
+	}
+	parts := strings.Split(r.URL.Path, "/")
+	for i, seg := range parts {
+		for name, val := range vars {
+			if seg == val && seg != "" {
+				parts[i] = ":" + name
+				break
+			}
+		}
+	}
+	out := strings.Join(parts, "/")
+	if out == "" {
+		return "/"
+	}
+	return out
+}
 
 // RouteLabel normalises a URL path for logs, spans and metric labels so that
 // identifier path segments collapse to ":id" (bounded cardinality, and tokens

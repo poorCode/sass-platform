@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
@@ -89,8 +90,10 @@ func Sampler(ratio float64) sdktrace.Sampler {
 }
 
 var (
-	setupMu   sync.Mutex
-	currentTP *sdktrace.TracerProvider
+	setupMu     sync.Mutex
+	currentTP   *sdktrace.TracerProvider
+	configured  atomic.Bool
+	installOnce sync.Once
 )
 
 // Setup initialises the global TracerProvider and W3C propagator. When
@@ -154,10 +157,16 @@ func setup(cfg Config, factory func(context.Context, string) (sdktrace.SpanExpor
 	prev := currentTP
 	currentTP = tp
 	setupMu.Unlock()
+	configured.Store(true)
 	shutdown := func(ctx context.Context) error {
 		setupMu.Lock()
 		if currentTP == tp {
 			currentTP = prev
+			if prev != nil {
+				otel.SetTracerProvider(prev)
+			} else {
+				otel.SetTracerProvider(trace.NewNoopTracerProvider())
+			}
 		}
 		setupMu.Unlock()
 		return tp.Shutdown(ctx)
@@ -188,12 +197,20 @@ func InstallShutdownHook(shutdown func(context.Context) error) {
 // serving traffic.
 func InstallFromEnv(service string) Config {
 	cfg := FromEnv(service)
-	shutdown, err := Setup(cfg)
-	if err != nil {
-		logx.Errorf("otelx: setup for %s failed (tracing disabled): %v", service, err)
+	if configured.Load() {
 		return cfg
 	}
-	InstallShutdownHook(shutdown)
+	installOnce.Do(func() {
+		if configured.Load() {
+			return
+		}
+		shutdown, err := Setup(cfg)
+		if err != nil {
+			logx.Errorf("otelx: setup for %s failed (tracing disabled): %v", service, err)
+			return
+		}
+		InstallShutdownHook(shutdown)
+	})
 	return cfg
 }
 
@@ -347,7 +364,7 @@ func Middleware(service string) func(http.HandlerFunc) http.HandlerFunc {
 	return func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			ctx := Extract(r.Context(), r.Header)
-			route := obslog.RouteLabel(r.URL.Path)
+			route := obslog.RouteLabelFor(r)
 			spanName := r.Method + " " + route
 			ctx, span := Tracer().Start(ctx, spanName,
 				trace.WithSpanKind(trace.SpanKindServer),
@@ -361,14 +378,6 @@ func Middleware(service string) func(http.HandlerFunc) http.HandlerFunc {
 			if rid := reqid.FromContext(ctx); rid != "" {
 				span.SetAttributes(attribute.String("request_id", rid))
 			}
-			if !span.IsRecording() {
-				// Unsampled (ratio decision or unsampled parent): do not put
-				// the non-recording span into the context, so logs carry no
-				// trace_id/span_id for requests that have no trace in Tempo.
-				next(w, r)
-				span.End()
-				return
-			}
 			defer func() {
 				if rec := recover(); rec != nil {
 					span.SetStatus(codes.Error, "panic")
@@ -377,8 +386,9 @@ func Middleware(service string) func(http.HandlerFunc) http.HandlerFunc {
 				}
 				span.End()
 			}()
-			// Propagate the trace context into logx's trace_id/span_id fields.
-			ctx = logx.ContextWithFields(ctx)
+			// The (possibly unsampled) span context stays in ctx so logx can
+			// correlate trace_id and the gateway forwards a W3C traceparent
+			// (with the sampled flag 00 when not sampled).
 			rec := &statusWriter{ResponseWriter: w}
 			next(rec, r.WithContext(ctx))
 			code := rec.status
@@ -391,6 +401,15 @@ func Middleware(service string) func(http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 	}
+}
+
+// WrapHandler wraps an http.Handler (e.g. the 404/405 handlers that go-zero
+// dispatches outside the middleware chain) with the tracing server span.
+func WrapHandler(service string, next http.Handler) http.Handler {
+	mw := Middleware(service)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mw(next.ServeHTTP)(w, r)
+	})
 }
 
 // statusWriter captures the response status and forwards Flush.
@@ -424,3 +443,48 @@ func (s *statusWriter) Flush() {
 
 // Unwrap exposes the underlying writer.
 func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// TraceparentFromContext builds the W3C traceparent header value for ctx's
+// current span ("" when ctx carries no recording span).
+func TraceparentFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	h := http.Header{}
+	InjectContext(ctx, h)
+	return h.Get("traceparent")
+}
+
+// RequestIDAttr returns a middleware that copies the request_id from ctx onto
+// the active server span (run after the request-ID middleware).
+func RequestIDAttr() func(http.HandlerFunc) http.HandlerFunc {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if rid := reqid.FromContext(r.Context()); rid != "" {
+				SetSpanAttr(r.Context(), "request_id", rid)
+			}
+			next(w, r)
+		}
+	}
+}
+
+// SetTenantAttrs records the tenant identity attributes on ctx's current span.
+func SetTenantAttrs(ctx context.Context, orgID, projectID, apiKeyID string) {
+	span := trace.SpanFromContext(ctx)
+	if !span.IsRecording() {
+		return
+	}
+	attrs := make([]attribute.KeyValue, 0, 3)
+	if orgID != "" {
+		attrs = append(attrs, attribute.String("org_id", orgID))
+	}
+	if projectID != "" {
+		attrs = append(attrs, attribute.String("project_id", projectID))
+	}
+	if apiKeyID != "" {
+		attrs = append(attrs, attribute.String("api_key_id", apiKeyID))
+	}
+	if len(attrs) > 0 {
+		span.SetAttributes(attrs...)
+	}
+}

@@ -196,17 +196,19 @@ type stateKey struct{}
 // context. Setters mutate it; the middleware snapshots it when emitting the
 // summary log.
 type Fields struct {
-	mu          sync.Mutex
-	orgID       string
-	projectID   string
-	apiKeyID    string
-	model       string
-	endpoint    string
-	errorCode   string
-	ttftMs      int
-	hasTTFT     bool
-	internalErr error
-	extra       map[string]string
+	mu                sync.Mutex
+	orgID             string
+	projectID         string
+	apiKeyID          string
+	model             string
+	endpoint          string
+	errorCode         string
+	ttftMs            int
+	hasTTFT           bool
+	stream            bool
+	streamInterrupted bool
+	internalErr       error
+	extra             map[string]string
 }
 
 // WithFields returns a context carrying a fresh request-scoped log state and
@@ -306,6 +308,22 @@ func SetTTFT(ctx context.Context, ms int) {
 	})
 }
 
+// SetStream marks the request as a streaming (SSE) response (metrics: stream
+// count).
+func SetStream(ctx context.Context) {
+	mutate(ctx, func(f *Fields) { f.stream = true })
+}
+
+// MarkStreamInterrupted marks a streaming request as interrupted (client
+// disconnect or upstream failure mid-stream) for the stream interruption
+// metric.
+func MarkStreamInterrupted(ctx context.Context) {
+	mutate(ctx, func(f *Fields) {
+		f.stream = true
+		f.streamInterrupted = true
+	})
+}
+
 // RecordError records an internal error detail; the middleware emits an
 // error log with the scrubbed detail.
 func RecordError(ctx context.Context, err error) {
@@ -331,18 +349,20 @@ func SetString(ctx context.Context, key, value string) {
 // Summary is the request summary snapshot emitted as the one-per-request log
 // and passed to the on-finish hook (metrics).
 type Summary struct {
-	Service    string
-	RequestID  string
-	OrgID      string
-	ProjectID  string
-	APIKeyID   string
-	Model      string
-	Endpoint   string
-	HTTPStatus int
-	ErrorCode  string
-	LatencyMs  int
-	TTFTMs     int
-	HasTTFT    bool
+	Service           string
+	RequestID         string
+	OrgID             string
+	ProjectID         string
+	APIKeyID          string
+	Model             string
+	Endpoint          string
+	HTTPStatus        int
+	ErrorCode         string
+	LatencyMs         int
+	TTFTMs            int
+	HasTTFT           bool
+	HasStream         bool
+	StreamInterrupted bool
 }
 
 // fields builds the logx fields for the summary (scrubbed).
@@ -395,6 +415,7 @@ func summaryFrom(ctx context.Context, service string, status, latencyMs int, f *
 		sum.Endpoint = f.endpoint
 		sum.ErrorCode = f.errorCode
 		sum.TTFTMs, sum.HasTTFT = f.ttftMs, f.hasTTFT
+		sum.HasStream, sum.StreamInterrupted = f.stream, f.streamInterrupted
 		internalErr = f.internalErr
 		for k, v := range f.extra {
 			extra = append(extra, logx.Field(redact.Scrub(k), redact.Scrub(v)))
@@ -410,7 +431,7 @@ func emitSummary(ctx context.Context, sum Summary, extra []logx.LogField, intern
 	logger := logx.WithContext(ctx)
 	fields := append(extra, sum.fields()...)
 	logger.Infow(SummaryMessage, fields...)
-	if internalErr != nil || sum.HTTPStatus >= http.StatusInternalServerError {
+	if internalErr != nil || sum.HTTPStatus >= http.StatusBadRequest {
 		errFields := make([]logx.LogField, 0, 4)
 		if sum.RequestID != "" {
 			errFields = append(errFields, logx.Field(FieldRequestID, sum.RequestID))
@@ -439,7 +460,7 @@ func EmitSummary(ctx context.Context, service string, status, latencyMs int) {
 
 type options struct {
 	ignorePaths map[string]bool
-	onStart     func()
+	onStart     func(endpoint string)
 	onFinish    func(Summary)
 }
 
@@ -455,9 +476,9 @@ func WithIgnorePath(paths ...string) Option {
 	}
 }
 
-// WithOnStart registers a hook run when a request enters the middleware
-// (e.g. in-flight concurrency gauge).
-func WithOnStart(fn func()) Option {
+// WithOnStart registers a hook run when a request enters the middleware with
+// the route-labelled endpoint (e.g. in-flight concurrency gauge).
+func WithOnStart(fn func(endpoint string)) Option {
 	return func(o *options) { o.onStart = fn }
 }
 
@@ -489,11 +510,11 @@ func Wrap(service string, next http.HandlerFunc, opts ...Option) http.Handler {
 			ctx = logx.ContextWithFields(ctx, logx.Field(FieldRequestID, rid))
 		}
 		f.mu.Lock()
-		f.endpoint = RouteLabel(r.URL.Path)
+		f.endpoint = RouteLabelFor(r)
 		f.mu.Unlock()
 		r = r.WithContext(ctx)
 		if o.onStart != nil {
-			o.onStart()
+			o.onStart(RouteLabelFor(r))
 		}
 
 		rec := &responseRecorder{ResponseWriter: w}
