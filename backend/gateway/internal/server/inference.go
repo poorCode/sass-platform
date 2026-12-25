@@ -75,9 +75,19 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		return
 	}
 	authSpan.End()
-	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
 	obslog.SetTenant(r.Context(), p.OrgID, p.ProjectID, p.KeyID)
 	otelx.SetTenantAttrs(r.Context(), p.OrgID, p.ProjectID, p.KeyID)
+
+	// Per-Project canary hop (deployment.md §6.2): after auth identifies the
+	// Project, a canary-listed Project's original request is relayed to
+	// gateway-canary with X-Canary-Hop: 1. The canary runs the full pipeline
+	// and meters the request itself, so the stable gateway stops here (no
+	// CallRecord, no forwarding).
+	if s.maybeCanary(w, r, p.ProjectID) {
+		return
+	}
+
+	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
 
 	// From here on every outcome emits a CallRecord (metered=false on
 	// preflight rejection).

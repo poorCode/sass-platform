@@ -44,6 +44,28 @@ type Config struct {
 	// Graceful configures the graceful-shutdown drain window
 	// (data-plane-gateway §8).
 	Graceful GracefulConf `json:",optional"`
+
+	// Canary configures the per-Project canary hop (deployment.md §6.2).
+	Canary CanaryConf `json:",optional"`
+}
+
+// CanaryConf configures the per-Project canary hop
+// (docs/operations/deployment.md §6.2): when the stable gateway has
+// authenticated a request whose Project is a member of the Redis Set
+// Canary.SetKey (canary:projects), it forwards the original request to
+// Canary.Endpoints (the gateway-canary Service) with X-Canary-Hop: 1. The
+// gateway-canary Deployment runs with Mode=true (and no endpoints) and never
+// forwards; a gateway receiving X-Canary-Hop never forwards either.
+type CanaryConf struct {
+	// Mode marks this deployment as the canary: it never forwards requests.
+	Mode bool `json:",default=false"`
+	// SetKey is the Redis Set holding the canary project IDs
+	// (default canary:projects).
+	SetKey string `json:",default=canary:projects"`
+	// Endpoints are the gateway-canary Service addresses
+	// (e.g. http://gateway-canary.<ns>.svc.cluster.local:8080); empty
+	// disables the hop. Non-sensitive, values-<env>.yaml.
+	Endpoints []string `json:",optional"`
 }
 
 // QuotaConf is the platform default project quota (docs/data/quota-and-rate-limit.md §1).
