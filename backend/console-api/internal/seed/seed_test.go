@@ -59,13 +59,27 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if res.APIKey.Last4 != res.APIKey.Plaintext[len(res.APIKey.Plaintext)-4:] {
 		t.Fatalf("api key last4 mismatch: %+v", res.APIKey)
 	}
-	if res.Invitations.NewAccount.Token == "" || res.Invitations.NewAccount.Role != "developer" ||
-		res.Invitations.NewAccount.Link != "http://127.0.0.1:3200/invite/"+res.Invitations.NewAccount.Token {
-		t.Fatalf("new account invite = %+v", res.Invitations.NewAccount)
+	if len(res.Invitations.NewAccount) != seed.TokenSlots || len(res.Invitations.ExistingAccount) != seed.TokenSlots {
+		t.Fatalf("token slots = %d/%d, want %d", len(res.Invitations.NewAccount), len(res.Invitations.ExistingAccount), seed.TokenSlots)
 	}
-	if res.Invitations.Expired.Email == "" || res.Invitations.Revoked.Email == "" ||
-		res.Invitations.ExistingAccount.Email != res.Owner.Email || res.Invitations.ExistingAccount.Role != "admin" {
+	newInv := res.Invitations.NewAccount[0]
+	if newInv.Token == "" || newInv.Role != "developer" ||
+		newInv.Link != "http://127.0.0.1:3200/invite/"+newInv.Token || newInv.Email != "invitee-"+suffix+"-0@example.com" {
+		t.Fatalf("new account invite = %+v", newInv)
+	}
+	existingInv := res.Invitations.ExistingAccount[0]
+	if existingInv.Email != "existing-"+suffix+"-0@example.com" || existingInv.Role != "admin" || existingInv.User == nil || existingInv.User.Email != existingInv.Email {
+		t.Fatalf("existing account invite = %+v", existingInv)
+	}
+	if res.Invitations.Expired.Email == "" || res.Invitations.Revoked.Email == "" || res.Invitations.Accepted.Status != "accepted" {
 		t.Fatalf("invitations = %+v", res.Invitations)
+	}
+	if len(res.ResetTokens.Valid) != seed.TokenSlots || res.ResetTokens.Expired == "" || res.ResetTokens.Used == "" ||
+		res.ResetTokens.NewPassword != seed.RotatedPassword {
+		t.Fatalf("reset tokens = %+v", res.ResetTokens)
+	}
+	if res.LoginLockEmail != "lock-"+suffix+"@example.com" || res.ResetUser.Email != "reset-"+suffix+"@example.com" {
+		t.Fatalf("lock/reset identities = %q %+v", res.LoginLockEmail, res.ResetUser)
 	}
 
 	// Verify the rows exist and are usable by the real auth flows.
@@ -82,16 +96,25 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, res.Owner.ID, res.OtherOrgID).Scan(&otherRole); err != nil || otherRole != "admin" {
 		t.Fatalf("other org membership: %q %v", otherRole, err)
 	}
+	// The existing-account invitee has an active account in the second org.
+	var existingRole string
+	if err := db.QueryRow(`SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, existingInv.User.ID, res.OtherOrgID).Scan(&existingRole); err != nil || existingRole != "developer" {
+		t.Fatalf("existing invitee membership: %q %v", existingRole, err)
+	}
 	// Password hash is a valid Argon2id hash of the configured password.
 	var pwHash string
 	if err := db.QueryRow(`SELECT password_hash FROM users WHERE user_id = $1`, res.Owner.ID).Scan(&pwHash); err != nil || !strings.HasPrefix(pwHash, "$argon2id$") {
 		t.Fatalf("owner password hash = %q (%v)", pwHash, err)
 	}
-	// Invitation token stored as hash only and accepts a preview.
+	// Invitation and reset token hashes are stored as hashes only.
 	var tokenHash string
-	if err := db.QueryRow(`SELECT token_hash FROM invitations WHERE inv_id = $1`, res.Invitations.NewAccount.ID).Scan(&tokenHash); err != nil ||
-		tokenHash != token.HashSecret(res.Invitations.NewAccount.Token) {
+	if err := db.QueryRow(`SELECT token_hash FROM invitations WHERE inv_id = $1`, newInv.ID).Scan(&tokenHash); err != nil ||
+		tokenHash != token.HashSecret(newInv.Token) {
 		t.Fatalf("invitation token hash = %q (%v)", tokenHash, err)
+	}
+	if err := db.QueryRow(`SELECT token_hash FROM password_reset_tokens WHERE token_id = $1`, "prt_e2e_"+suffix+"_valid_0").Scan(&tokenHash); err != nil ||
+		tokenHash != token.HashSecret(res.ResetTokens.Valid[0]) {
+		t.Fatalf("reset token hash = %q (%v)", tokenHash, err)
 	}
 	// Call records + usage aggregates seeded inside the current month.
 	var callCount int
@@ -116,7 +139,7 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := json.Unmarshal(b, &fileRes); err != nil {
 		t.Fatalf("decode seed output: %v", err)
 	}
-	if fileRes.OrgID != res.OrgID || fileRes.Owner.Email != res.Owner.Email || fileRes.Invitations.NewAccount.Token != res.Invitations.NewAccount.Token {
+	if fileRes.OrgID != res.OrgID || fileRes.Owner.Email != res.Owner.Email || fileRes.Invitations.NewAccount[0].Token != newInv.Token {
 		t.Fatalf("file result differs: %+v", fileRes)
 	}
 
@@ -125,12 +148,13 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second seed.Run: %v", err)
 	}
-	if res2.OrgID != res.OrgID || res2.Invitations.NewAccount.Token != res.Invitations.NewAccount.Token {
+	if res2.OrgID != res.OrgID || res2.Invitations.NewAccount[0].Token != newInv.Token {
 		t.Fatalf("second run differs: %+v", res2)
 	}
 	var users int
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1`, "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 2 {
-		t.Fatalf("users after re-run = %d (%v), want 2", users, err)
+	// owner, viewer, reset + TokenSlots existing-account invitees.
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 3+seed.TokenSlots {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 3+seed.TokenSlots)
 	}
 }
 
@@ -147,8 +171,8 @@ func TestRun_EmptySuffixGeneratesAUniqueSafeSuffix(t *testing.T) {
 	if res.Owner.Password == "" {
 		t.Fatal("default password is empty")
 	}
-	if res.Invitations.NewAccount.Link != "/invite/"+res.Invitations.NewAccount.Token {
-		t.Fatalf("link without site origin = %q", res.Invitations.NewAccount.Link)
+	if res.Invitations.NewAccount[0].Link != "/invite/"+res.Invitations.NewAccount[0].Token {
+		t.Fatalf("link without site origin = %q", res.Invitations.NewAccount[0].Link)
 	}
 }
 

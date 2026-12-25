@@ -47,7 +47,7 @@ func TestRunSeed_SeedsAndWritesResultFile(t *testing.T) {
 			Email string `json:"email"`
 		} `json:"owner"`
 		Invitations struct {
-			NewAccount struct {
+			NewAccount []struct {
 				Link string `json:"link"`
 			} `json:"new_account"`
 		} `json:"invitations"`
@@ -58,8 +58,8 @@ func TestRunSeed_SeedsAndWritesResultFile(t *testing.T) {
 	if res.OrgID != "org_e2e_cli_unit" || res.Owner.Email != "owner-cli_unit@example.com" {
 		t.Fatalf("result = %+v", res)
 	}
-	if !strings.HasPrefix(res.Invitations.NewAccount.Link, "http://127.0.0.1:3200/invite/") || len(res.Invitations.NewAccount.Link) == len("http://127.0.0.1:3200/invite/") {
-		t.Fatalf("invite link = %q", res.Invitations.NewAccount.Link)
+	if len(res.Invitations.NewAccount) == 0 || !strings.HasPrefix(res.Invitations.NewAccount[0].Link, "http://127.0.0.1:3200/invite/") || len(res.Invitations.NewAccount[0].Link) == len("http://127.0.0.1:3200/invite/") {
+		t.Fatalf("invite links = %+v", res.Invitations.NewAccount)
 	}
 	if stdout.Len() == 0 {
 		t.Fatal("expected a summary on stdout")

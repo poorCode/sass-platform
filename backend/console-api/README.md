@@ -29,8 +29,10 @@ go run . seed -database-url "$TEST_DATABASE_URL" -suffix e2e_local \
 
 It creates the database when missing, applies migrations, seeds the model
 catalog and writes deterministic Organization/Owner/Viewer/Project/API Key/
-call record/usage aggregate/invitation fixtures for the suffix; re-running with
-the same suffix is idempotent.
+call record/usage aggregate/invitation/reset-token fixtures for the suffix.
+Mutable one-time-token flows (invite accept, reset password) are seeded with
+one token per (viewport, retry) slot (`TokenSlots = 6`); re-running with the
+same suffix is idempotent.
 
 Layout:
 
