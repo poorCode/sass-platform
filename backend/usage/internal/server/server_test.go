@@ -124,7 +124,7 @@ func closedAddr(t *testing.T) string {
 // no-op.
 func TestProcess_StartBackgroundAndStop(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	port := freePort(t)
 	c := config.Config{
 		RestConf: rest.RestConf{

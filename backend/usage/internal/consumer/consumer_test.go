@@ -32,7 +32,7 @@ type testEnv struct {
 func newTestEnv(t *testing.T, opts ...func(*consumer.Config)) *testEnv {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	suffix := strings.ToLower(ids.Real("mt_"))
 	stream := "metering:test:" + suffix
 	dead := "metering:dead:test:" + suffix
@@ -495,7 +495,7 @@ func TestDecodeEvent(t *testing.T) {
 // Config defaults are applied on New (zero config works).
 func TestNew_AppliesDefaults(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	c := consumer.New(db, rds, consumer.Config{})
 	defer c.Close()
 	ctx := context.Background()

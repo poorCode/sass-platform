@@ -5,12 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
@@ -41,7 +43,7 @@ func (o *obs) kinds() map[metering.SignalKind]int {
 
 func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	ctx := context.Background()
 	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
 	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
@@ -51,16 +53,19 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	}
 	// Seed an event yesterday and a drifted Redis monthly quota counter for
 	// the current month, so rebuild + reconciliation both have work to do.
+	// A unique project id isolates the shared Redis quota counter from other
+	// concurrently running test binaries.
+	projID := "prj_jobs_" + strings.ToLower(ids.Real(""))
 	yesterday := now.AddDate(0, 0, -1)
 	if _, err := db.Exec(`INSERT INTO usage_events (request_id, org_id, project_id, api_key_id, model_id, model_name, input_tokens, output_tokens, total_tokens, status, event_time)
-		VALUES ('req_y', 'org_1', 'prj_jobs', 'key_1', 'm', 'm', 8, 2, 10, 'success', $1)`, yesterday); err != nil {
+		VALUES ('req_y', 'org_1', $2, 'key_1', 'm', 'm', 8, 2, 10, 'success', $1)`, yesterday, projID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, total_tokens)
-		VALUES ('day', $1, 'org_1', 'prj_jobs', 'key_1', 'm', 1, 999)`, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+		VALUES ('day', $1, 'org_1', $2, 'key_1', 'm', 1, 999)`, time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), projID); err != nil {
 		t.Fatal(err)
 	}
-	qkey := ratelimit.MonthlyQuotaKey("prj_jobs", now)
+	qkey := ratelimit.MonthlyQuotaKey(projID, now)
 	if _, err := rds.DoCtx(ctx, "SET", qkey, 999, "EX", 3600); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +90,7 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 		ProbeEndpoints:      []string{probeSrv.URL},
 		Observer:            o,
 		LockKey:             0x1234abcd,
-		ReconcileProjectIDs: []string{"prj_jobs"},
+		ReconcileProjectIDs: []string{projID},
 	})
 	rep, err := runner.RunDaily(ctx)
 	if err != nil {
@@ -96,8 +101,8 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	}
 	// Rebuild corrected the drifted day bucket.
 	var total int64
-	if err := db.QueryRow(`SELECT total_tokens FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1 AND project_id='prj_jobs'`,
-		time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)).Scan(&total); err != nil {
+	if err := db.QueryRow(`SELECT total_tokens FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1 AND project_id=$2`,
+		time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), projID).Scan(&total); err != nil {
 		t.Fatal(err)
 	}
 	if total != 10 {
@@ -129,9 +134,9 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 // cannot acquire the advisory lock and returns Skipped.
 func TestRunDaily_AdvisoryLockMakesReplicasSafe(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	ctx := context.Background()
-	r2 := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abce})
+	r2 := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abce, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
 	// Hold the lock on a dedicated connection (simulating replica 1 mid-run).
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -159,11 +164,12 @@ func TestRunDaily_AdvisoryLockMakesReplicasSafe(t *testing.T) {
 // Run loops on the configured intervals and stops on context cancel.
 func TestRun_StopsOnContextCancel(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	runner := jobs.New(db, rds, jobs.Config{
-		Clock:    clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)),
-		LockKey:  0x1234abcf,
-		Interval: 20 * time.Millisecond,
+		Clock:               clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)),
+		LockKey:             0x1234abcf,
+		Interval:            20 * time.Millisecond,
+		ReconcileProjectIDs: []string{"prj_none_" + t.Name()},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -184,8 +190,8 @@ func TestRun_StopsOnContextCancel(t *testing.T) {
 // error) and mismatches do not fail the daily run.
 func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
-	runner := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abd0})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	runner := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abd0, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
 	rep, err := runner.RunDaily(context.Background())
 	if err != nil {
 		t.Fatalf("RunDaily: %v", err)
