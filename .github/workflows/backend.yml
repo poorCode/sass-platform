@@ -67,7 +67,7 @@ jobs:
             internal/clientinfo internal/pagination internal/ids internal/clock internal/reqid \
             internal/password internal/validate internal/rbac console-api/internal/auth \
             console-api/internal/middleware console-api/internal/org console-api/internal/server \
-            ops-api/internal/auth ops-api/internal/ops ops-api/internal/server cmd/opsctl
+            internal/ratelimit ops-api/internal/auth ops-api/internal/ops ops-api/internal/server cmd/opsctl
 
       - name: Stop test compose
         if: always()
