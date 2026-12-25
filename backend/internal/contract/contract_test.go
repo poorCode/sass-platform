@@ -101,29 +101,61 @@ func TestGolden_JSONFixturesAreValidAndShaped(t *testing.T) {
 				if err := json.Unmarshal(f.body, &v); err != nil {
 					t.Fatalf("invalid JSON: %v", err)
 				}
-				// Error envelope fixtures must carry every envelope field,
+				// Any fixture with a top-level error object (error_envelope_*,
+				// error_429_rate_limit, ...) must carry every envelope field,
 				// including param and request_id even when null.
-				if strings.Contains(f.rel, "error_envelope") {
-					m, ok := v.(map[string]any)
-					if !ok {
-						t.Fatalf("error envelope is not an object")
-					}
-					errObj, ok := m["error"].(map[string]any)
-					if !ok {
-						t.Fatalf("missing top-level error object")
-					}
-					for _, k := range envelopeKeys {
-						if _, ok := errObj[k]; !ok {
-							t.Errorf("error envelope missing key %q", k)
+				if m, ok := v.(map[string]any); ok {
+					if _, hasError := m["error"]; hasError {
+						errObj, ok := m["error"].(map[string]any)
+						if !ok {
+							t.Fatalf("error is not an object")
+						}
+						for _, k := range envelopeKeys {
+							if _, ok := errObj[k]; !ok {
+								t.Errorf("error envelope missing key %q", k)
+							}
 						}
 					}
-					// Non-secret fixtures never embed credential prefixes.
-					if strings.Contains(string(f.body), "Bearer ") || strings.Contains(string(f.body), "password") {
-						t.Errorf("fixture contains credential-like content")
+				}
+				// Golden fixtures never embed credential-like content; the
+				// create-key fixture uses an obviously non-key placeholder.
+				raw := string(f.body)
+				for _, banned := range []string{"Bearer ", "password", "Cookie"} {
+					if strings.Contains(raw, banned) {
+						t.Errorf("fixture contains credential-like content %q", banned)
 					}
+				}
+				if strings.Contains(raw, "sk-") && !strings.Contains(raw, "sk-PLACEHOLDER") {
+					t.Errorf("fixture embeds a key-shaped sk- value; use a non-key placeholder")
 				}
 			})
 		}
+	}
+}
+
+func TestGolden_ChatCompletionShape(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join(goldenDir, "v1/chat_completion.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Object  string `json:"object"`
+		Model   string `json:"model"`
+		Choices []struct {
+			Index   int            `json:"index"`
+			Message map[string]any `json:"message"`
+		} `json:"choices"`
+		Usage map[string]int `json:"usage"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Object != "chat.completion" || len(v.Choices) == 0 || v.Usage["total_tokens"] == 0 {
+		t.Fatalf("chat.completion shape invalid: %+v", v)
+	}
+	if v.Choices[0].Message["role"] != "assistant" {
+		t.Errorf("first choice message role = %v, want assistant", v.Choices[0].Message["role"])
 	}
 }
 

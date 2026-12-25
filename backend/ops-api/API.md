@@ -17,7 +17,7 @@ codes §4.3, password reset §4.4, write rules §4.5, ops audit §4.6), ADR-0020
 - Errors: unified envelope plus `invalid_state_transition`, `retire_too_early`,
   `conflict` (`docs/architecture/ops-console.md` §4.3).
 
-## Endpoints (22)
+## Endpoints (22 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
