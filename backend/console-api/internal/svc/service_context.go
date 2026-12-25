@@ -10,6 +10,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/callrecords"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/catalog"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/clienterrors"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/keys"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/middleware"
@@ -25,17 +26,18 @@ import (
 type ServiceContext struct {
 	Config config.Config
 
-	DB          *sql.DB
-	RDS         *redis.Redis
-	Auth        *auth.Service
-	Org         *org.Service
-	Projects    *projects.Service
-	Keys        *keys.Service
-	Quota       *quota.Service
-	Catalog     *catalog.Service
-	Audit       *audit.Service
-	CallRecords *callrecords.Service
-	Usage       *usage.Service
+	DB           *sql.DB
+	RDS          *redis.Redis
+	Auth         *auth.Service
+	Org          *org.Service
+	Projects     *projects.Service
+	Keys         *keys.Service
+	Quota        *quota.Service
+	Catalog      *catalog.Service
+	Audit        *audit.Service
+	CallRecords  *callrecords.Service
+	Usage        *usage.Service
+	ClientErrors *clienterrors.Service
 
 	// Middleware fields consumed by the goctl-generated routes.go
 	// (rest.WithMiddlewares([]{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware}, ...)).
@@ -61,18 +63,19 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	auditSvc := audit.NewService(db)
 	callRecordsSvc := callrecords.NewService(db, clock.System{})
 	ctx := &ServiceContext{
-		Config:      c,
-		DB:          db,
-		RDS:         rds,
-		Auth:        authSvc,
-		Org:         orgSvc,
-		Projects:    projectsSvc,
-		Keys:        keysSvc,
-		Quota:       quotaSvc,
-		Catalog:     catalogSvc,
-		Audit:       auditSvc,
-		CallRecords: callRecordsSvc,
-		Usage:       usage.NewService(db, clock.System{}, usage.Config{ExportDir: c.Usage.ExportDir}),
+		Config:       c,
+		DB:           db,
+		RDS:          rds,
+		Auth:         authSvc,
+		Org:          orgSvc,
+		Projects:     projectsSvc,
+		Keys:         keysSvc,
+		Quota:        quotaSvc,
+		Catalog:      catalogSvc,
+		Audit:        auditSvc,
+		CallRecords:  callRecordsSvc,
+		Usage:        usage.NewService(db, clock.System{}, usage.Config{ExportDir: c.Usage.ExportDir}),
+		ClientErrors: clienterrors.NewService(rds),
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
