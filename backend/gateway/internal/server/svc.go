@@ -69,7 +69,18 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	}, clk)
 	s.catalog = snap
 	s.forwarder = proxy.NewForwarder(c.Router, est)
-	s.forwarder.SetObserver(s.metrics.RouterForward)
+	s.forwarder.SetObserver(func(instance, result string, latencyMs int) {
+		s.metrics.RouterForward(instance, result, latencyMs)
+		// Router per-instance breaker state (observability.md §3.2): a
+		// breaker_open rejection marks the instance open (and counts it in
+		// gateway_breaker_open_instances); the next passing request closes it.
+		switch result {
+		case "breaker_open":
+			s.metrics.SetRouterBreakerState(instance, true)
+		case "success":
+			s.metrics.SetRouterBreakerState(instance, false)
+		}
+	})
 	s.metering = metering.NewFallbackEnqueuer(metering.FallbackConfig{
 		Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
 		DB:       db,
