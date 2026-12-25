@@ -48,7 +48,7 @@ type Spec struct {
 
 // catalog is the single source of truth for code -> status/type/message across
 // the /v1, /console/api and /ops/api error tables. Messages are the default
-// English developer-facing text; callers may override with WithMessage.
+// English developer-facing text; callers may override non-5xx messages via New.
 var catalog = map[string]Spec{
 	// ---- /v1 contract (docs/api/v1-contract.md §5.2) ----
 	"invalid_request":            {400, "invalid_request_error", "The request is invalid."},

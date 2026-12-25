@@ -200,15 +200,11 @@ func GenerateGo(entries []Entry) ([]byte, error) {
 
 // Verify checks that the generated file at path matches the contract doc.
 func Verify(doc string, path string) error {
-	return VerifySource(doc, mustRead(path), path)
-}
-
-func mustRead(path string) []byte {
-	b, err := os.ReadFile(path)
+	got, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return fmt.Errorf("errorcatalog: read %s: %w", path, err)
 	}
-	return b
+	return VerifySource(doc, got, path)
 }
 
 // VerifySource compares checked-in source against the doc. A nil got (missing

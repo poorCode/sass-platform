@@ -12,9 +12,7 @@ package pagination
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 )
@@ -117,16 +115,3 @@ func PageFrom[T any](rows []T, limit int, key func(T) string) (Page[T], *string)
 	}
 	return page, nil
 }
-
-// CursorValue is a convenience helper for logging: it describes the cursor
-// length without revealing the encoded value.
-func CursorValue(cursor string) string {
-	if cursor == "" {
-		return "none"
-	}
-	return fmt.Sprintf("len=%d", len(cursor))
-}
-
-// DecodeCursorJSON is used by tests to assert the wire encoding is valid
-// JSON-safe base64url; it returns the decoded JSON value.
-var _ = json.Valid

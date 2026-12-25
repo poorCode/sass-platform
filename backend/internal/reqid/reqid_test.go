@@ -24,7 +24,6 @@ func TestWithContext_AndFromContext(t *testing.T) {
 }
 
 func TestNew_GeneratesRequestIDWithPrefix(t *testing.T) {
-	t.Parallel()
 	orig := reqid.New
 	defer func() { reqid.New = orig }()
 	reqid.New = ids.NewSequence(fixedTime)
@@ -54,6 +53,7 @@ func TestFromContext_NilContextReturnsEmpty(t *testing.T) {
 }
 
 func TestNewRequest_FallsBackToRealWhenNewIsNil(t *testing.T) {
+	// Not parallel: swaps the package-level reqid.New seam.
 	orig := reqid.New
 	defer func() { reqid.New = orig }()
 	reqid.New = nil

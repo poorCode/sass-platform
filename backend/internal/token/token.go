@@ -15,7 +15,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"math/big"
 )
 
 const (
@@ -28,8 +27,6 @@ const (
 	// opaqueTokenBytes is the entropy of an opaque session/invite/reset token.
 	opaqueTokenBytes = 32
 )
-
-var base62Max = big.NewInt(int64(len(base62Alphabet)))
 
 // HashSecret returns the lowercase hex SHA-256 of s. It is the storage form
 // for API keys, invitation/reset tokens and session tokens.
@@ -87,7 +84,7 @@ func GenerateInviteToken() (plaintext, hash string) {
 // alphabet (rejection sampling over crypto/rand).
 func randomBase62(n int) string {
 	out := make([]byte, n)
-	buf := make([]byte, 64)
+	buf := make([]byte, 2)
 	for i := 0; i < n; i++ {
 		// Draw one big-endian uint16 below 62 via unbiased rejection.
 		for {

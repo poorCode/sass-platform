@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/errorcatalog"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 )
 
@@ -238,5 +239,22 @@ func TestNew_ServerErrorsUseGenericMessage(t *testing.T) {
 	e := apperror.New("internal_error", "db password authentication failed for user sass")
 	if strings.Contains(e.Message, "password") {
 		t.Fatalf("5xx leaked internal message: %q", e.Message)
+	}
+}
+
+// TestV1Catalog_MatchesGeneratedErrorCatalog guards the /v1 code table in
+// apperror against drift from docs/api/v1-contract.md §5.2 (the generated
+// errorcatalog is the single source of truth for the contract table).
+func TestV1Catalog_MatchesGeneratedErrorCatalog(t *testing.T) {
+	t.Parallel()
+	entries := errorcatalog.All()
+	if len(entries) == 0 {
+		t.Fatal("errorcatalog.All() is empty")
+	}
+	for _, e := range entries {
+		got := apperror.NewV1(e.Code, "")
+		if got.Status != e.Status || got.Type != e.Type {
+			t.Errorf("%s: apperror = %d/%s, contract = %d/%s", e.Code, got.Status, got.Type, e.Status, e.Type)
+		}
 	}
 }

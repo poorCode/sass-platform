@@ -11,6 +11,7 @@ package httpmw
 
 import (
 	"context"
+	"crypto/subtle"
 	"mime"
 	"net/http"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/clientinfo"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
+	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // HeaderCSRFToken is the custom header carrying the session-bound CSRF token.
@@ -126,17 +128,14 @@ func sameOrigin(a, b *url.URL) bool {
 	return strings.EqualFold(a.Host, b.Host)
 }
 
-// constantTimeEqual compares two strings without leaking length/content via
-// timing.
+// constantTimeEqual compares two strings without leaking content via timing.
+// Different lengths compare unequal immediately (the CSRF token is a fixed
+// 256-bit random value, so length does not carry secret content).
 func constantTimeEqual(a, b string) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	var diff byte
-	for i := 0; i < len(a); i++ {
-		diff |= a[i] ^ b[i]
-	}
-	return diff == 0
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // RequireJSON rejects write requests (POST/PATCH/PUT/DELETE) that carry a
@@ -193,6 +192,7 @@ func RequestID(next http.HandlerFunc) http.HandlerFunc {
 		ip, ua := clientinfo.FromRequest(r)
 		ctx = WithClientInfo(ctx, ip, ua)
 		w.Header().Set(reqid.HeaderRequestID, id)
+		ctx = logx.ContextWithFields(ctx, logx.Field("request_id", id))
 		next(w, r.WithContext(ctx))
 	}
 }
@@ -217,8 +217,3 @@ func ClientInfoFromContext(ctx context.Context) ClientInfo {
 	v, _ := ctx.Value(clientInfoKey{}).(ClientInfo)
 	return v
 }
-
-// MaxClientRequestIDLen is the maximum accepted X-Client-Request-Id length
-// (docs/api/v1-contract.md §4); validation/echoing is enforced by the gateway
-// request-ID middleware (IMP-10).
-const MaxClientRequestIDLen = 512

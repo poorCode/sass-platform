@@ -1,7 +1,6 @@
 package httpmw_test
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -248,8 +247,6 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-var _ = context.Background
-
 func TestRequestID_SetsHeaderAndContextAndClientInfo(t *testing.T) {
 	t.Parallel()
 	var gotID string
@@ -316,7 +313,7 @@ func TestCSRF_NullOriginRejected(t *testing.T) {
 	}
 }
 
-func TestSecurityHeadersAndJSONEnvelopeUseApperror(t *testing.T) {
+func TestRequireJSON_NoRequestIDStillEmitsNullField(t *testing.T) {
 	t.Parallel()
 	// RequireJSON with no request ID still emits the envelope with null request_id.
 	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))

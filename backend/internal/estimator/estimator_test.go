@@ -66,12 +66,11 @@ func TestEstimate_RegisteredTokenizerIsUsed(t *testing.T) {
 		t.Fatalf("Tokenizer = %q, want gpt-", got.Tokenizer)
 	}
 
-	// An unregistered model still uses the byte fallback.
+	// An unregistered model still uses the byte fallback: "one two three" is
+	// 13 bytes, ceil(13/4) = 4.
 	got = est.EstimateInput("claude-x", []byte("one two three"))
-	if got.Tokens != 3 { // 13 bytes / 4 -> 4? "one two three" = 13 bytes -> ceil(13/4)=4
-		if got.Tokens != 4 {
-			t.Fatalf("fallback tokens = %d, want 4", got.Tokens)
-		}
+	if got.Tokens != 4 {
+		t.Fatalf("fallback tokens = %d, want 4", got.Tokens)
 	}
 	if got.Tokenizer != estimator.FallbackTokenizer {
 		t.Fatalf("Tokenizer = %q, want %q", got.Tokenizer, estimator.FallbackTokenizer)

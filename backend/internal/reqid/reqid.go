@@ -5,6 +5,7 @@ package reqid
 
 import (
 	"context"
+
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 )
 
@@ -18,13 +19,15 @@ const (
 )
 
 // New is the injectable generator used by NewRequest; tests replace it with a
-// deterministic sequence.
+// deterministic sequence. It is a package variable for test seams: set it only
+// at init/test time, never concurrently with requests (NewRequest reads it
+// without synchronisation, like http.DefaultTransport's documented pattern).
 var New ids.Generator = ids.Real
 
 // NewRequest returns a fresh `req_` + ULID.
 func NewRequest() string {
 	if New == nil {
-		New = ids.Real
+		return ids.Real("req_")
 	}
 	return New("req_")
 }

@@ -2,7 +2,6 @@ package audit_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -353,9 +352,8 @@ func TestWriter_InTxRollsBackWhenAuditWriteFails(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects (id, org_id, name) VALUES ('prj_1', 'org_a', 'default')`); err != nil {
 		t.Fatal(err)
 	}
-	// Force the audit insert to fail by targeting a non-existent organisation
-	// column constraint: org_id is text with no FK, so use an oversized
-	// action? Simpler: use a cancelled context to simulate the write failing.
+	// Force the audit insert to fail: a cancelled context makes the INSERT
+	// error out, so the business change in the same transaction must roll back.
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
 	err = w.WriteTenantTx(cancelled, tx, scopeA, audit.Event{
@@ -425,8 +423,6 @@ func TestWriter_ValidatesDualWriteActor(t *testing.T) {
 		t.Fatalf("rejected event was written: %d", n)
 	}
 }
-
-var _ = sql.ErrNoRows
 
 // TestWhitelist_EveryContractActionIsListed exercises every action in
 // docs/operations/audit-and-privacy.md §1.3 and asserts that secret-bearing

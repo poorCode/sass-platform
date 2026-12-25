@@ -224,7 +224,6 @@ func (WordTokenizer) Count(text string) int {
 		return 0
 	}
 	tokens := 0
-	var prev rune
 	in := false
 	for _, r := range text {
 		switch {
@@ -239,8 +238,6 @@ func (WordTokenizer) Count(text string) int {
 				tokens++
 			}
 			in = true
-			prev = r
-			_ = prev
 		default:
 			// ASCII punctuation: one token per punctuation rune.
 			tokens++

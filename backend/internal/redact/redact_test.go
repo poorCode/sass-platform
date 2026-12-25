@@ -231,3 +231,33 @@ func TestScrub_FormEncodedAndBareToken(t *testing.T) {
 		t.Errorf("empty token value not scrubbed: %q", got)
 	}
 }
+
+func TestScrubMap_KeepsTokenCountMetrics(t *testing.T) {
+	t.Parallel()
+	in := map[string]any{
+		"input_tokens":      10,
+		"total_tokens":      30,
+		"max_output_tokens": 4096,
+		"tokenizer":         "bytes_over_4",
+		"token":             "secret-token-value",
+		"access_token":      "secret-access",
+	}
+	out := redact.ScrubMap(in)
+	if out["input_tokens"] != 10 || out["total_tokens"] != 30 || out["max_output_tokens"] != 4096 {
+		t.Errorf("token count metrics were redacted: %v", out)
+	}
+	if out["tokenizer"] != "bytes_over_4" {
+		t.Errorf("tokenizer redacted: %v", out["tokenizer"])
+	}
+	if out["token"] != redact.Placeholder || out["access_token"] != redact.Placeholder {
+		t.Errorf("token fields not redacted: %v / %v", out["token"], out["access_token"])
+	}
+}
+
+func TestScrub_LeavesClientRequestIDIntact(t *testing.T) {
+	t.Parallel()
+	in := "X-Client-Request-Id: trace-abc-123"
+	if got := redact.Scrub(in); got != in {
+		t.Fatalf("Scrub(%q) = %q, want unchanged", in, got)
+	}
+}

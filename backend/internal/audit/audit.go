@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/poorCode/sass-platform/backend/internal/clientinfo"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -161,8 +162,9 @@ func Whitelist(action string, in map[string]any) map[string]any {
 }
 
 // MaskEmail masks an email address to 首字符 + "***" + @domain, preserving
-// surrounding whitespace and original case. A value without "@" or with an
-// empty local part is returned unchanged.
+// surrounding whitespace and original case. The first character is a full
+// UTF-8 rune. A value without "@" or with an empty local part is returned
+// unchanged.
 func MaskEmail(s string) string {
 	at := strings.IndexByte(s, '@')
 	if at <= 0 {
@@ -170,10 +172,14 @@ func MaskEmail(s string) string {
 	}
 	// Preserve leading whitespace.
 	lead := len(s) - len(strings.TrimLeft(s, " \t"))
-	if at < lead+1 {
+	if at <= lead {
 		return s
 	}
-	return s[:lead+1] + "***" + s[at:]
+	_, size := utf8.DecodeRuneInString(s[lead:at])
+	if size <= 0 {
+		return s
+	}
+	return s[:lead+size] + "***" + s[at:]
 }
 
 // Writer inserts audit events.
@@ -184,14 +190,22 @@ type Writer struct {
 // NewWriter returns a Writer backed by db.
 func NewWriter(db *sql.DB) *Writer { return &Writer{db: db} }
 
-// Execer is the transaction/connection surface used by the writer.
-type Execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
 // validateTenantEvent checks the scope and event of a tenant audit write:
 // the org comes from the tenant.Scope (ADR-0001); an Event.OrgID, when set,
 // must match it (or never be used as the source of truth).
+func validateEvent(ev Event) error {
+	if strings.TrimSpace(ev.Action) == "" {
+		return errf("audit: action is required")
+	}
+	if strings.TrimSpace(ev.Actor) == "" {
+		return errf("audit: actor is required")
+	}
+	if strings.TrimSpace(ev.TargetType) == "" || strings.TrimSpace(ev.TargetID) == "" {
+		return errf("audit: target_type and target_id are required")
+	}
+	return nil
+}
+
 func validateTenantEvent(scope tenant.Scope, ev Event) error {
 	if strings.TrimSpace(scope.OrgID()) == "" {
 		return tenant.ErrEmptyOrg
@@ -199,30 +213,10 @@ func validateTenantEvent(scope tenant.Scope, ev Event) error {
 	if ev.OrgID != "" && ev.OrgID != scope.OrgID() {
 		return errf("audit: event org_id %q does not match tenant scope %q", ev.OrgID, scope.OrgID())
 	}
-	if strings.TrimSpace(ev.Action) == "" {
-		return errf("audit: action is required")
-	}
-	if strings.TrimSpace(ev.Actor) == "" {
-		return errf("audit: actor is required")
-	}
-	if strings.TrimSpace(ev.TargetType) == "" || strings.TrimSpace(ev.TargetID) == "" {
-		return errf("audit: target_type and target_id are required")
-	}
-	return nil
+	return validateEvent(ev)
 }
 
-func validateOpsEvent(ev Event) error {
-	if strings.TrimSpace(ev.Action) == "" {
-		return errf("audit: action is required")
-	}
-	if strings.TrimSpace(ev.Actor) == "" {
-		return errf("audit: actor is required")
-	}
-	if strings.TrimSpace(ev.TargetType) == "" || strings.TrimSpace(ev.TargetID) == "" {
-		return errf("audit: target_type and target_id are required")
-	}
-	return nil
-}
+func validateOpsEvent(ev Event) error { return validateEvent(ev) }
 
 // marshalWhitelisted serializes the whitelisted before/after payload. nil
 // maps become SQL NULL.
@@ -254,6 +248,44 @@ func nullable(s string) any {
 	return s
 }
 
+// execer is the transaction surface used by the writer to insert rows.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// prepared carries the payload shared by tenant and ops inserts.
+type prepared struct {
+	id        string
+	before    any
+	after     any
+	createdAt time.Time
+	ip        any
+	userAgent any
+}
+
+func prepare(ev Event, prefix string) (prepared, error) {
+	before, err := marshalWhitelisted(ev.Action, ev.Before)
+	if err != nil {
+		return prepared{}, err
+	}
+	after, err := marshalWhitelisted(ev.Action, ev.After)
+	if err != nil {
+		return prepared{}, err
+	}
+	createdAt := ev.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now().UTC()
+	}
+	return prepared{
+		id:        ids.Real(prefix),
+		before:    before,
+		after:     after,
+		createdAt: createdAt,
+		ip:        nullable(ev.IP),
+		userAgent: nullable(clientinfo.TruncateUserAgent(ev.UserAgent)),
+	}, nil
+}
+
 // WriteTenantTx inserts one audit_events row using tx (the caller's business
 // transaction), so the audit write commits or rolls back with the change. The
 // org_id is taken from the tenant scope and the insert goes through the
@@ -263,44 +295,40 @@ func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, scope tenant.Sco
 	if err := validateTenantEvent(scope, ev); err != nil {
 		return err
 	}
-	before, err := marshalWhitelisted(ev.Action, ev.Before)
+	pr, err := prepare(ev, "aev_")
 	if err != nil {
 		return err
 	}
-	after, err := marshalWhitelisted(ev.Action, ev.After)
-	if err != nil {
-		return err
-	}
-	createdAt := ev.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
-	}
-	eventID := ids.Real("aev_")
 	// Scoped prepends scope org_id as $1.
 	scoped := tenant.NewScoped(tx, scope)
 	_, err = scoped.Exec(ctx, `INSERT INTO audit_events
 		(event_id, org_id, actor, action, target_type, target_id, before, after, ip, user_agent, created_at)
 		VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		eventID, ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
-		before, after, nullable(ev.IP), nullable(clientinfo.TruncateUserAgent(ev.UserAgent)), createdAt)
+		pr.id, ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
+		pr.before, pr.after, pr.ip, pr.userAgent, pr.createdAt)
 	if err != nil {
 		return fmt.Errorf("audit: insert audit_events: %w", err)
 	}
 	return nil
 }
 
-// WriteTenant inserts one tenant audit event in its own transaction (for
-// actions without a business transaction, e.g. login succeeded/failed).
-func (w *Writer) WriteTenant(ctx context.Context, scope tenant.Scope, ev Event) error {
+// inTx runs fn inside its own transaction, rolling back on error.
+func (w *Writer) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("audit: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := w.WriteTenantTx(ctx, tx, scope, ev); err != nil {
+	if err := fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// WriteTenant inserts one tenant audit event in its own transaction (for
+// actions without a business transaction, e.g. login succeeded/failed).
+func (w *Writer) WriteTenant(ctx context.Context, scope tenant.Scope, ev Event) error {
+	return w.inTx(ctx, func(tx *sql.Tx) error { return w.WriteTenantTx(ctx, tx, scope, ev) })
 }
 
 // WriteOpsTx inserts one ops_audit_events row using tx.
@@ -308,24 +336,15 @@ func (w *Writer) WriteOpsTx(ctx context.Context, tx *sql.Tx, ev Event) error {
 	if err := validateOpsEvent(ev); err != nil {
 		return err
 	}
-	before, err := marshalWhitelisted(ev.Action, ev.Before)
+	pr, err := prepare(ev, "oae_")
 	if err != nil {
 		return err
 	}
-	after, err := marshalWhitelisted(ev.Action, ev.After)
-	if err != nil {
-		return err
-	}
-	createdAt := ev.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
-	}
-	eventID := ids.Real("oae_")
 	_, err = tx.ExecContext(ctx, `INSERT INTO ops_audit_events
 		(event_id, org_id, actor, action, target_type, target_id, before, after, ip, user_agent, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		eventID, nullable(ev.OrgID), ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
-		before, after, nullable(ev.IP), nullable(clientinfo.TruncateUserAgent(ev.UserAgent)), createdAt)
+		pr.id, nullable(ev.OrgID), ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
+		pr.before, pr.after, pr.ip, pr.userAgent, pr.createdAt)
 	if err != nil {
 		return fmt.Errorf("audit: insert ops_audit_events: %w", err)
 	}
@@ -335,15 +354,7 @@ func (w *Writer) WriteOpsTx(ctx context.Context, tx *sql.Tx, ev Event) error {
 // WriteOps inserts one ops audit event in its own transaction (e.g. catalog
 // or ops-console changes only affecting platform-level data).
 func (w *Writer) WriteOps(ctx context.Context, ev Event) error {
-	tx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("audit: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := w.WriteOpsTx(ctx, tx, ev); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return w.inTx(ctx, func(tx *sql.Tx) error { return w.WriteOpsTx(ctx, tx, ev) })
 }
 
 // WriteTenantAndOpsTx performs the dual write for an ops action that affects a
@@ -356,7 +367,7 @@ func (w *Writer) WriteTenantAndOpsTx(ctx context.Context, tx *sql.Tx, scope tena
 		return err
 	}
 	const prefix = "ops_admin:"
-	if !strings.HasPrefix(ev.Actor, prefix) || len(ev.Actor) == len(prefix) {
+	if !strings.HasPrefix(ev.Actor, prefix) || !strings.HasPrefix(strings.TrimPrefix(ev.Actor, prefix), "opu_") {
 		return errf("audit: dual-write actor must be ops_admin:<opu_id>, got %q", ev.Actor)
 	}
 	opsEv := ev
@@ -372,13 +383,5 @@ func (w *Writer) WriteTenantAndOpsTx(ctx context.Context, tx *sql.Tx, scope tena
 
 // WriteTenantAndOps performs the dual write in its own transaction.
 func (w *Writer) WriteTenantAndOps(ctx context.Context, scope tenant.Scope, ev Event) error {
-	tx, err := w.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("audit: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := w.WriteTenantAndOpsTx(ctx, tx, scope, ev); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return w.inTx(ctx, func(tx *sql.Tx) error { return w.WriteTenantAndOpsTx(ctx, tx, scope, ev) })
 }

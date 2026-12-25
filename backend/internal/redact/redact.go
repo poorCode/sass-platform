@@ -49,8 +49,9 @@ var (
 	// Cookie: / Set-Cookie: header values (to end of line).
 	cookieRe = regexp.MustCompile(`(?i)\b(Set-Cookie|Cookie)\s*:\s*[^\r\n]*`)
 
-	// Named security headers.
-	headerTokenRe = regexp.MustCompile(`(?i)\b(X-CSRF-Token|X-Client-Request-Id|Proxy-Authorization|Authorization)\s*:\s*[^\r\n]*`)
+	// Named security headers (X-Client-Request-Id is a correlation id, not a
+	// credential, so it is left intact).
+	headerTokenRe = regexp.MustCompile(`(?i)\b(X-CSRF-Token|Proxy-Authorization|Authorization)\s*:\s*[^\r\n]*`)
 
 	// JSON-style "key": "value" for sensitive keys.
 	jsonFieldRe = regexp.MustCompile(`(?i)"(password|password_hash|passwd|secret|token|token_hash|csrf_token|access_token|refresh_token|invite_token|reset_token|session_token|api_key|authorization|cookie)"\s*:\s*"[^"]*"`)
@@ -79,15 +80,38 @@ func Scrub(s string) string {
 }
 
 // sensitiveKey reports whether a structured-log field name carries a secret
-// and should be redacted wholesale.
+// and should be redacted wholesale. Token *count* fields (`input_tokens`,
+// `total_tokens`, `max_output_tokens`, ...) and `tokenizer` are metrics, not
+// credentials, so they are kept; a field is sensitive when its name contains
+// password/secret/cookie/authorization/api_key/credential/csrf or is a
+// token credential (`token`, `tokens`, `*_token`, `*_token_hash`).
 func sensitiveKey(key string) bool {
 	k := strings.ToLower(key)
-	for _, needle := range []string{"password", "passwd", "secret", "token", "cookie", "authorization", "api_key", "apikey", "csrf", "credential"} {
+	if isMetricKey(k) {
+		return false
+	}
+	for _, needle := range []string{"password", "passwd", "secret", "cookie", "authorization", "api_key", "apikey", "csrf", "credential"} {
 		if strings.Contains(k, needle) {
 			return true
 		}
 	}
+	// Exact token names and *_token suffixes (not *_tokens plural counts).
+	if k == "token" || k == "tokens" {
+		return true
+	}
+	if strings.HasSuffix(k, "_token") || strings.HasSuffix(k, "_token_hash") {
+		return true
+	}
 	return false
+}
+
+// isMetricKey reports whether key is a token-count/metric field that is safe
+// to log (e.g. input_tokens, total_tokens, max_output_tokens, tokenizer).
+func isMetricKey(k string) bool {
+	if k == "tokenizer" || k == "token_type" {
+		return true
+	}
+	return strings.HasSuffix(k, "_tokens") || strings.HasSuffix(k, "_token_count") || strings.HasPrefix(k, "tokens_")
 }
 
 // ScrubMap returns a copy of fields with string values scrubbed and values of
