@@ -8,6 +8,7 @@
  * the session data via props from the `(app)` layout. Kept in a separate
  * module from `lib/api.ts` because that file also runs in the browser.
  */
+import { io } from "next/cache";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ApiError, consoleApiBaseUrl, requestJson } from "./api";
@@ -48,6 +49,10 @@ export async function serverApiFetch<T = unknown>(
   path: string,
   options: ServerFetchOptions = {},
 ): Promise<T> {
+  // Reading request headers suspends prerendering; `io()` before the
+  // synchronous `newRequestId()` (Date.now/random) then excludes the fetch
+  // from any runtime prerender (cacheComponents semantics).
+  await io();
   const cookie = await incomingCookieHeader();
   const method = (options.method ?? "GET").toUpperCase();
   const origin = method === "GET" || method === "HEAD" ? null : await incomingSiteOrigin();
