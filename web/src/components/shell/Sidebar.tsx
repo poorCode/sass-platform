@@ -24,13 +24,6 @@ export type UserBlockUser = {
   orgName?: string;
 };
 
-/** Neutral default identity shown when no `user` prop is supplied. */
-export const TEMPLATE_USER: UserBlockUser = {
-  initials: "用",
-  name: "用户",
-  role: "管理员",
-};
-
 const ROW_CLASS = cn(
   "flex h-9 w-full items-center gap-3 rounded-2xl px-2.5 text-sm font-medium text-foreground outline-none transition-colors",
   "hover:bg-default",
