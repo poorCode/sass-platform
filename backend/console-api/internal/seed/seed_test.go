@@ -143,6 +143,17 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, res.OpsUsers[0].ID, res.OrgID).Scan(&opsTargetRole); err != nil || opsTargetRole != "viewer" {
 		t.Fatalf("ops target membership: %q (%v)", opsTargetRole, err)
 	}
+	if len(res.OpsOrgs) != seed.TokenSlots || len(res.OpsProjects) != seed.TokenSlots {
+		t.Fatalf("ops orgs/projects = %d/%d, want %d", len(res.OpsOrgs), len(res.OpsProjects), seed.TokenSlots)
+	}
+	var opsOrgStatus string
+	if err := db.QueryRow(`SELECT status FROM organizations WHERE id = $1`, res.OpsOrgs[0].ID).Scan(&opsOrgStatus); err != nil || opsOrgStatus != "active" {
+		t.Fatalf("ops org row: %q (%v)", opsOrgStatus, err)
+	}
+	var opsProjOrg string
+	if err := db.QueryRow(`SELECT org_id FROM projects WHERE id = $1`, res.OpsProjects[0].ID).Scan(&opsProjOrg); err != nil || opsProjOrg != res.OpsOrgs[0].ID {
+		t.Fatalf("ops project org: %q (%v)", opsProjOrg, err)
+	}
 	// Invitation and reset token hashes are stored as hashes only.
 	var tokenHash string
 	if err := db.QueryRow(`SELECT token_hash FROM invitations WHERE inv_id = $1`, newInv.ID).Scan(&tokenHash); err != nil ||

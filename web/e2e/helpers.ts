@@ -80,6 +80,10 @@ export type SeedResult = {
     used: string;
     new_password: string;
   };
+  /** Seeded ops backoffice account (ops_users) for the `(ops)` E2E flows. */
+  ops_admin: SeedIdentity;
+  /** Per-(viewport, retry) tenant users targeted by ops disable/reset specs. */
+  ops_users: SeedIdentity[];
   login_lock_email: string;
   request_ids: string[];
   error_request_ids: string[];
@@ -125,6 +129,23 @@ export async function login(page: Page, credentials: { email: string; password: 
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(/\/$|\/\?/);
   await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("概览");
+}
+
+/** Logs in through the real `/ops/login` form. */
+export async function loginOps(page: Page, credentials: { email: string; password: string }) {
+  await page.goto("/ops/login");
+  await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
+  await page.getByLabel("邮箱", { exact: true }).fill(credentials.email);
+  await page.getByLabel("密码", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/ops(\/models)?(\?.*)?$/);
+  await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "模型", exact: true })).toBeVisible();
+}
+
+/** Logs in as the seeded ops admin. */
+export async function loginAsOpsAdmin(page: Page) {
+  await loginOps(page, loadSeed().ops_admin);
 }
 
 /** Logs in as the seeded Organization Owner. */

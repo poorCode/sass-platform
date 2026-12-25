@@ -83,6 +83,13 @@ type Identity struct {
 	Role     string `json:"role"`
 }
 
+// OpsOrgResult is a seeded Organization used only by the (ops) E2E specs.
+type OpsOrgResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
 // ProjectResult is a seeded project.
 type ProjectResult struct {
 	ID     string `json:"id"`
@@ -160,6 +167,11 @@ type Result struct {
 	// disable/enable and password-reset-link specs so concurrent runs never
 	// fight over one account's state.
 	OpsUsers []Identity `json:"ops_users"`
+	// OpsOrgs/OpsProjects are per-(viewport, retry) Organizations and their
+	// single active Project (with a quota row) for the ops suspend/resume and
+	// quota-edit specs, isolated from the tenant Org/Owner used by other specs.
+	OpsOrgs     []OpsOrgResult  `json:"ops_orgs"`
+	OpsProjects []ProjectResult `json:"ops_projects"`
 	// LoginLockEmail is a dedicated (non-existent) address for the login 429
 	// countdown spec so failed-attempt counting never locks a real seeded user.
 	LoginLockEmail string `json:"login_lock_email"`
@@ -319,6 +331,12 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 			Email:    fmt.Sprintf("ops-target-%s-%d@example.com", suffix, i),
 			Password: pw,
 			Role:     "viewer",
+		})
+		res.OpsOrgs = append(res.OpsOrgs, OpsOrgResult{
+			ID: fmt.Sprintf("org_e2e_%s_ops_%d", suffix, i), Name: fmt.Sprintf("E2E 运维组织 %s %d", suffix, i), Status: "active",
+		})
+		res.OpsProjects = append(res.OpsProjects, ProjectResult{
+			ID: fmt.Sprintf("prj_e2e_%s_ops_%d", suffix, i), Name: fmt.Sprintf("E2E 运维项目 %s %d", suffix, i), Status: "active",
 		})
 	}
 	_ = resetLink
@@ -540,6 +558,25 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 	for _, m := range memberships {
 		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, $4, 'active')
 			ON CONFLICT (mem_id) DO NOTHING`, m.memID, m.userID, m.orgID, m.role); err != nil {
+			return err
+		}
+	}
+
+	// Ops-only Organizations and Projects (one active project each, isolated
+	// from the tenant fixtures) for the suspend/resume and quota-edit specs.
+	for i, org := range res.OpsOrgs {
+		proj := res.OpsProjects[i]
+		if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active')
+			ON CONFLICT (id) DO NOTHING`, org.ID, org.Name); err != nil {
+			return err
+		}
+		if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at)
+			VALUES ($1, $2, $3, 'active', $4, $4, NULL) ON CONFLICT (id) DO NOTHING`,
+			proj.ID, org.ID, proj.Name, now.Add(time.Duration(i)*time.Second)); err != nil {
+			return err
+		}
+		if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
+			VALUES ($1, $2, 600, 200000, 50, 10000000) ON CONFLICT (project_id) DO NOTHING`, org.ID, proj.ID); err != nil {
 			return err
 		}
 	}
