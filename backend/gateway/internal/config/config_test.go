@@ -54,6 +54,18 @@ func TestLoadGatewayYAML(t *testing.T) {
 	if c.Catalog.RefreshInterval.String() != "30s" || c.Catalog.VersionPollInterval.String() != "1s" {
 		t.Fatalf("Catalog = %+v", c.Catalog)
 	}
+	if c.Router.MaxRetries != 1 || c.Router.MaxIdleConnsPerHost != 100 || c.Router.MaxConnsPerHost != 500 || c.Router.IdleConnTimeout.String() != "1m30s" {
+		t.Fatalf("Router retry/pool = %+v", c.Router)
+	}
+	if c.DefaultQuota.RPM != 600 || c.DefaultQuota.TPM != 200000 || c.DefaultQuota.Concurrency != 50 || c.DefaultQuota.MonthlyTokenQuota != 10000000 {
+		t.Fatalf("DefaultQuota = %+v", c.DefaultQuota)
+	}
+	if c.Graceful.DrainTimeout.String() != "1m0s" {
+		t.Fatalf("Graceful = %+v", c.Graceful)
+	}
+	if c.Shutdown.WaitTime.String() != "1m10s" {
+		t.Fatalf("Shutdown = %+v", c.Shutdown)
+	}
 	// The gateway disables go-zero native middlewares that conflict with raw
 	// body reads and long upstream calls.
 	if c.Middlewares.Timeout || c.Middlewares.MaxBytes || c.Middlewares.Breaker || c.Middlewares.Shedding || c.Middlewares.MaxConns {

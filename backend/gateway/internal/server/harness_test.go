@@ -84,6 +84,12 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 			ConnectTimeout:   5 * time.Second,
 			NonStreamTimeout: 5 * time.Second,
 		},
+		// Fast catalog:version polling so tests observe snapshot refreshes
+		// within ~20ms without waiting for the 30s periodic refresh.
+		Catalog: config.CatalogConf{
+			RefreshInterval:     30 * time.Second,
+			VersionPollInterval: 20 * time.Millisecond,
+		},
 	}
 	for _, opt := range opts {
 		opt(&c, fe)

@@ -13,12 +13,12 @@ Data-plane OpenAI-compatible API gateway. Contract source of truth:
 
 | Method | Path | Auth | Description |
 |---|---|---|---|
-| POST | `/v1/chat/completions` | API key | Non-streaming chat completion (streaming in IMP-11) |
+| POST | `/v1/chat/completions` | API key | Chat completion (non-streaming or SSE with `stream: true`) |
 | POST | `/v1/embeddings` | API key | Embeddings passthrough |
 | GET | `/v1/models` | API key | List `active` + `deprecated` catalog models |
 | GET | `/v1/models/:id` | API key | One catalog model |
 | GET | `/healthz` | none | Liveness: `{"status":"ok"}` |
-| GET | `/readyz` | none | Readiness: catalog snapshot loaded + PG/Redis reachable |
+| GET | `/readyz` | none | Readiness: not draining, catalog snapshot loaded, PG/Redis reachable |
 
 Unknown paths → 404 `not_found`; wrong method on a known path → 405
 `method_not_allowed` (both with `x-request-id` and the error envelope).
@@ -64,13 +64,19 @@ entry JSON format are the canonical shared convention in `internal/apikey`
    `concurrency_limit_exceeded` / `quota_exceeded` plus `Retry-After`,
    `retry-after-ms`, `x-should-retry`. Redis failures fail open; the lease is
    released at the end with the actual token count.
-8. Forward to a Router endpoint (round-robin):
+8. Forward to a Router endpoint (round-robin, per-instance circuit breaker):
    - body `model` replaced with the catalog `router_model_id` (other fields
      unchanged; only key order may change);
    - `Authorization` dropped; `X-Platform-Service-Token` set;
    - `x-request-id` and a W3C `traceparent` sent (a valid incoming
      `traceparent` keeps its trace ID with a new span ID);
-   - Router response `x-request-id` recorded as `upstream_request_id`.
+   - Router response `x-request-id` recorded as `upstream_request_id`;
+   - a transport failure before any response byte (dial failure, connection
+     refused, request not sent) is retried once on another instance with the
+     same `x-request-id`; no retry after a response or first byte;
+   - instances whose breaker is open are skipped; when no instance is usable
+     (all breakers open / no endpoints configured) the response is
+     `503 service_unavailable` + `Retry-After: 1` + `x-should-retry: true`.
 9. Non-stream response: 2xx JSON is returned; if `usage` is missing or zero,
    usage is estimated with `internal/estimator` (local tokenizer or
    `ceil(bytes/4)` fallback), written into the response, and the metering
@@ -93,12 +99,45 @@ entry JSON format are the canonical shared convention in `internal/apikey`
 ### `POST /v1/chat/completions`
 
 Request: `model` (required), `messages` (required, passthrough), `stream`
-(false in IMP-10; `true` currently returns 400 `invalid_request` until IMP-11),
-`stream_options`, and any other OpenAI field (passed through verbatim).
-`max_completion_tokens` is used for the TPM/monthly reservation.
+(boolean), `stream_options`, and any other OpenAI field (passed through
+verbatim). `max_completion_tokens` is used for the TPM/monthly reservation.
 
 Non-stream `200`: the upstream `chat.completion` object (with `usage`, possibly
 backfilled).
+
+#### Streaming (`stream: true`, `v1-contract` §3)
+
+Response: `200 Content-Type: text/event-stream; charset=utf-8`. The gateway
+always requests `stream_options.include_usage: true` from the Router (client's
+value preserved; an explicit `false` is still overridden upstream):
+
+- Frames are forwarded verbatim (data-only `data: <json>\n\n`, frame order,
+  chunk bytes unchanged); `data: [DONE]` passes through.
+- If the client did not ask for usage (`stream_options.include_usage` absent
+  or false), the trailing `choices: []` usage chunk is stripped from the
+  client stream (the platform still meters with it).
+- TTFT is recorded on the first frame (`call_records.ttft_ms`).
+- `stream_options` not an object, or `include_usage` not a boolean → 400
+  `invalid_request` (`param` = `stream_options` / `stream_options.include_usage`).
+- Mid-stream failures after `200` (Router error frame, abrupt close, read
+  error, inter-frame idle timeout, total timeout, shutdown drain timeout)
+  emit one `data: {"error":{...}}` frame (the §5 envelope, including
+  `request_id`; `code` `upstream_error` / `upstream_timeout` /
+  `service_unavailable`) and close the connection **without `[DONE]`**. The
+  call record carries the mapped `error_code`; metering records
+  `status: interrupted`, with upstream usage when the usage chunk already
+  arrived, otherwise `estimated: true` + `usage_note=usage_missing_interrupted`.
+- A client disconnect cancels the upstream request and meters what was
+  received as `interrupted`.
+- Timeouts: first byte 60s (before the SSE response starts it is a regular
+  `504 upstream_timeout`), inter-frame idle 120s, total 30m.
+
+```sh
+curl -N -sS http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer sk-..." \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gpt-x","stream":true,"messages":[{"role":"user","content":"Hello"}],"max_completion_tokens":64}'
+```
 
 ```sh
 curl -sS http://localhost:8080/v1/chat/completions \
@@ -163,7 +202,8 @@ curl -sS http://localhost:8080/v1/models/gpt-x -H "Authorization: Bearer sk-..."
 
 | Router response | Platform response |
 |---|---|
-| dial/refused/protocol error | 502 `upstream_error` |
+| dial/refused/protocol error (after 1 retry on another instance) | 502 `upstream_error` |
+| all instances circuit-broken / no endpoints | 503 `service_unavailable` + `Retry-After: 1` + `x-should-retry: true` |
 | timeout (dial / total) | 504 `upstream_timeout` |
 | 400 with `error.code` in `invalid_request`, `context_length_exceeded`, `unsupported_parameter` | keep the code (400 `invalid_request_error`), `param` preserved |
 | 400 other | 400 `invalid_request` |

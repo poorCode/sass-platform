@@ -8,9 +8,12 @@
 // ('active','deprecated') models are callable and listed; `disabled` and
 // `retired` models resolve to model_not_found.
 //
-// IMP-10 loads the snapshot at startup. IMP-11 adds the runtime refresh
-// (30s poll + catalog:version watch); Refresh and the atomic swap are already
-// safe to call concurrently.
+// The snapshot is loaded at startup and refreshed at runtime by a 30s
+// periodic full reload or immediately when the Redis catalog:version key
+// changes (checked every 1s; ADR-0012, T-GW-12). A failed refresh keeps the
+// last good snapshot; before any successful load lookups and quotas fail with
+// 503 service_unavailable. The snapshot carries the full models table, the
+// per-project quotas and the default quota, swapped atomically as one value.
 package catalog
 
 import (
@@ -19,10 +22,14 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
+	"github.com/zeromicro/go-zero/core/logc"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // Status values (docs/data/model-catalog.md §5).
@@ -61,36 +68,211 @@ type ListItem struct {
 // ErrNoSnapshot is returned by lookups before the first successful load.
 var ErrNoSnapshot = errors.New("catalog: snapshot not loaded")
 
-// Snapshot is the immutable view of the catalog. It is replaced wholesale by
-// Refresh.
+// Snapshot is the immutable view of the catalog, quotas and default quota. It
+// is replaced wholesale by Refresh (atomic.Value whole-snapshot swap).
 type Snapshot struct {
-	byName  map[string]Model
-	byID    map[string]Model
-	ordered []Model // callable models sorted by ModelName ascending
+	byName   map[string]Model
+	byID     map[string]Model
+	ordered  []Model // callable models sorted by ModelName ascending
+	quotas   map[string]ratelimit.Quota
+	defaultQ ratelimit.Quota
 }
 
-// Snapshotter holds the current catalog Snapshot and reloads it from PG.
+// Config configures the snapshot refresh loop and the default quota carried in
+// the snapshot (ADR-0012).
+type Config struct {
+	// RefreshInterval is the periodic full reload interval (default 30s).
+	RefreshInterval time.Duration
+	// VersionPollInterval is how often catalog:version is compared (default 1s).
+	VersionPollInterval time.Duration
+	// DefaultQuota is the platform default quota for projects without a
+	// quotas row (zero fields inherit ratelimit.DefaultQuota()).
+	DefaultQuota ratelimit.Quota
+}
+
+func normalizeConfig(c Config) Config {
+	if c.RefreshInterval <= 0 {
+		c.RefreshInterval = 30 * time.Second
+	}
+	if c.VersionPollInterval <= 0 {
+		c.VersionPollInterval = time.Second
+	}
+	def := ratelimit.DefaultQuota()
+	if c.DefaultQuota.RPM <= 0 {
+		c.DefaultQuota.RPM = def.RPM
+	}
+	if c.DefaultQuota.TPM <= 0 {
+		c.DefaultQuota.TPM = def.TPM
+	}
+	if c.DefaultQuota.Concurrency <= 0 {
+		c.DefaultQuota.Concurrency = def.Concurrency
+	}
+	if c.DefaultQuota.MonthlyTokenQuota <= 0 {
+		c.DefaultQuota.MonthlyTokenQuota = def.MonthlyTokenQuota
+	}
+	return c
+}
+
+// Snapshotter holds the current Snapshot and reloads it from PG (periodic
+// full reload + catalog:version watch).
 type Snapshotter struct {
 	db  *sql.DB
+	rds *redis.Redis
+	cfg Config
 	cur atomic.Pointer[Snapshot]
+
+	// version is the last catalog:version value observed (guarded by mu).
+	mu      sync.Mutex
+	version string
+	hasVer  bool
+
+	startOnce sync.Once
+	stopOnce  sync.Once
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
 }
 
-// NewSnapshotter returns an empty Snapshotter; call Refresh to load it.
-func NewSnapshotter(db *sql.DB) *Snapshotter { return &Snapshotter{db: db} }
+// NewSnapshotter returns an empty Snapshotter (no Redis version watch, default
+// intervals); call Refresh or Start to load it.
+func NewSnapshotter(db *sql.DB) *Snapshotter {
+	return NewSnapshotterWithConfig(db, nil, Config{})
+}
 
-// Refresh reloads the full models table into a new Snapshot and swaps it in.
-// On error the previous snapshot is kept (callers log; no-cache remains
-// ErrNoSnapshot → 503 service_unavailable).
+// NewSnapshotterWithConfig returns a Snapshotter with the given refresh
+// configuration and optional Redis client for catalog:version watching.
+func NewSnapshotterWithConfig(db *sql.DB, rds *redis.Redis, cfg Config) *Snapshotter {
+	return &Snapshotter{db: db, rds: rds, cfg: normalizeConfig(cfg), stopCh: make(chan struct{})}
+}
+
+// Bootstrap performs the startup preload (ADR-0012): it reads the current
+// catalog:version, then loads the full snapshot. On failure the error is
+// returned and no snapshot is available (lookups → 503).
+func (s *Snapshotter) Bootstrap(ctx context.Context) error {
+	s.readAndRememberVersion(ctx)
+	return s.Refresh(ctx)
+}
+
+// Start launches the background refresh loop: a periodic full reload and, when
+// Redis is configured, a catalog:version comparison every VersionPollInterval.
+// It is safe to call once; Stop ends the loop.
+func (s *Snapshotter) Start() {
+	s.startOnce.Do(func() {
+		s.wg.Add(1)
+		go s.loop()
+	})
+}
+
+// Stop terminates the background refresh loop and waits for it to exit.
+func (s *Snapshotter) Stop() {
+	s.stopOnce.Do(func() { close(s.stopCh) })
+	s.wg.Wait()
+}
+
+func (s *Snapshotter) loop() {
+	defer s.wg.Done()
+	refreshT := time.NewTicker(s.cfg.RefreshInterval)
+	defer refreshT.Stop()
+	var versionT *time.Ticker
+	var versionC <-chan time.Time
+	if s.rds != nil {
+		versionT = time.NewTicker(s.cfg.VersionPollInterval)
+		defer versionT.Stop()
+		versionC = versionT.C
+	}
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-refreshT.C:
+			s.refreshWithTimeout("periodic catalog refresh failed")
+		case <-versionC:
+			if s.versionChanged() {
+				s.refreshWithTimeout("catalog version change refresh failed")
+			}
+		}
+	}
+}
+
+func (s *Snapshotter) refreshWithTimeout(errMsg string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := s.Refresh(ctx); err != nil {
+		logc.Errorw(ctx, "gateway: "+errMsg, logc.Field("error", err))
+	}
+}
+
+// readVersion reads catalog:version from Redis ("" when absent/unavailable).
+func (s *Snapshotter) readVersion(ctx context.Context) (string, bool) {
+	if s.rds == nil {
+		return "", false
+	}
+	v, err := s.rds.GetCtx(ctx, ratelimit.CatalogVersionKey)
+	if err != nil {
+		logc.Errorw(ctx, "gateway: read catalog version failed", logc.Field("error", err))
+		return "", false
+	}
+	return v, true
+}
+
+// readAndRememberVersion records the current version at startup so the first
+// poll does not trigger a redundant refresh.
+func (s *Snapshotter) readAndRememberVersion(ctx context.Context) {
+	if s.rds == nil {
+		return
+	}
+	if v, ok := s.readVersion(ctx); ok {
+		s.mu.Lock()
+		s.version, s.hasVer = v, true
+		s.mu.Unlock()
+	}
+}
+
+// versionChanged reports whether catalog:version differs from the last
+// observed value and records the new value. A Redis read failure is not a
+// change (the periodic refresh remains the fallback).
+func (s *Snapshotter) versionChanged() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	v, ok := s.readVersion(ctx)
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasVer && s.version == v {
+		return false
+	}
+	s.version, s.hasVer = v, true
+	return true
+}
+
+// Refresh reloads the full models table, per-project quotas and default quota
+// into a new Snapshot and swaps it in atomically. On error the previous
+// snapshot is kept (callers log; no-cache remains ErrNoSnapshot → 503
+// service_unavailable).
 func (s *Snapshotter) Refresh(ctx context.Context) error {
 	if s.db == nil {
 		return errors.New("catalog: nil database")
 	}
+	models, err := s.loadModels(ctx)
+	if err != nil {
+		return err
+	}
+	quotas, err := s.loadQuotas(ctx)
+	if err != nil {
+		return err
+	}
+	s.cur.Store(newSnapshot(models, quotas, s.cfg.DefaultQuota))
+	return nil
+}
+
+func (s *Snapshotter) loadModels(ctx context.Context) ([]Model, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, model_name, provider, router_model_id, to_json(modalities)::text,
 		       context_window, max_output_tokens, status, deprecated_at, created_at
 		FROM models`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -103,11 +285,11 @@ func (s *Snapshotter) Refresh(ctx context.Context) error {
 		)
 		if err := rows.Scan(&m.ID, &m.ModelName, &m.Provider, &m.RouterModelID, &modality,
 			&m.ContextWindow, &m.MaxOutputTokens, &m.Status, &dep, &m.CreatedAt); err != nil {
-			return err
+			return nil, err
 		}
 		if modality != "" {
 			if err := json.Unmarshal([]byte(modality), &m.Modalities); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if dep.Valid {
@@ -118,17 +300,42 @@ func (s *Snapshotter) Refresh(ctx context.Context) error {
 		models = append(models, m)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	s.cur.Store(newSnapshot(models))
-	return nil
+	return models, nil
 }
 
-// newSnapshot builds the indexed snapshot from models.
-func newSnapshot(models []Model) *Snapshot {
+func (s *Snapshotter) loadQuotas(ctx context.Context) (map[string]ratelimit.Quota, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, rpm, tpm, concurrency, monthly_token_quota FROM quotas`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	quotas := map[string]ratelimit.Quota{}
+	for rows.Next() {
+		var (
+			pid string
+			q   ratelimit.Quota
+		)
+		if err := rows.Scan(&pid, &q.RPM, &q.TPM, &q.Concurrency, &q.MonthlyTokenQuota); err != nil {
+			return nil, err
+		}
+		quotas[pid] = q
+	}
+	return quotas, rows.Err()
+}
+
+// newSnapshot builds the indexed snapshot from models, quotas and the default
+// quota.
+func newSnapshot(models []Model, quotas map[string]ratelimit.Quota, defaultQ ratelimit.Quota) *Snapshot {
 	s := &Snapshot{
-		byName: make(map[string]Model, len(models)),
-		byID:   make(map[string]Model, len(models)),
+		byName:   make(map[string]Model, len(models)),
+		byID:     make(map[string]Model, len(models)),
+		quotas:   quotas,
+		defaultQ: defaultQ,
+	}
+	if s.quotas == nil {
+		s.quotas = map[string]ratelimit.Quota{}
 	}
 	for _, m := range models {
 		s.byName[m.ModelName] = m
@@ -139,6 +346,39 @@ func newSnapshot(models []Model) *Snapshot {
 	}
 	sort.Slice(s.ordered, func(i, j int) bool { return s.ordered[i].ModelName < s.ordered[j].ModelName })
 	return s
+}
+
+// Quota implements ratelimit.QuotaSource from the in-process snapshot: a
+// project's quotas row when present, otherwise the snapshot default quota. It
+// returns ErrNoSnapshot before the first successful load (callers map it to
+// 503 service_unavailable, data-plane-gateway §11).
+func (s *Snapshotter) Quota(_ context.Context, projectID string) (ratelimit.Quota, error) {
+	snap, err := s.Current()
+	if err != nil {
+		return ratelimit.Quota{}, err
+	}
+	if q, ok := snap.quotas[projectID]; ok {
+		return normalizeQuota(q, snap.defaultQ), nil
+	}
+	return snap.defaultQ, nil
+}
+
+// normalizeQuota fills zero dimensions from the default quota so malformed
+// snapshot entries never disable a dimension.
+func normalizeQuota(q, def ratelimit.Quota) ratelimit.Quota {
+	if q.RPM <= 0 {
+		q.RPM = def.RPM
+	}
+	if q.TPM <= 0 {
+		q.TPM = def.TPM
+	}
+	if q.Concurrency <= 0 {
+		q.Concurrency = def.Concurrency
+	}
+	if q.MonthlyTokenQuota <= 0 {
+		q.MonthlyTokenQuota = def.MonthlyTokenQuota
+	}
+	return q
 }
 
 // Loaded reports whether a snapshot has been loaded.

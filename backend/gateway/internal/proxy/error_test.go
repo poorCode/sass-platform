@@ -111,3 +111,35 @@ func TestMapUpstreamStatus(t *testing.T) {
 		})
 	}
 }
+
+// T-GW-03 / T-GW-07: mid-stream Router error frames map to the platform error
+// with known 400 codes preserved, timeout-shaped errors to upstream_timeout,
+// everything else to upstream_error; upstream messages never leak.
+func TestMapStreamErrorFrame(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body string
+		wantCode   string
+		wantStatus int
+		wantParam  string
+	}{
+		{"timeout code", `{"error":{"message":"upstream timed out","type":"upstream_timeout","code":"upstream_timeout"}}`, "upstream_timeout", 504, ""},
+		{"upstream_error", `{"error":{"message":"upstream stream failed","type":"upstream_error","code":"upstream_error"}}`, "upstream_error", 502, ""},
+		{"unknown code becomes upstream_error", `{"error":{"message":"vendor detail","code":"some_vendor_error"}}`, "upstream_error", 502, ""},
+		{"context_length_exceeded preserved", `{"error":{"message":"too long","type":"invalid_request_error","param":"messages","code":"context_length_exceeded"}}`, "context_length_exceeded", 400, "messages"},
+		{"unsupported_parameter preserved", `{"error":{"message":"no","param":"tools","code":"unsupported_parameter"}}`, "unsupported_parameter", 400, "tools"},
+		{"malformed frame becomes upstream_error", `not json`, "upstream_error", 502, ""},
+	}
+	for _, tc := range cases {
+		e := proxy.MapStreamErrorFrame([]byte(tc.body))
+		if e.Code != tc.wantCode || e.Status != tc.wantStatus {
+			t.Errorf("%s: got %d %s, want %d %s", tc.name, e.Status, e.Code, tc.wantStatus, tc.wantCode)
+		}
+		if tc.wantParam != "" && (e.Param == nil || *e.Param != tc.wantParam) {
+			t.Errorf("%s: param = %v, want %q", tc.name, e.Param, tc.wantParam)
+		}
+		if e.Message == "upstream timed out" || e.Message == "upstream stream failed" || e.Message == "vendor detail" {
+			t.Errorf("%s: upstream message leaked: %q", tc.name, e.Message)
+		}
+	}
+}

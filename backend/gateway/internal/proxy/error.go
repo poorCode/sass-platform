@@ -107,3 +107,30 @@ func parseRetryAfter(v string) int {
 	}
 	return n
 }
+
+// MapStreamErrorFrame maps an upstream Router mid-stream error frame
+// ({"error":{...}}) to the platform /v1 error (data-plane-gateway §4, §10):
+// known platform 400 codes are preserved, timeout-shaped errors become
+// upstream_timeout, everything else becomes upstream_error. The upstream
+// message is never echoed; the upstream param is preserved when present.
+func MapStreamErrorFrame(body []byte) *apperror.Error {
+	var ue upstreamError
+	_ = json.Unmarshal(body, &ue)
+	code := ""
+	if s, ok := ue.Error.Code.(string); ok {
+		code = s
+	}
+	var e *apperror.Error
+	switch {
+	case code == "context_length_exceeded" || code == "unsupported_parameter":
+		e = apperror.NewV1(code, "")
+	case code == "upstream_timeout" || ue.Error.Type == "upstream_timeout" || ue.Error.Type == "timeout":
+		e = apperror.NewV1("upstream_timeout", "")
+	default:
+		e = apperror.NewV1("upstream_error", "")
+	}
+	if ue.Error.Param != nil {
+		e.Param = ue.Error.Param
+	}
+	return e
+}
