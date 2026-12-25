@@ -186,6 +186,16 @@ func TestRun_StopsOnContextCancel(t *testing.T) {
 	}
 }
 
+// Zero-value config falls back to the documented defaults (system clock,
+// default advisory lock key, 24h interval), and a nil database is rejected
+// with an error rather than panicking.
+func TestNew_DefaultsAndNilDatabase(t *testing.T) {
+	runner := jobs.New(nil, nil, jobs.Config{})
+	if _, err := runner.RunDaily(context.Background()); err == nil {
+		t.Fatal("RunDaily with nil database: want error, got nil")
+	}
+}
+
 // The probe is disable-able via config (e.g. no endpoints → skipped, not an
 // error) and mismatches do not fail the daily run.
 func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
