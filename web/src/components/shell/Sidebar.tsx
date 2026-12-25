@@ -5,8 +5,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Chip, Dropdown, Label, cn } from "@heroui/react";
 import { BuildingIcon, LogOutIcon, SettingsIcon, SwapIcon } from "@/components/icons";
-import { InitialsAvatar } from "@/components/ui";
-import { useSession } from "@/components/session/SessionProvider";
+import { InitialsAvatar, showErrorToast } from "@/components/ui";
+import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { formatRole } from "@/lib/format";
 import {
   isNavItemActive,
@@ -156,16 +156,16 @@ function UserBlock({ user, onNavigate }: { user: UserBlockUser; onNavigate?: () 
     }
     if (action === "logout") {
       onNavigate?.();
-      void logout().catch(() => {
-        // logout() navigates to /login even on failure; nothing else to do.
+      void logout().catch((error: unknown) => {
+        showErrorToast("退出登录失败", { description: describeActionError(error) });
       });
       return;
     }
     if (action.startsWith("org:")) {
       const orgId = action.slice(4);
       onNavigate?.();
-      void switchOrg(orgId).catch(() => {
-        // switchOrg surfaces failures via router; keep the UI consistent.
+      void switchOrg(orgId).catch((error: unknown) => {
+        showErrorToast("切换组织失败", { description: describeActionError(error) });
       });
     }
   };
@@ -249,8 +249,8 @@ export function Sidebar({
 
   const onAction = (item: ActionRoute) => {
     if (item.id === "logout") {
-      void logout().catch(() => {
-        // logout() navigates to /login regardless; no further error UI needed.
+      void logout().catch((error: unknown) => {
+        showErrorToast("退出登录失败", { description: describeActionError(error) });
       });
       return;
     }
