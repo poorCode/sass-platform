@@ -477,3 +477,89 @@ func TestGolden_ConsoleModelsAndCallRecordDetailShape(t *testing.T) {
 		t.Fatalf("call record detail fixture shape invalid: %+v", d)
 	}
 }
+
+// IMP-07 golden shapes: the key-created response returns the plaintext once
+// (placeholder only in fixtures), the project item shape and the new error
+// envelopes carry the console codes.
+func TestGolden_ConsoleProjectAndKeyCreatedShapes(t *testing.T) {
+	t.Parallel()
+	created, err := os.ReadFile(filepath.Join(goldenDir, "console/keys_create_secret_once.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kc struct {
+		Key struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Last4  string `json:"last4"`
+			Status string `json:"status"`
+		} `json:"key"`
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(created, &kc); err != nil {
+		t.Fatal(err)
+	}
+	if kc.Key.ID == "" || kc.Key.Name == "" || kc.Key.Status != "active" || len(kc.Key.Last4) != 4 || !strings.HasPrefix(kc.Secret, "sk-PLACEHOLDER") {
+		t.Fatalf("keys_create_secret_once fixture invalid: %+v", kc)
+	}
+	for _, forbidden := range []string{"key_hash", "\"hash\"", "key_hash\""} {
+		if strings.Contains(string(created), forbidden) {
+			t.Errorf("key created fixture exposes %q", forbidden)
+		}
+	}
+
+	list, err := os.ReadFile(filepath.Join(goldenDir, "console/keys_list_page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(list), "secret") || strings.Contains(string(list), "sk-") {
+		t.Error("keys_list_page fixture must not contain a secret")
+	}
+
+	proj, err := os.ReadFile(filepath.Join(goldenDir, "console/project_item.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pi struct {
+		ID         string  `json:"id"`
+		Name       string  `json:"name"`
+		Status     string  `json:"status"`
+		CreatedAt  string  `json:"created_at"`
+		UpdatedAt  string  `json:"updated_at"`
+		ArchivedAt *string `json:"archived_at"`
+	}
+	if err := json.Unmarshal(proj, &pi); err != nil {
+		t.Fatal(err)
+	}
+	if pi.ID == "" || pi.Name == "" || pi.Status != "active" || pi.CreatedAt == "" || pi.UpdatedAt == "" || pi.ArchivedAt != nil {
+		t.Fatalf("project_item fixture invalid: %+v", pi)
+	}
+
+	envelopes := map[string]string{
+		"console/error_envelope_409_project_archived.json":         "project_archived",
+		"console/error_envelope_409_idempotency_conflict.json":     "idempotency_conflict",
+		"console/error_envelope_409_invalid_state_transition.json": "invalid_state_transition",
+	}
+	for name, code := range envelopes {
+		b, err := os.ReadFile(filepath.Join(goldenDir, name))
+		if err != nil {
+			t.Errorf("missing golden %s: %v", name, err)
+			continue
+		}
+		var env struct {
+			Error struct {
+				Message string  `json:"message"`
+				Type    string  `json:"type"`
+				Param   *string `json:"param"`
+				Code    string  `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(b, &env); err != nil {
+			t.Errorf("%s invalid JSON: %v", name, err)
+			continue
+		}
+		if env.Error.Code != code || env.Error.Message == "" || env.Error.Type == "" || env.Error.Param != nil {
+			t.Errorf("%s envelope = %+v, want code %q with null param", name, env.Error, code)
+		}
+	}
+}

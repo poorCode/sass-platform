@@ -68,6 +68,8 @@ jobs:
             internal/password internal/validate internal/rbac console-api/internal/auth \
             console-api/internal/middleware console-api/internal/org console-api/internal/server \
             internal/ratelimit ops-api/internal/auth ops-api/internal/ops ops-api/internal/server cmd/opsctl \
+            internal/apikey internal/idempotency console-api/internal/access \
+            console-api/internal/projects console-api/internal/keys \
             internal/metering gateway/internal/auth gateway/internal/catalog gateway/internal/httpmw \
             gateway/internal/proxy gateway/internal/server gateway/internal/tracing
 

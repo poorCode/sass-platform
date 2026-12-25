@@ -1,0 +1,137 @@
+package access_test
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/password"
+	"github.com/poorCode/sass-platform/backend/internal/rbac"
+)
+
+const (
+	testOrg = "org_01ACCESSTEST0000000000001"
+	testPW  = "correct-horse-battery"
+)
+
+func seed(t *testing.T) *sql.DB {
+	t.Helper()
+	db, _ := dbtest.TempDB(t)
+	hash, err := password.Hash(testPW)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO organizations (id, name, status) VALUES ($1, 'Acme', 'active')`, []any{testOrg}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_owner', 'owner@example.com', $1, 'active')`, []any{hash}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_dev', 'dev@example.com', $1, 'active')`, []any{hash}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_outsider', 'out@example.com', $1, 'active')`, []any{hash}},
+		{`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_owner', 'usr_owner', $1, 'owner', 'active')`, []any{testOrg}},
+		{`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_dev', 'usr_dev', $1, 'developer', 'active')`, []any{testOrg}},
+	} {
+		if _, err := db.Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	return db
+}
+
+func sess(userID string) *auth.Session {
+	return &auth.Session{UserID: userID, CurrentOrgID: testOrg, Role: "stale-snapshot-role"}
+}
+
+func wantAppErr(t *testing.T, err error, status int, code string) *apperror.Error {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected error %d %s, got nil", status, code)
+	}
+	var appErr *apperror.Error
+	if !errors.As(err, &appErr) {
+		t.Fatalf("err = %v (%T), want *apperror.Error", err, err)
+	}
+	if appErr.Status != status || appErr.Code != code {
+		t.Fatalf("err = %d %q, want %d %q", appErr.Status, appErr.Code, status, code)
+	}
+	return appErr
+}
+
+func TestRequirePermission_UsesLiveMembershipRole(t *testing.T) {
+	t.Parallel()
+	db := seed(t)
+	ctx := context.Background()
+
+	memID, role, err := access.RequirePermission(ctx, db, sess("usr_owner"), rbac.ProjectManage)
+	if err != nil || memID != "mem_owner" || role != rbac.RoleOwner {
+		t.Fatalf("owner = %q %q %v", memID, role, err)
+	}
+	// Developer snapshot claims nothing; the live role is developer.
+	_, role, err = access.RequirePermission(ctx, db, sess("usr_dev"), rbac.Read)
+	if err != nil || role != rbac.RoleDeveloper {
+		t.Fatalf("dev read = %q %v", role, err)
+	}
+	_, _, err = access.RequirePermission(ctx, db, sess("usr_dev"), rbac.ProjectManage)
+	wantAppErr(t, err, 403, "forbidden")
+	// No membership in the org -> 403 forbidden.
+	_, _, err = access.RequirePermission(ctx, db, sess("usr_outsider"), rbac.Read)
+	wantAppErr(t, err, 403, "forbidden")
+	// No session -> 401 unauthenticated.
+	_, _, err = access.RequirePermission(ctx, db, nil, rbac.Read)
+	wantAppErr(t, err, 401, "unauthenticated")
+	_, _, err = access.RequirePermission(ctx, db, &auth.Session{UserID: "", CurrentOrgID: testOrg}, rbac.Read)
+	wantAppErr(t, err, 401, "unauthenticated")
+}
+
+func TestScopeFor(t *testing.T) {
+	t.Parallel()
+	scope, err := access.ScopeFor(sess("usr_owner"))
+	if err != nil || scope.OrgID() != testOrg {
+		t.Fatalf("ScopeFor = %q %v", scope.OrgID(), err)
+	}
+	_, err = access.ScopeFor(nil)
+	wantAppErr(t, err, 401, "unauthenticated")
+}
+
+func TestVerifyPassword(t *testing.T) {
+	t.Parallel()
+	db := seed(t)
+	ctx := context.Background()
+	if err := access.VerifyPassword(ctx, db, "usr_owner", testPW); err != nil {
+		t.Fatalf("VerifyPassword(correct) = %v", err)
+	}
+	err := access.VerifyPassword(ctx, db, "usr_owner", "wrong-password-123")
+	wantAppErr(t, err, 401, "invalid_credentials")
+	err = access.VerifyPassword(ctx, db, "usr_owner", "")
+	if e := wantAppErr(t, err, 400, "validation_failed"); e.Param == nil || *e.Param != "password" {
+		t.Fatalf("missing password param = %v", e.Param)
+	}
+	err = access.VerifyPassword(ctx, db, "usr_missing", testPW)
+	wantAppErr(t, err, 401, "unauthenticated")
+}
+
+func TestCleanName(t *testing.T) {
+	t.Parallel()
+	got, err := access.CleanName("  default project  ")
+	if err != nil || got != "default project" {
+		t.Fatalf("CleanName = %q %v", got, err)
+	}
+	_, err = access.CleanName("   ")
+	if e := wantAppErr(t, err, 400, "validation_failed"); e.Param == nil || *e.Param != "name" {
+		t.Fatalf("empty name err = %v", err)
+	}
+	if _, err := access.CleanName(strings.Repeat("a", 100)); err != nil {
+		t.Fatalf("100-char name rejected: %v", err)
+	}
+	_, err = access.CleanName(strings.Repeat("a", 101))
+	if e := wantAppErr(t, err, 400, "validation_failed"); e.Param == nil || *e.Param != "name" {
+		t.Fatalf("long name err = %v", err)
+	}
+}

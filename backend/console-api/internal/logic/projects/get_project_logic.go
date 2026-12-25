@@ -6,6 +6,7 @@ package projects
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +27,11 @@ func NewGetProjectLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetPro
 	}
 }
 
+// GetProject returns one project of the current org (cross-org ids are 404).
 func (l *GetProjectLogic) GetProject(req *types.ProjectIDReq) (resp *types.ProjectItem, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	out, err := l.svcCtx.Projects.GetProject(l.ctx, sessionauth.SessionFromContext(l.ctx), req.ID)
+	if err != nil {
+		return nil, err
+	}
+	return projectItemFromView(out), nil
 }
