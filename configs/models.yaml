@@ -1,0 +1,42 @@
+# Initial model catalog seed imported by `migrate seed-catalog`
+# (docs/operations/deployment.md §7, docs/data/model-catalog.md §2).
+#
+# Prices are integer micro-units per 1M tokens ($1 = 1,000,000). Each price
+# version covers the half-open interval [effective_from, effective_to); omit
+# effective_to on every version except the last — it is derived from the next
+# version's effective_from. model_name is immutable and globally unique.
+models:
+  - model_name: gpt-x
+    provider: openai
+    router_model_id: openai/gpt-x
+    modalities: [text]
+    context_window: 128000
+    max_output_tokens: 4096
+    prices:
+      - input_price: 1000000
+        output_price: 2000000
+        cache_read_price: 250000
+        effective_from: 2026-01-01T00:00:00Z
+
+  - model_name: claude-x
+    provider: anthropic
+    router_model_id: anthropic/claude-x
+    modalities: [text]
+    context_window: 200000
+    max_output_tokens: 8192
+    prices:
+      - input_price: 3000000
+        output_price: 15000000
+        cache_read_price: 300000
+        effective_from: 2026-01-01T00:00:00Z
+
+  - model_name: embed-x
+    provider: internal
+    router_model_id: internal/embed-x
+    modalities: [embeddings]
+    context_window: 8192
+    max_output_tokens: 1
+    prices:
+      - input_price: 100000
+        output_price: 0
+        effective_from: 2026-01-01T00:00:00Z

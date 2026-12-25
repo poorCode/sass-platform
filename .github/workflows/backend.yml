@@ -55,7 +55,7 @@ jobs:
           TEST_REDIS_ADDR: 127.0.0.1:16379
         run: |
           go test -race -coverprofile=coverage.out ./...
-          ../scripts/ci/check-coverage.sh coverage.out
+          ../scripts/ci/check-coverage.sh coverage.out migrations internal/partition internal/catalog cmd/migrate
 
       - name: Stop test compose
         if: always()

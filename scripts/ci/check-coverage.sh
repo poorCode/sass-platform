@@ -7,8 +7,9 @@
 #
 # Each listed package (module-relative import path, e.g. internal/redact) must
 # have >= 80% statement coverage or the script exits non-zero. With no package
-# arguments the script only prints the overall coverage summary (placeholder
-# until IMP-02/03/09/10/12/15 name their critical packages).
+# arguments the script only prints the overall coverage summary. The critical
+# package list is grown per ticket (IMP-02 named migrations, internal/partition,
+# internal/catalog and cmd/migrate; later tickets add their own).
 set -euo pipefail
 
 profile="${1:-coverage.out}"

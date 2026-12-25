@@ -184,7 +184,7 @@ GitHub Actions（`ubuntu-latest`，仓库已启用 Actions）；两个必跑 job
 2. `gofmt -l .`（非空即失败）→ `go vet ./...` → `go build ./...`；
 3. `docker compose -f backend/docker-compose.test.yml up -d --wait`（PG + Redis）；
 4. `go test -race ./...`（单元 + 契约 + 集成；测试从 `TEST_DATABASE_URL`、`TEST_REDIS_ADDR` 读连接）；
-5. 覆盖率脚本：输出 `go test -cover` 摘要；对关键包（网关管线、配额/限流、计量 consumer、鉴权、tenant-scoped 仓储、`redact`）检查行覆盖率 **≥80%**，不足则 job 失败；其余包只报告。
+5. 覆盖率脚本：输出 `go test -cover` 摘要；对关键包（网关管线、配额/限流、计量 consumer、鉴权、tenant-scoped 仓储、`redact`；IMP-02 已纳入：`migrations`、`internal/partition`、`internal/catalog`、`cmd/migrate`）检查行覆盖率 **≥80%**，不足则 job 失败；其余包只报告。
 
 ### 5.2 `web` job
 

@@ -8,10 +8,13 @@ backend/
   ops-api/        goctl (--style go_zero) placeholder for the internal ops API (/ops/api)
   cmd/
     fakerouter/   thin binary exposing internal/testutil/fakerouter scenarios
-    migrate/      migration / seed-catalog entrypoint skeleton (engine lands with IMP-02)
+    migrate/      migrate / seed-catalog / partition subcommands (schema migrations live in migrations/)
   internal/
-    dbtest/       TEST_DATABASE_URL / TEST_REDIS_ADDR defaults matching docker-compose.test.yml
+    catalog/      configs/models.yaml loader + one-shot seed (writes ops_audit_events actor=system)
+    dbtest/       TEST_DATABASE_URL / TEST_REDIS_ADDR defaults + temp-database helpers for integration tests
+    partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
     testutil/fakerouter/  shared fake Router scenarios (single source of truth)
+  migrations/     embedded golang-migrate SQL migrations (up-only, forward compatible)
   docker-compose.test.yml   PostgreSQL 17 + Redis 7 for integration runs
 ```
 
@@ -20,8 +23,35 @@ Commands (from the repo root):
 ```sh
 make test              # go test -race ./... (expects the test stack; see make test-integration)
 make test-integration  # start PG+Redis, migrate, run tests, tear down
+make migrate           # apply migrations to the Compose test stack
 make build
 ```
+
+`cmd/migrate` subcommands (DSN from `-dsn`, `DATABASE_URL`, or `TEST_DATABASE_URL`):
+
+```sh
+cd backend
+go run ./cmd/migrate migrate                              # apply all pending migrations (idempotent)
+go run ./cmd/migrate seed-catalog -f ../configs/models.yaml   # import the initial catalog
+go run ./cmd/migrate partition                            # ensure next month, drop expired partitions
+```
+
+Schema notes for later tickets:
+
+- 19 tables; tenant tables carry `org_id` (ADR-0001). Project-level tables (`api_keys`, `quotas`)
+  use the composite FK `(org_id, project_id) -> projects(org_id, id)`.
+- `usage_events`, `call_records`, `usage_aggregates`, `audit_events`, `ops_audit_events` are
+  monthly `RANGE` partitioned by time. Partitions are provisioned by the migration for the current
+  and next month and thereafter by the `partition` job; a write outside every partition fails
+  loudly (never auto-created).
+- Append-only: `usage_events`, `call_records`, `audit_events`, `ops_audit_events` deny
+  UPDATE/DELETE/TRUNCATE to the application role `sass_app` and carry a `BEFORE UPDATE OR DELETE`
+  trigger that raises `append-only table` (cloned onto every partition), plus a `BEFORE TRUNCATE`
+  guard on the parent. `usage_aggregates` stays read/write for incremental upserts and daily
+  rebuilds.
+- Test helpers that need an isolated database use `dbtest.TempDB(t)` (creates a throwaway database
+  on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.OpenMain(t)`
+  migrates the shared test database once per process.
 
 Regenerate a service after editing its `.api` contract:
 
