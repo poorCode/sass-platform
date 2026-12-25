@@ -61,6 +61,15 @@ func startServer(t *testing.T, opts ...func(*config.Config)) *env {
 		opt(&c)
 	}
 	srv := server.New(c, nil, nil)
+	e := &env{t: t, cfg: c}
+	startAndWait(t, srv, port, e)
+	return e
+}
+
+// startAndWait starts srv in the background and blocks until the port
+// accepts connections; e gets base/client set and the cleanup shuts it down.
+func startAndWait(t *testing.T, srv *rest.Server, port int, e *env) {
+	t.Helper()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -82,13 +91,8 @@ func startServer(t *testing.T, opts ...func(*config.Config)) *env {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	e := &env{
-		t:      t,
-		base:   "http://" + addr,
-		cfg:    c,
-		client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-	}
-	return e
+	e.base = "http://" + addr
+	e.client = &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 // do sends a request; body may be nil, []byte, string or a JSON-marshalable

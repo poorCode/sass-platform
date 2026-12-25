@@ -51,9 +51,7 @@ func New(c config.Config, db *sql.DB, rds *redis.Redis) *rest.Server {
 // NewWithClock builds the rest.Server with an injectable clock for tests.
 func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *rest.Server {
 	Init()
-	_ = db
-	_ = rds
-	_ = clk
+	svc := newService(c, db, rds, clk)
 	srv := rest.MustNewServer(c.RestConf,
 		rest.WithNotFoundHandler(NotFoundHandler()),
 		rest.WithNotAllowedHandler(NotAllowedHandler()),
@@ -63,20 +61,47 @@ func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock
 	// response including 401/429/5xx and streamed responses
 	// (docs/api/v1-contract.md §4).
 	srv.Use(httpmw.RequestID)
-	srv.AddRoutes(routes())
+	srv.AddRoutes(svc.routes())
 	return srv
 }
 
 // routes are the gateway's explicit per-route handlers
 // (docs/architecture/data-plane-gateway.md §1; no goctl .api here).
-func routes() []rest.Route {
+func (s *service) routes() []rest.Route {
 	return []rest.Route{
-		{Method: http.MethodGet, Path: "/healthz", Handler: healthz},
+		{Method: http.MethodGet, Path: "/healthz", Handler: s.handleHealthz},
+		{Method: http.MethodGet, Path: "/readyz", Handler: s.handleReadyz},
+		{Method: http.MethodGet, Path: "/v1/models", Handler: s.handleModels},
+		{Method: http.MethodGet, Path: "/v1/models/:id", Handler: s.handleModel},
 	}
 }
 
-// healthz is the liveness probe: the process is up (data-plane-gateway §8).
-func healthz(w http.ResponseWriter, _ *http.Request) {
+// handleHealthz is the liveness probe: the process is up
+// (data-plane-gateway §8).
+func (s *service) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
+}
+
+// handleReadyz reports readiness: the catalog snapshot is loaded and Redis
+// and PG are reachable. It returns 503 service_unavailable otherwise.
+func (s *service) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if !s.catalog.Loaded() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
+	if s.db != nil {
+		if err := s.db.PingContext(ctx); err != nil {
+			apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+			return
+		}
+	}
+	if s.rds != nil && !s.rds.PingCtx(ctx) {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(`{"status":"ok"}` + "\n"))
