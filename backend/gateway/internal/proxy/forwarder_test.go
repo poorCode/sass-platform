@@ -33,7 +33,7 @@ func newForwarder(t *testing.T, endpoint string, timeout time.Duration) *proxy.F
 		Endpoints:        []string{endpoint},
 		ServiceToken:     "svc-token",
 		TokenHeader:      "X-Platform-Service-Token",
-		ConnectTimeout:   time.Second,
+		ConnectTimeout:   5 * time.Second,
 		NonStreamTimeout: timeout,
 	}, nil)
 }

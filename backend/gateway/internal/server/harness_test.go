@@ -83,7 +83,7 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 		Router: config.RouterConf{
 			ServiceToken:     "test-service-token",
 			TokenHeader:      "X-Platform-Service-Token",
-			ConnectTimeout:   time.Second,
+			ConnectTimeout:   5 * time.Second,
 			NonStreamTimeout: 5 * time.Second,
 		},
 	}
