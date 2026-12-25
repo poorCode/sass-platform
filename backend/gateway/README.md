@@ -74,7 +74,18 @@ Scope: IMP-10 covers the non-streaming request pipeline, auth, catalog,
   503 + `Retry-After: 1` + `x-should-retry: true`; metering `XADD` failure
   never fails the request.
 
-IMP-12 adds the metering consumer and fallback/spool.
+IMP-12 adds the metering fallback chain (XADD → direct PG → disk spool →
+replay) and the `usage` consumer (`backend/usage`).
+
+Metering delivery (ADR-0011, T-MT-04, `docs/architecture/data-plane-gateway.md`
+§6): the enqueuer (`internal/metering.FallbackEnqueuer`) tries `XADD
+metering:events`, then a short-retry direct PG write (same transactional dedup
++ detail rows + incremental aggregates), then writes a local disk spool file
+(`Metering.SpoolDir`, atomic temp+rename) with a structured alert. A periodic
+spool replay task (`Metering.ReplayInterval`) replays spooled events into PG
+idempotently and removes each file after success. Metering never fails the
+request. Upstream non-2xx responses record the whitelisted, scrubbed
+`call_record.upstream_error` summary (`type`/`code`/`message` ≤1KB).
 
 ```sh
 go run ./gateway -f gateway/etc/gateway.yaml
@@ -136,6 +147,9 @@ and `internal/testutil/fakerouter` in tests.
 | `Router.MaxIdleConnsPerHost` / `MaxConnsPerHost` / `IdleConnTimeout` | `100` / `500` / `90s` | upstream HTTP/1.1 connection pool |
 | `Metering.Stream` | `metering:events` | Redis Stream name |
 | `Metering.MaxLen` | `100000` | approximate MAXLEN trim |
+| `Metering.SpoolDir` | `${METERING_SPOOL_DIR}` (default `/var/lib/sass/spool`) | per-pod emptyDir spool when XADD and direct PG write both fail |
+| `Metering.PGRetries` | `2` | direct PG write attempts after XADD fails |
+| `Metering.ReplayInterval` | `30s` | spool compensation replay cadence |
 | `Catalog.RefreshInterval` / `VersionPollInterval` | `30s` / `1s` | full snapshot poll / `catalog:version` watch |
 | `DefaultQuota.*` | `600` / `200000` / `50` / `10000000` | platform default RPM / TPM / concurrency / monthly tokens (snapshot) |
 | `Graceful.DrainTimeout` | `60s` | in-flight drain window before streams are force-cancelled |
@@ -162,4 +176,6 @@ or small custom `httptest` handlers. Acceptance IDs covered: T-GW-01..T-GW-12
 (including T-GW-02 SSE frames & usage stripping, T-GW-03 mid-stream error,
 T-GW-04 timeout ladder, T-GW-05 retry, T-GW-06 breaker, T-GW-07 full error
 table, T-GW-11 graceful shutdown & health, T-GW-12 snapshot hot reload),
-T-AUTH-02/T-AUTH-03 (auth package), T-CAT-01 (`/v1/models*`).
+T-AUTH-02/T-AUTH-03 (auth package), T-CAT-01 (`/v1/models*`), T-MT-04 (XADD →
+direct PG → spool → replay fault injection), T-AUD-10 (`upstream_error`
+whitelist/scrub).

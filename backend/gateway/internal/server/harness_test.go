@@ -36,12 +36,10 @@ type fullEnv struct {
 func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *fullEnv {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
 	suffix := strings.ToLower(ids.Real("g_"))
 	key, hash, last4 := apikey.Generate()
 	fe := &fullEnv{
 		db:      db,
-		rds:     rds,
 		orgID:   "org_" + suffix,
 		projID:  "prj_" + suffix,
 		keyID:   "key_" + suffix,
@@ -96,7 +94,11 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 	for _, opt := range opts {
 		opt(&c, fe)
 	}
-	srv := server.NewWithClock(c, db, rds, fe.clk)
+	if c.Redis.Host == "" {
+		c.Redis = redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true}
+	}
+	fe.rds = redis.MustNewRedis(c.Redis)
+	srv := server.NewWithClock(c, db, fe.rds, fe.clk)
 	fe.env = &env{t: t}
 	startAndWait(t, srv, port, fe.env)
 	return fe

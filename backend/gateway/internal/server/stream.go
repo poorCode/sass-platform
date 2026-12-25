@@ -98,6 +98,9 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 		// Nothing was generated yet: pre-generation upstream/platform errors
 		// are written as a regular JSON error response, are not metered and
 		// produce no UsageEvent (metering-model §2).
+		if res != nil && len(res.ErrorBody) > 0 {
+			rec.UpstreamError = metering.ExtractUpstreamError(res.ErrorBody)
+		}
 		apperror.Write(w, r, appErr)
 		rec.HTTPStatus = appErr.Status
 		rec.ErrorCode = &appErr.Code
@@ -251,11 +254,14 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 			frame.Write(lc.line)
 			// A blank line terminates an SSE frame.
 			if isBlankLine(lc.line) {
-				stop, errCode := state.handleFrame(frame.Bytes(), sr.clientIncludeUsage)
+				stop, errCode, upstreamErrFrame := state.handleFrame(frame.Bytes(), sr.clientIncludeUsage)
 				frame.Reset()
 				if errCode != nil {
 					// Upstream sent an error frame: translate to a platform
 					// error frame, close without [DONE].
+					if len(upstreamErrFrame) > 0 {
+						rec.UpstreamError = metering.ExtractUpstreamError(upstreamErrFrame)
+					}
 					state.sendErrorFrame(errCode)
 					state.finishInterrupted(http.StatusOK, errCode, "upstream error frame")
 					return state.actualTokens()
@@ -307,13 +313,13 @@ type streamState struct {
 // not request usage. It returns stop=true for [DONE], or a non-nil platform
 // error when the upstream sent an error frame (the caller translates it into a
 // single error frame and closes).
-func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop bool, errFrame *apperror.Error) {
+func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop bool, errFrame *apperror.Error, rawErr []byte) {
 	payload, isData := dataPayload(frame)
 	if !isData {
 		// Non-data SSE lines (comments, event:, id:, retry:) are relayed
 		// verbatim; only data frames carry JSON semantics.
 		st.write(frame)
-		return false, nil
+		return false, nil, nil
 	}
 	if st.rec.TTFTMs == nil {
 		ttft := int(time.Since(st.start).Milliseconds())
@@ -323,7 +329,7 @@ func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop 
 	if bytes.Equal(trimmed, []byte("[DONE]")) {
 		st.done = true
 		st.write(frame)
-		return true, nil
+		return true, nil, nil
 	}
 	// Minimal parse: only usage / error / delta content are inspected; the
 	// frame bytes are relayed unchanged.
@@ -331,7 +337,7 @@ func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop 
 	if err := json.Unmarshal(trimmed, &probe); err == nil {
 		if probe.Error != nil {
 			e := proxy.MapStreamErrorFrame(trimmed)
-			return false, e
+			return false, e, append([]byte(nil), trimmed...)
 		}
 		if len(probe.Usage) > 0 && string(probe.Usage) != "null" {
 			var u proxy.Usage
@@ -342,7 +348,7 @@ func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop 
 			if !clientIncludeUsage && isUsageOnlyChunk(probe.Choices) {
 				// Strip the choices: [] usage chunk the client did not ask
 				// for (T-GW-02).
-				return false, nil
+				return false, nil, nil
 			}
 		}
 		if probe.Choices != nil {
@@ -359,7 +365,7 @@ func (st *streamState) handleFrame(frame []byte, clientIncludeUsage bool) (stop 
 		}
 	}
 	st.write(frame)
-	return false, nil
+	return false, nil, nil
 }
 
 // streamFrameProbe holds the minimal fields read from a chunk frame.

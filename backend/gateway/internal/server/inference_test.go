@@ -3,9 +3,12 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/metering"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/testutil/fakerouter"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // startFakeRouter starts an in-process fake Router and returns its URL and
@@ -523,4 +527,168 @@ func TestHTTP_Readyz(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("readyz status = %d body = %s", resp.StatusCode, body)
 	}
+}
+
+// T-MT-04: XADD fails (Redis unreachable) → gateway writes directly to PG;
+// the request still succeeds and the call record + usage event land in PG
+// exactly once. The auth path falls back to PG, and the limiter fails open.
+func TestHTTP_MeteringFallbackDirectPGWhenXAddFails(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioNonStreamOK})
+	down := closedRedisAddr(t)
+	spool := t.TempDir()
+	e := startFullServer(t, withRouter(routerURL), func(c *config.Config, fe *fullEnv) {
+		// Align the fake clock with the migrations' monthly partitions.
+		fe.clk.Set(time.Now().UTC())
+		c.Redis = redis.RedisConf{Host: down, Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond}
+		c.Metering.SpoolDir = spool
+		c.Metering.PGRetries = 2
+	})
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d body = %s (metering failure must not fail the request)", resp.StatusCode, body)
+	}
+	reqID := resp.Header.Get("x-request-id")
+	// Enqueue runs in the handler's defer after the response is written and
+	// the go-zero Redis client retries the refused dial for ~1.7s before
+	// returning, so poll for the direct PG write.
+	var n int
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := e.db.QueryRow(`SELECT count(*) FROM usage_events WHERE request_id = $1`, reqID).Scan(&n); err == nil && n == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n != 1 {
+		t.Fatalf("usage_events rows for %s = %d, want 1 (direct PG fallback)", reqID, n)
+	}
+	if err := e.db.QueryRow(`SELECT count(*) FROM call_records WHERE request_id = $1 AND metered = true`, reqID).Scan(&n); err != nil {
+		t.Fatalf("query call_records: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("call_records rows for %s = %d, want 1", reqID, n)
+	}
+	entries, _ := os.ReadDir(spool)
+	if len(entries) != 0 {
+		t.Fatalf("spool should be empty when direct PG succeeded: %v", entries)
+	}
+}
+
+// T-MT-04: when both XADD and the direct PG write fail (here: the current
+// month's usage_events partition is missing) the gateway spools the event to
+// local disk and the request still succeeds; the gateway's spool replay task
+// then writes it to PG once the partition exists, leaving exactly one row.
+func TestHTTP_MeteringFallbackSpoolThenReplayTask(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioNonStreamOK})
+	down := closedRedisAddr(t)
+	spool := t.TempDir()
+	e := startFullServer(t, withRouter(routerURL), func(c *config.Config, fe *fullEnv) {
+		fe.clk.Set(time.Now().UTC())
+		c.Redis = redis.RedisConf{Host: down, Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond}
+		c.Metering.SpoolDir = spool
+		c.Metering.PGRetries = 1
+		c.Metering.ReplayInterval = 50 * time.Millisecond
+	})
+	// Drop the current-month partition so the direct PG write fails loudly.
+	now := time.Now().UTC()
+	part := fmt.Sprintf("usage_events_%04d_%02d", now.Year(), now.Month())
+	if _, err := e.db.Exec(`DROP TABLE IF EXISTS ` + part); err != nil {
+		t.Fatalf("drop partition: %v", err)
+	}
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d (metering failure must not fail the request)", resp.StatusCode)
+	}
+	reqID := resp.Header.Get("x-request-id")
+	var entries []os.DirEntry
+	var err error
+	deadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		entries, err = os.ReadDir(spool)
+		if err == nil && len(entries) > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected a spooled file, got %v (%v)", entries, err)
+	}
+	// Restore the partition; the replay task picks the file up and removes it.
+	if _, err := e.db.Exec(fmt.Sprintf(`CREATE TABLE %s PARTITION OF usage_events FOR VALUES FROM ('%s') TO ('%s')`,
+		part, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
+		time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"))); err != nil {
+		t.Fatalf("recreate partition: %v", err)
+	}
+	deadline = time.Now().Add(6 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := e.db.QueryRow(`SELECT count(*) FROM usage_events WHERE request_id = $1`, reqID).Scan(&n); err == nil && n == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var n int
+	if err := e.db.QueryRow(`SELECT count(*) FROM usage_events WHERE request_id = $1`, reqID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("usage_events after replay = %d (err %v), want 1", n, err)
+	}
+	if err := e.db.QueryRow(`SELECT count(*) FROM call_records WHERE request_id = $1`, reqID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("call_records after replay = %d (err %v), want 1", n, err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if entries, _ := os.ReadDir(spool); len(entries) == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if entries, _ := os.ReadDir(spool); len(entries) != 0 {
+		t.Fatalf("spool not drained after replay: %v", entries)
+	}
+}
+
+// T-AUD-10: upstream_error on a call record carries whitelisted keys only,
+// scrubbed of secrets, bounded to 1KB; error_message is platform text.
+func TestHTTP_UpstreamErrorWhitelistedAndScrubbed(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioUnauthorized})
+	e := startFullServer(t, withRouter(routerURL))
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	reqID := resp.Header.Get("x-request-id")
+	cr := waitEvent(t, e, reqID).CallRecord
+	if len(cr.UpstreamError) == 0 {
+		t.Fatal("upstream_error not recorded")
+	}
+	if len(cr.UpstreamError) > 1024 {
+		t.Fatalf("upstream_error len = %d > 1024", len(cr.UpstreamError))
+	}
+	var m map[string]any
+	if err := json.Unmarshal(cr.UpstreamError, &m); err != nil {
+		t.Fatalf("upstream_error invalid JSON: %v", err)
+	}
+	for k := range m {
+		if k != "type" && k != "code" && k != "message" {
+			t.Fatalf("non-whitelisted key %q", k)
+		}
+	}
+	if m["type"] != "authentication_error" || m["code"] != "invalid_api_key" {
+		t.Fatalf("upstream_error = %v", m)
+	}
+	// error_message is the platform's own text, never the upstream message.
+	if cr.ErrorMessage == nil || *cr.ErrorMessage == "invalid credentials" {
+		t.Fatalf("error_message = %v", cr.ErrorMessage)
+	}
+}
+
+func closedRedisAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
 }

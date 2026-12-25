@@ -169,6 +169,9 @@ type StreamResult struct {
 	Body io.ReadCloser
 	// UpstreamRequestID is the Router response x-request-id, if any.
 	UpstreamRequestID string
+	// ErrorBody is the upstream error response body for non-2xx responses
+	// (bounded, for the whitelisted upstream_error summary).
+	ErrorBody []byte
 }
 
 // Result is the outcome of one upstream non-stream call.
@@ -295,6 +298,7 @@ func (f *Forwarder) ForwardStream(ctx context.Context, in StreamInput) (*StreamR
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxUpstreamErrorBody))
 		_ = resp.Body.Close()
 		cancelReq()
+		res.ErrorBody = raw
 		return res, MapUpstreamStatus(resp.StatusCode, raw, resp.Header.Get("Retry-After"))
 	}
 	res.Body = &cancelBody{ReadCloser: resp.Body, cancel: cancelReq}

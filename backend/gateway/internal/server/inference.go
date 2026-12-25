@@ -199,6 +199,10 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		rec.UpstreamRequestID = &id
 	}
 	if appErr != nil {
+		if fwd != nil && len(fwd.Body) > 0 {
+			// Whitelisted + scrubbed upstream error summary (T-AUD-10).
+			rec.UpstreamError = metering.ExtractUpstreamError(fwd.Body)
+		}
 		fail(appErr)
 		return
 	}

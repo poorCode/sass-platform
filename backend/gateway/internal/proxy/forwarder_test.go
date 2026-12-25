@@ -272,7 +272,7 @@ func TestForward_ErrorsAndRoundRobin(t *testing.T) {
 		a, b := mk("a"), mk("b")
 		defer a.Close()
 		defer b.Close()
-		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{a.URL, b.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{a.URL, b.URL}, ConnectTimeout: 5 * time.Second, NonStreamTimeout: 5 * time.Second}, nil)
 		for i := 0; i < 4; i++ {
 			if _, appErr := f.Forward(context.Background(), proxy.ForwardInput{
 				RequestID: "req_r", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,

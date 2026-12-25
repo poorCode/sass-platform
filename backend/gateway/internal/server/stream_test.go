@@ -207,6 +207,10 @@ func TestHTTP_StreamMidErrorFrame(t *testing.T) {
 	if cr.ErrorCode == nil || *cr.ErrorCode != "upstream_error" {
 		t.Fatalf("error code = %v", cr.ErrorCode)
 	}
+	// Whitelisted + scrubbed upstream error summary (T-AUD-10).
+	if len(cr.UpstreamError) == 0 || !strings.Contains(string(cr.UpstreamError), `"code":"upstream_error"`) {
+		t.Fatalf("upstream_error summary = %s", cr.UpstreamError)
+	}
 	if ev.UsageEvent == nil || ev.UsageEvent.Status != metering.StatusInterrupted || !ev.UsageEvent.Estimated || ev.UsageEvent.TotalTokens <= 0 {
 		t.Fatalf("usage event = %+v", ev.UsageEvent)
 	}
