@@ -73,6 +73,8 @@ func (s *service) routes() []rest.Route {
 		{Method: http.MethodGet, Path: "/readyz", Handler: s.handleReadyz},
 		{Method: http.MethodGet, Path: "/v1/models", Handler: s.handleModels},
 		{Method: http.MethodGet, Path: "/v1/models/:id", Handler: s.handleModel},
+		{Method: http.MethodPost, Path: "/v1/chat/completions", Handler: s.handleChatCompletions},
+		{Method: http.MethodPost, Path: "/v1/embeddings", Handler: s.handleEmbeddings},
 	}
 }
 

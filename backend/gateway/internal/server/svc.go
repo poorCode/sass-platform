@@ -11,9 +11,11 @@ import (
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/httpmw"
+	"github.com/poorCode/sass-platform/backend/gateway/internal/proxy"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/estimator"
+	"github.com/poorCode/sass-platform/backend/internal/metering"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -23,14 +25,16 @@ import (
 // service is the gateway's dependency bundle shared by the explicit route
 // handlers and built once in NewWithClock.
 type service struct {
-	cfg     config.Config
-	db      *sql.DB
-	rds     *redis.Redis
-	clk     clock.Clock
-	auth    *auth.Authenticator
-	catalog *catalog.Snapshotter
-	est     *estimator.Estimator
-	limiter *ratelimit.Limiter
+	cfg       config.Config
+	db        *sql.DB
+	rds       *redis.Redis
+	clk       clock.Clock
+	auth      *auth.Authenticator
+	catalog   *catalog.Snapshotter
+	est       *estimator.Estimator
+	limiter   *ratelimit.Limiter
+	forwarder *proxy.Forwarder
+	metering  metering.Enqueuer
 }
 
 func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *service {
@@ -39,15 +43,17 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	}
 	est := estimator.New()
 	s := &service{
-		cfg:     c,
-		db:      db,
-		rds:     rds,
-		clk:     clk,
-		auth:    auth.New(db, rds, auth.Config{CacheTTL: c.Auth.CacheTTL, NegativeTTL: c.Auth.NegativeTTL}, clk),
-		catalog: catalog.NewSnapshotter(db),
-		est:     est,
+		cfg:       c,
+		db:        db,
+		rds:       rds,
+		clk:       clk,
+		auth:      auth.New(db, rds, auth.Config{CacheTTL: c.Auth.CacheTTL, NegativeTTL: c.Auth.NegativeTTL}, clk),
+		catalog:   catalog.NewSnapshotter(db),
+		est:       est,
+		forwarder: proxy.NewForwarder(c.Router, est),
+		metering:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
 	}
-	quotaSource := ratelimit.NewPGQuotaSource(db, rds, ratelimit.Quota{}, 10*time.Second)
+	quotaSource := ratelimit.NewPGQuotaSource(db, rds, ratelimit.DefaultQuota(), 10*time.Second)
 	s.limiter = ratelimit.New(rds, quotaSource, ratelimit.Config{})
 
 	if db != nil {
