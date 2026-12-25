@@ -1,0 +1,285 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
+	"github.com/poorCode/sass-platform/backend/gateway/internal/proxy"
+	"github.com/poorCode/sass-platform/backend/gateway/internal/tracing"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
+	"github.com/poorCode/sass-platform/backend/internal/reqid"
+	"github.com/zeromicro/go-zero/core/logc"
+)
+
+// maxBodyBytes is the request body limit (8MB, covers chunked requests via
+// http.MaxBytesReader; data-plane-gateway §1, T-GW-08).
+const maxBodyBytes = 8 << 20
+
+// handleChatCompletions serves POST /v1/chat/completions (non-streaming in
+// IMP-10; streaming is added by IMP-11).
+func (s *service) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
+	s.handleInference(w, r, proxy.KindChat)
+}
+
+// handleEmbeddings serves POST /v1/embeddings.
+func (s *service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
+	s.handleInference(w, r, proxy.KindEmbeddings)
+}
+
+// handleInference runs the /v1 request pipeline in the documented order
+// (data-plane-gateway §2, T-GW-01): RequestID (middleware) →
+// X-Client-Request-Id validation → auth → body read (8MB) + minimal parse →
+// catalog check → rate limit → forward → usage/metering.
+func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind proxy.RequestKind) {
+	start := time.Now()
+	now := s.clk.Now()
+	rec := &metering.CallRecord{RequestID: reqid.FromContext(r.Context()), Endpoint: r.URL.Path, RecordedAt: now}
+	var usageEv *metering.UsageEvent
+	enqueue := func() { s.enqueueMetering(r, rec, usageEv) }
+
+	// 1. X-Client-Request-Id (before auth, T-GW-01).
+	clientID, ok := s.clientRequestID(w, r)
+	if !ok {
+		return
+	}
+	if clientID != "" {
+		rec.ClientRequestID = &clientID
+	}
+
+	// 2. API-key auth.
+	p, appErr := s.auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
+	if appErr != nil {
+		// Auth failures carry no project identity, so no CallRecord is
+		// emitted (metering-model §2: platform rejections are not metered).
+		apperror.Write(w, r, appErr)
+		return
+	}
+	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
+
+	// From here on every outcome emits a CallRecord (metered=false on
+	// preflight rejection).
+	defer func() {
+		rec.LatencyMs = int(time.Since(start).Milliseconds())
+		enqueue()
+	}()
+	fail := func(e *apperror.Error) {
+		apperror.Write(w, r, e)
+		rec.HTTPStatus = e.Status
+		rec.ErrorCode = &e.Code
+		rec.ErrorMessage = &e.Message
+	}
+	failPreflight := func(e *apperror.Error) {
+		note := metering.NotePreflightRejected
+		rec.UsageNote = &note
+		fail(e)
+	}
+
+	// 3. Body read with 8MB cap (covers chunked bodies too) → 413.
+	body, appErr := readBodyLimit(w, r)
+	if appErr != nil {
+		failPreflight(appErr)
+		return
+	}
+
+	// 4. Minimal parse: model (required), stream (chat only). Everything else
+	// is passed through verbatim.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		failPreflight(apperror.NewV1("invalid_request", "The request body is malformed."))
+		return
+	}
+	modelName, appErr := parseModelField(fields)
+	if appErr != nil {
+		failPreflight(appErr)
+		return
+	}
+	rec.Model = &modelName
+	if kind == proxy.KindChat {
+		var stream bool
+		if raw, ok := fields["stream"]; ok {
+			if err := json.Unmarshal(raw, &stream); err != nil {
+				failPreflight(apperror.NewV1("invalid_request", "stream must be a boolean.").WithParam("stream"))
+				return
+			}
+		}
+		if stream {
+			// TODO(IMP-11): the SSE streaming pipeline replaces this
+			// placeholder.
+			rec.Stream = true
+			failPreflight(apperror.NewV1("invalid_request", "Streaming responses are not supported yet."))
+			return
+		}
+	}
+
+	// 5. Catalog check (before rate limit): model must be active/deprecated.
+	model, appErr := s.catalog.Resolve(modelName)
+	if appErr != nil {
+		failPreflight(appErr)
+		return
+	}
+
+	// 6. Rate limit/quota decision (concurrency → RPM → TPM → monthly quota).
+	reserve := s.reserveTokens(kind, modelName, model, body, fields)
+	reqID := reqid.FromContext(r.Context())
+	res, err := s.limiter.Acquire(r.Context(), ratelimit.AcquireInput{
+		ProjectID:     p.ProjectID,
+		RequestID:     reqID,
+		ReserveTokens: reserve,
+	})
+	if err != nil {
+		logc.Errorw(r.Context(), "gateway: rate limiter acquire failed", logc.Field("error", err))
+		failPreflight(apperror.NewV1("service_unavailable", ""))
+		return
+	}
+	if !res.Allowed {
+		failPreflight(res.Error())
+		return
+	}
+	for k, v := range res.Headers() {
+		w.Header().Set(k, v)
+	}
+	lease := res.Lease
+	actualTokens := reserve
+	hbCtx, stopHeartbeat := context.WithCancel(r.Context())
+	go lease.RunHeartbeat(hbCtx)
+	defer func() {
+		stopHeartbeat()
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
+		defer cancel()
+		if _, err := lease.Release(rctx, actualTokens); err != nil && !errors.Is(err, ratelimit.ErrLeaseReleased) {
+			logc.Errorw(rctx, "gateway: release rate limit lease failed", logc.Field("error", err))
+		}
+	}()
+
+	// 7. Forward to the upstream Router (non-stream).
+	traceparent := tracing.Traceparent(r.Header.Get("traceparent"))
+	fwd, appErr := s.forwarder.Forward(r.Context(), proxy.ForwardInput{
+		RequestID:     reqID,
+		Traceparent:   traceparent,
+		Path:          r.URL.Path,
+		Body:          body,
+		RouterModelID: model.RouterModelID,
+		ModelName:     modelName,
+		Kind:          kind,
+	})
+	if fwd != nil && fwd.UpstreamRequestID != "" {
+		id := fwd.UpstreamRequestID
+		rec.UpstreamRequestID = &id
+	}
+	if appErr != nil {
+		fail(appErr)
+		return
+	}
+
+	// 8. Success: build the usage event, pass the response through.
+	actualTokens = fwd.Usage.TotalTokens
+	rec.HTTPStatus = http.StatusOK
+	rec.Metered = true
+	if fwd.Estimated {
+		note := fwd.UsageNote
+		rec.UsageNote = &note
+	}
+	rec.TokenSnapshot = &metering.TokenSnapshot{
+		InputTokens:  int64(fwd.Usage.PromptTokens),
+		OutputTokens: int64(fwd.Usage.CompletionTokens),
+		TotalTokens:  int64(fwd.Usage.TotalTokens),
+		Estimated:    fwd.Estimated,
+	}
+	usageEv = &metering.UsageEvent{
+		RequestID:       reqID,
+		OrgID:           p.OrgID,
+		ProjectID:       p.ProjectID,
+		APIKeyID:        p.KeyID,
+		ModelID:         model.ID,
+		ModelName:       model.ModelName,
+		InputTokens:     int64(fwd.Usage.PromptTokens),
+		OutputTokens:    int64(fwd.Usage.CompletionTokens),
+		CacheReadTokens: 0,
+		TotalTokens:     int64(fwd.Usage.TotalTokens),
+		Estimated:       fwd.Estimated,
+		Status:          metering.StatusSuccess,
+		UpstreamUsage:   fwd.UpstreamUsage,
+		EventTime:       rec.RecordedAt,
+	}
+
+	ct := fwd.Header.Get("Content-Type")
+	if ct == "" {
+		ct = "application/json; charset=utf-8"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(fwd.Body); err != nil {
+		logc.Errorw(r.Context(), "gateway: write response failed", logc.Field("error", err))
+	}
+}
+
+// readBodyLimit reads the request body with the 8MB limit. Oversized bodies
+// (including chunked uploads) yield 413 request_too_large.
+func readBodyLimit(w http.ResponseWriter, r *http.Request) ([]byte, *apperror.Error) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return nil, apperror.NewV1("request_too_large", "")
+		}
+		return nil, apperror.NewV1("invalid_request", "The request body could not be read.")
+	}
+	return body, nil
+}
+
+// parseModelField extracts the required string "model" field.
+func parseModelField(fields map[string]json.RawMessage) (string, *apperror.Error) {
+	raw, ok := fields["model"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return "", apperror.NewV1("invalid_request", "model is required.").WithParam("model")
+	}
+	var m string
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", apperror.NewV1("invalid_request", "model must be a string.").WithParam("model")
+	}
+	if m == "" {
+		return "", apperror.NewV1("invalid_request", "model is required.").WithParam("model")
+	}
+	return m, nil
+}
+
+// reserveTokens computes the TPM/monthly-quota reservation for the request
+// (docs/data/quota-and-rate-limit.md §3):
+//   - chat: input estimate + min(max_completion_tokens, model max_output_tokens)
+//   - embeddings: input estimate only
+func (s *service) reserveTokens(kind proxy.RequestKind, modelName string, model catalog.Model, body []byte, fields map[string]json.RawMessage) int {
+	input := proxy.InputText(kind, body)
+	if kind == proxy.KindEmbeddings {
+		return s.est.EstimateInput(modelName, input).Tokens
+	}
+	maxCompletion := 0
+	if raw, ok := fields["max_completion_tokens"]; ok {
+		_ = json.Unmarshal(raw, &maxCompletion) // invalid values fall back to the model default
+	}
+	return ratelimit.ReserveTokens(s.est, modelName, input, maxCompletion, model.MaxOutputTokens)
+}
+
+// enqueueMetering emits the CallRecord/UsageEvent to the metering stream.
+// Metering failures are logged and never fail the request (data-plane-gateway
+// §6).
+func (s *service) enqueueMetering(r *http.Request, rec *metering.CallRecord, usageEv *metering.UsageEvent) {
+	if s.metering == nil || rec.HTTPStatus == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
+	defer cancel()
+	ev := metering.Event{CallRecord: *rec, UsageEvent: usageEv}
+	if err := s.metering.Enqueue(ctx, ev); err != nil {
+		logc.Errorw(ctx, "gateway: enqueue metering event failed",
+			logc.Field("request_id", rec.RequestID),
+			logc.Field("error", err))
+	}
+}
