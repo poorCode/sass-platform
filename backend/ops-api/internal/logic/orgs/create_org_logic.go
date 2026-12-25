@@ -6,6 +6,9 @@ package orgs
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/ops"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +29,22 @@ func NewCreateOrgLogic(ctx context.Context, svcCtx *svc.ServiceContext) *CreateO
 	}
 }
 
+// CreateOrg provisions an Organization plus its first Owner invitation and
+// returns the one-time invite link and token.
 func (l *CreateOrgLogic) CreateOrg(req *types.CreateOrgReq) (resp *types.OrgCreatedResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	actor, err := logic.ActorFromContext(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, err := l.svcCtx.Ops.CreateOrg(l.ctx, actor, ops.CreateOrgInput{
+		Name: req.Name, OwnerEmail: req.OwnerEmail,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &types.OrgCreatedResp{
+		Org:        view.OrgItem(out.Org),
+		InviteLink: out.InviteLink,
+		Token:      out.Token,
+	}, nil
 }
