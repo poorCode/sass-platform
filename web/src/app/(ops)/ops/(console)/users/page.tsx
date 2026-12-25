@@ -171,7 +171,7 @@ function UserResultCard({ user }: { user: OpsUserItem }) {
           </div>
         </Card.Content>
       </Card>
-      <UserActions key={`${user.user_id}:${user.status}`} user={user} />
+      <UserActions key={user.user_id} user={user} />
     </div>
   );
 }

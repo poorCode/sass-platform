@@ -33,7 +33,7 @@ export function UserActions({ user }: { user: OpsUserItem }) {
     if (submitting) return;
     setSubmitting(action);
     setError(null);
-    if (action === "reset-password") setResetResult(null);
+    setResetResult(null);
     try {
       const path = `/users/${encodeURIComponent(user.user_id)}/${action}`;
       if (action === "reset-password") {

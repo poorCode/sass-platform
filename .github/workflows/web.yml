@@ -25,9 +25,10 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # E2E runs against the real console-api + PostgreSQL + Redis
+      # E2E runs against the real console-api + ops-api + PostgreSQL + Redis
       # (docs/operations/testing-strategy.md §5.2/§6): Go builds the
-      # console-api binary that web/scripts/e2e-backend.mjs starts and seeds.
+      # console-api and ops-api binaries that web/scripts/e2e-backend.mjs
+      # starts and seeds (seed also writes the ops admin + ops fixtures).
       - name: Install Go 1.26.12 (ADR-0018)
         uses: actions/setup-go@v5
         with:
@@ -63,7 +64,7 @@ jobs:
         working-directory: web
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: E2E (desktop 1440×900, mobile 390×844; real console-api + seeded DB)
+      - name: E2E (desktop 1440×900, mobile 390×844; real console-api + ops-api + seeded DB)
         working-directory: web
         env:
           TEST_DATABASE_URL: postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable

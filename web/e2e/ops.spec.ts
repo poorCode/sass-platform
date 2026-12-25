@@ -219,7 +219,11 @@ test.describe.serial("ops orgs", () => {
     await page.getByRole("link", { name: "Organization", exact: true }).click();
     await expect(page).toHaveURL(/\/ops\/orgs$/);
     await expect(page.getByRole("heading", { name: "Organization", level: 1 })).toBeVisible();
+    await expect(page.getByRole("grid", { name: "Organization 列表" })).toBeVisible();
+    // Search by name via the URL query (the seeded ops orgs fill the first page).
+    await page.goto(`/ops/orgs?q=${encodeURIComponent(seed.org_name)}`);
     await expect(page.getByRole("grid", { name: "Organization 列表" })).toContainText(seed.org_name);
+    await page.goto("/ops/orgs");
 
     await page.getByRole("button", { name: "开通 Organization" }).click();
     const dialog = page.getByRole("dialog", { name: "开通 Organization" });
