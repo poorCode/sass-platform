@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/timeparams"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 )
 
 func TestParseUTC(t *testing.T) {
