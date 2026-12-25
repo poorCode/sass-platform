@@ -6,6 +6,7 @@ package svc
 import (
 	"database/sql"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/audit"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
@@ -30,6 +31,7 @@ type ServiceContext struct {
 	Keys     *keys.Service
 	Quota    *quota.Service
 	Catalog  *catalog.Service
+	Audit    *audit.Service
 
 	// Middleware fields consumed by the goctl-generated routes.go
 	// (rest.WithMiddlewares([]{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware}, ...)).
@@ -52,6 +54,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	keysSvc := keys.NewService(db, rds, clock.System{})
 	quotaSvc := quota.NewService(db, clock.System{})
 	catalogSvc := catalog.NewService(db, clock.System{})
+	auditSvc := audit.NewService(db)
 	ctx := &ServiceContext{
 		Config:   c,
 		DB:       db,
@@ -62,6 +65,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Keys:     keysSvc,
 		Quota:    quotaSvc,
 		Catalog:  catalogSvc,
+		Audit:    auditSvc,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
