@@ -81,6 +81,10 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if res.LoginLockEmail != "lock-"+suffix+"@example.com" || res.ResetUser.Email != "reset-"+suffix+"@example.com" {
 		t.Fatalf("lock/reset identities = %q %+v", res.LoginLockEmail, res.ResetUser)
 	}
+	var switcherRoles int
+	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE user_id = $1 AND status = 'active'`, res.Switcher.ID).Scan(&switcherRoles); err != nil || switcherRoles != 2 {
+		t.Fatalf("switcher memberships = %d (%v), want 2", switcherRoles, err)
+	}
 
 	// Verify the rows exist and are usable by the real auth flows.
 	var orgName, orgStatus string
@@ -152,9 +156,9 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("second run differs: %+v", res2)
 	}
 	var users int
-	// owner, viewer, reset + TokenSlots existing-account invitees.
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 3+seed.TokenSlots {
-		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 3+seed.TokenSlots)
+	// owner, viewer, reset, switcher + TokenSlots existing-account invitees.
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+seed.TokenSlots {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+seed.TokenSlots)
 	}
 }
 

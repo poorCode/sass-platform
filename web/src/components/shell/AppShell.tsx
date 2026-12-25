@@ -4,22 +4,26 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sheet, cn } from "@heroui/react";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { Sidebar, TEMPLATE_USER, type UserBlockUser } from "@/components/shell/Sidebar";
+import { Sidebar, type UserBlockUser } from "@/components/shell/Sidebar";
+import type { ProjectSummary } from "@/lib/sessionModel";
 
 export type { UserBlockUser };
 
 /**
  * Shared app shell: 240px desktop sidebar (off-canvas collapsible), 64px
  * sticky header, and the main content column. Below 768px the sidebar is hidden
- * and navigation moves into a 312px left sheet. Pass `user` to replace the
- * Template User shown in the User Block.
+ * and navigation moves into a 312px left sheet. The Sidebar User Block and
+ * header Project selector read the session context provided by the `(app)`
+ * layout (docs/architecture/console-ia.md §3).
  */
 export function AppShell({
   children,
-  user = TEMPLATE_USER,
+  user,
+  projects = [],
 }: {
   children: ReactNode;
   user?: UserBlockUser;
+  projects?: readonly ProjectSummary[];
 }) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -83,6 +87,7 @@ export function AppShell({
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          projects={projects}
         />
         <main className="flex-1">{children}</main>
       </div>

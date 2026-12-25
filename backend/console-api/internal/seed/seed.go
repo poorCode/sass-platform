@@ -44,9 +44,15 @@ const DefaultPassword = "E2E-Correct-Horse-Battery-42"
 // is shared by both viewports so concurrent runs converge on the same value.
 const RotatedPassword = "E2E-Rotated-Horse-Battery-42"
 
-// TokenSlots is the number of one-time tokens seeded per mutable flow: two
-// Playwright projects (desktop + mobile) times (1 attempt + 2 CI retries).
-const TokenSlots = 6
+// TokenSlots is the number of one-time tokens seeded per mutable flow. Each
+// consuming E2E test gets its own block of 6 slots: two Playwright projects
+// (desktop + mobile) times (1 attempt + 2 CI retries). The reset and
+// new-account flows have one consuming test each; the existing-account flow
+// has three.
+const TokenSlots = 18
+
+// SlotsPerTest is the number of token slots reserved per consuming E2E test.
+const SlotsPerTest = 6
 
 // Options configures one seed run.
 type Options struct {
@@ -128,15 +134,19 @@ type ResetTokensResult struct {
 
 // Result is the seed output consumed by the E2E harness.
 type Result struct {
-	Suffix          string            `json:"suffix"`
-	SiteOrigin      string            `json:"site_origin"`
-	OrgID           string            `json:"org_id"`
-	OrgName         string            `json:"org_name"`
-	OtherOrgID      string            `json:"other_org_id"`
-	OtherOrgName    string            `json:"other_org_name"`
-	Owner           Identity          `json:"owner"`
-	Viewer          Identity          `json:"viewer"`
-	ResetUser       Identity          `json:"reset_user"`
+	Suffix       string   `json:"suffix"`
+	SiteOrigin   string   `json:"site_origin"`
+	OrgID        string   `json:"org_id"`
+	OrgName      string   `json:"org_name"`
+	OtherOrgID   string   `json:"other_org_id"`
+	OtherOrgName string   `json:"other_org_name"`
+	Owner        Identity `json:"owner"`
+	Viewer       Identity `json:"viewer"`
+	ResetUser    Identity `json:"reset_user"`
+	// Switcher belongs to both Organizations (admin in the main org, developer
+	// in the second) so the org-switcher E2E flow never changes the Owner's
+	// default org for other specs.
+	Switcher        Identity          `json:"switcher"`
 	Project         ProjectResult     `json:"project"`
 	ArchivedProject ProjectResult     `json:"archived_project"`
 	APIKey          APIKeyResult      `json:"api_key"`
@@ -243,6 +253,7 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		Owner:           Identity{ID: "usr_e2e_" + suffix + "_owner", Email: "owner-" + suffix + "@example.com", Password: pw, Role: "owner"},
 		Viewer:          Identity{ID: "usr_e2e_" + suffix + "_viewer", Email: "viewer-" + suffix + "@example.com", Password: pw, Role: "viewer"},
 		ResetUser:       Identity{ID: "usr_e2e_" + suffix + "_reset", Email: "reset-" + suffix + "@example.com", Password: pw, Role: "developer"},
+		Switcher:        Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
 		Project:         ProjectResult{ID: "prj_e2e_" + suffix + "_main", Name: "E2E 主项目 " + suffix, Status: "active"},
 		ArchivedProject: ProjectResult{ID: "prj_e2e_" + suffix + "_archived", Name: "E2E 归档项目 " + suffix, Status: "archived"},
 		LoginLockEmail:  "lock-" + suffix + "@example.com",
@@ -456,7 +467,7 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		return exec(`INSERT INTO users (user_id, email, password_hash, status, email_verified_at)
 			VALUES ($1, $2, $3, 'active', $4) ON CONFLICT (user_id) DO NOTHING`, id.ID, id.Email, hash, now)
 	}
-	for _, id := range []Identity{res.Owner, res.Viewer, res.ResetUser} {
+	for _, id := range []Identity{res.Owner, res.Viewer, res.ResetUser, res.Switcher} {
 		if err := insertUser(id); err != nil {
 			return err
 		}
@@ -477,6 +488,8 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		{"mem_e2e_" + res.Suffix + "_owner_two", res.Owner.ID, res.OtherOrgID, "admin"},
 		{"mem_e2e_" + res.Suffix + "_viewer", res.Viewer.ID, res.OrgID, "viewer"},
 		{"mem_e2e_" + res.Suffix + "_reset", res.ResetUser.ID, res.OtherOrgID, "developer"},
+		{"mem_e2e_" + res.Suffix + "_switcher_main", res.Switcher.ID, res.OrgID, "admin"},
+		{"mem_e2e_" + res.Suffix + "_switcher_two", res.Switcher.ID, res.OtherOrgID, "developer"},
 	}
 	for i, inv := range res.Invitations.ExistingAccount {
 		if inv.User == nil {

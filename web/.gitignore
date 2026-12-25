@@ -36,3 +36,6 @@ yarn-error.log*
 
 # vercel
 .vercel
+
+# E2E backend harness artifacts (console-api binary, generated config, seed output)
+/.e2e/

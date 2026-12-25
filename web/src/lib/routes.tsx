@@ -1,5 +1,15 @@
 import type { ComponentType } from "react";
-import { HomeIcon, type IconProps } from "@/components/icons";
+import {
+  BookIcon,
+  ChartIcon,
+  FolderIcon,
+  HomeIcon,
+  KeyIcon,
+  ListIcon,
+  LogOutIcon,
+  UsersIcon,
+  type IconProps,
+} from "@/components/icons";
 
 /**
  * Route Config: the single declaration of every navigable route. The Sidebar
@@ -43,7 +53,12 @@ export type ActionRoute = RouteEntryBase & {
 
 export type RouteEntry = LinkRoute | ActionRoute;
 
-/** Default config: main group only, no footer actions (nothing is a dead link). */
+/**
+ * Route Config entries (docs/architecture/console-ia.md §2): six main routes
+ * plus the footer group (接入文档 link and the 退出登录 action). The logout
+ * action's `onSelect` is wired by the Sidebar to the console session logout
+ * (`POST /console/api/auth/logout` via the app shell).
+ */
 export const ROUTES: readonly RouteEntry[] = [
   {
     id: "overview",
@@ -53,10 +68,78 @@ export const ROUTES: readonly RouteEntry[] = [
     icon: HomeIcon,
     group: "main",
   },
+  {
+    id: "keys",
+    label: "API Key",
+    href: "/keys",
+    title: "API Key 管理",
+    icon: KeyIcon,
+    group: "main",
+  },
+  {
+    id: "usage",
+    label: "用量",
+    href: "/usage",
+    title: "用量查询",
+    icon: ChartIcon,
+    group: "main",
+  },
+  {
+    id: "logs",
+    label: "调用记录",
+    href: "/logs",
+    title: "调用记录",
+    icon: ListIcon,
+    group: "main",
+  },
+  {
+    id: "projects",
+    label: "项目",
+    href: "/projects",
+    title: "项目",
+    icon: FolderIcon,
+    group: "main",
+  },
+  {
+    id: "members",
+    label: "成员",
+    href: "/members",
+    title: "成员与组织",
+    icon: UsersIcon,
+    group: "main",
+  },
+  {
+    id: "docs",
+    label: "接入文档",
+    href: "/docs",
+    title: "接入文档与错误码",
+    icon: BookIcon,
+    group: "footer",
+  },
+  {
+    id: "logout",
+    label: "退出登录",
+    title: "退出登录",
+    icon: LogOutIcon,
+    group: "footer",
+    onSelect: () => {},
+  },
 ];
 
 /** Fallback header title and document title suffix root. */
 export const DEFAULT_PAGE_TITLE = "模型开放平台";
+
+/** Document title template suffix (root layout metadata title.template). */
+export const DOCUMENT_TITLE_SUFFIX = DEFAULT_PAGE_TITLE;
+
+/**
+ * Applies the `%s · 模型开放平台` document title template used by the root
+ * layout metadata; an empty page title resolves to the bare platform title.
+ */
+export function documentTitleFor(pageTitle: string | null | undefined): string {
+  if (!pageTitle) return DEFAULT_PAGE_TITLE;
+  return `${pageTitle} · ${DOCUMENT_TITLE_SUFFIX}`;
+}
 
 export function routesInGroup(group: RouteGroup, routes = ROUTES): readonly RouteEntry[] {
   return routes.filter((route) => route.group === group);
