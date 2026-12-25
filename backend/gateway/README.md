@@ -77,7 +77,7 @@ and `internal/testutil/fakerouter` in tests.
 | `Redis.Host` | `${REDIS_ADDR}` | data-plane Redis (auth cache, limiter, metering stream) |
 | `Auth.CacheTTL` | `60s` | positive `apikey:auth:<sha256>` cache TTL |
 | `Auth.NegativeTTL` | `5s` | negative cache TTL for unknown key hashes |
-| `Router.Endpoints` | `${ROUTER_ENDPOINTS}` | comma-separated static Router endpoints (round-robin) |
+| `Router.Endpoints` | `${ROUTER_ENDPOINTS}` | static Router endpoints as a YAML/JSON flow list, e.g. `["http://router-1:9000","http://router-2:9000"]` (round-robin) |
 | `Router.ServiceToken` | `${X_PLATFORM_SERVICE_TOKEN}` | internal service credential value |
 | `Router.TokenHeader` | `X-Platform-Service-Token` | header carrying the internal credential |
 | `Router.ConnectTimeout` | `1s` | dial timeout |
