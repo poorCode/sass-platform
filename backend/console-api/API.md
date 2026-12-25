@@ -123,6 +123,9 @@ Redis:
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
+Usage:
+  # Directory for async CSV export files (IMP-08; default $TMPDIR/sass-platform-usage-exports).
+  ExportDir: "${USAGE_EXPORT_DIR}"
 DevServer:
   Port: 6060
   EnableMetrics: true
