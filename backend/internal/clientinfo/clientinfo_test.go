@@ -109,3 +109,21 @@ func TestRequestInfo_FromRequest(t *testing.T) {
 		t.Fatalf("ua len = %d, want 512", len(ua))
 	}
 }
+
+func TestClientIP_NilRequestAndMalformedEntries(t *testing.T) {
+	t.Parallel()
+	if got := clientinfo.ClientIP(nil); got != "" {
+		t.Fatalf("ClientIP(nil) = %q, want empty", got)
+	}
+	// XFF with empty entries and an ip:port entry picks the first valid IP.
+	if got := clientinfo.ClientIP(req(" , , 203.0.113.30:5555 , 10.0.0.1", "10.0.0.99:1234")); got != "203.0.113.30" {
+		t.Fatalf("ClientIP = %q, want 203.0.113.30", got)
+	}
+	// RemoteAddr with a malformed host falls back to empty.
+	if got := clientinfo.ClientIP(req("", "not-an-ip:1234")); got != "" {
+		t.Fatalf("ClientIP(bad remote) = %q, want empty", got)
+	}
+	if ip, ua := clientinfo.FromRequest(nil); ip != "" || ua != "" {
+		t.Fatalf("FromRequest(nil) = (%q, %q)", ip, ua)
+	}
+}

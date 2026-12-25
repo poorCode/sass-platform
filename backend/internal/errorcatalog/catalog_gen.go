@@ -33,7 +33,7 @@ var v1Entries = []Entry{
 		Status:      401,
 		Type:        "authentication_error",
 		Description: "缺少/格式错误的 Authorization 头",
-		Action:      "检查或重新获取 API Key 后重试",
+		Action:      "检查 Authorization 头，携带 `Bearer sk-...` 形式的 API Key 后重试",
 		Retryable:   false,
 	},
 	{
@@ -41,7 +41,7 @@ var v1Entries = []Entry{
 		Status:      401,
 		Type:        "authentication_error",
 		Description: "未知 Key（哈希未命中）",
-		Action:      "检查或重新获取 API Key 后重试",
+		Action:      "检查 API Key 是否正确（未知 Key）；必要时在控制台创建新的 API Key",
 		Retryable:   false,
 	},
 	{
@@ -73,7 +73,7 @@ var v1Entries = []Entry{
 		Status:      403,
 		Type:        "permission_error",
 		Description: "项目已归档；不可调用",
-		Action:      "不可调用",
+		Action:      "项目已归档不可调用；请管理员在控制台恢复项目（取消归档）后重试",
 		Retryable:   false,
 	},
 	{
@@ -89,7 +89,7 @@ var v1Entries = []Entry{
 		Status:      403,
 		Type:        "permission_error",
 		Description: "模型不在该平台/项目的允许范围（预留）",
-		Action:      "确认权限与项目/组织状态后重试",
+		Action:      "该模型不在平台/项目允许范围；联系平台确认可用模型",
 		Retryable:   false,
 	},
 	{
@@ -97,7 +97,7 @@ var v1Entries = []Entry{
 		Status:      404,
 		Type:        "not_found_error",
 		Description: "模型不存在或未启用",
-		Action:      "确认请求路径或资源 ID 后重试",
+		Action:      "确认模型名是否在 GET /v1/models 列表中；模型未启用时联系平台",
 		Retryable:   false,
 	},
 	{
@@ -113,7 +113,7 @@ var v1Entries = []Entry{
 		Status:      405,
 		Type:        "invalid_request_error",
 		Description: "路径存在但方法不对",
-		Action:      "修正请求后重试",
+		Action:      "该路径存在但方法不对；改用支持的 HTTP 方法",
 		Retryable:   false,
 	},
 	{
@@ -121,7 +121,7 @@ var v1Entries = []Entry{
 		Status:      409,
 		Type:        "invalid_request_error",
 		Description: "并发修改冲突（预留，控制面用）",
-		Action:      "修正请求后重试",
+		Action:      "并发修改冲突；重新获取最新状态后重试",
 		Retryable:   true,
 	},
 	{
@@ -129,7 +129,7 @@ var v1Entries = []Entry{
 		Status:      413,
 		Type:        "invalid_request_error",
 		Description: "请求体超过大小上限",
-		Action:      "修正请求后重试",
+		Action:      "缩小请求体后重试",
 		Retryable:   false,
 	},
 	{
@@ -153,7 +153,7 @@ var v1Entries = []Entry{
 		Status:      429,
 		Type:        "rate_limit_error",
 		Description: "月度 token 额度用尽；重试无意义（x-should-retry: false），次月 UTC 1 日重置",
-		Action:      "重试无意义（x-should-retry: false），次月 UTC 1 日重置",
+		Action:      "本月额度用尽，重试无意义；联系平台调整或等下月 UTC 1 日重置",
 		Retryable:   false,
 	},
 	{

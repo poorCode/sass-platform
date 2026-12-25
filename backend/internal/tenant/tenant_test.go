@@ -235,3 +235,89 @@ func TestScoped_ArgsPrefixAndValidation(t *testing.T) {
 		t.Fatalf("ValidateProjectSQL rejected project-scoped SQL: %v", err)
 	}
 }
+
+func TestValidateScopedSQL_RejectsBypassAttempts(t *testing.T) {
+	t.Parallel()
+	bypass := []string{
+		`SELECT * FROM projects /* org_id */ WHERE id = $2`,
+		`SELECT * FROM projects -- org_id = $1` + "\n" + `WHERE id = $2`,
+		`SELECT * FROM projects WHERE org_id = org_id AND id = $2`,
+		`SELECT * FROM projects WHERE org_id != $1 AND id = $2`,
+		`SELECT * FROM projects WHERE '$1' = 'org_id' AND id = $2`,
+		`SELECT * FROM projects WHERE id = $2 OR org_id = 'x'`,
+		`SELECT 1; DELETE FROM projects WHERE org_id = $1`,
+		`UPDATE projects SET name = 'x' WHERE id = $1`,
+		`DELETE FROM projects`,
+	}
+	for _, q := range bypass {
+		if err := tenant.ValidateScopedSQL(q); err == nil {
+			t.Errorf("ValidateScopedSQL accepted bypass query: %s", q)
+		}
+	}
+	valid := []string{
+		`SELECT count(*) FROM projects WHERE org_id = $1`,
+		`SELECT name FROM projects WHERE org_id = $1 AND id = $2`,
+		`SELECT name FROM projects WHERE org_id = $1 ORDER BY name`,
+		`SELECT p.name FROM projects p WHERE p.org_id = $1 AND p.id = $2`,
+		`SELECT name FROM projects WHERE $1 = org_id AND id = $2`,
+		`UPDATE projects SET name = 'x' WHERE org_id = $1 AND id = $2`,
+		`DELETE FROM projects WHERE org_id = $1 AND id = $2`,
+		`INSERT INTO projects (id, org_id, name) VALUES ($2, $1, $3)`,
+		`SELECT count(*) FROM projects WHERE (org_id = $1 AND status = 'active') OR (org_id = $1 AND status = 'archived')`,
+	}
+	for _, q := range valid {
+		if err := tenant.ValidateScopedSQL(q); err != nil {
+			t.Errorf("ValidateScopedSQL rejected valid query %s: %v", q, err)
+		}
+	}
+}
+
+func TestValidateProjectSQL_RequiresBothBindings(t *testing.T) {
+	t.Parallel()
+	if err := tenant.ValidateProjectSQL(`SELECT * FROM api_keys WHERE org_id = $1 AND project_id = $2`); err != nil {
+		t.Fatalf("valid project query rejected: %v", err)
+	}
+	bad := []string{
+		`SELECT * FROM api_keys WHERE org_id = $1`,
+		`SELECT * FROM api_keys WHERE org_id = $1 AND project_id = $3`,
+		`SELECT * FROM api_keys WHERE org_id = $1 OR project_id = 'x'`,
+		`INSERT INTO api_keys (key_id, org_id, name) VALUES ($2, $1, $3)`,
+	}
+	for _, q := range bad {
+		if err := tenant.ValidateProjectSQL(q); err == nil {
+			t.Errorf("ValidateProjectSQL accepted bad query: %s", q)
+		}
+	}
+}
+
+func TestScoped_ZeroScopeIsRefused(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	seed(t, db)
+	ctx := context.Background()
+
+	q := tenant.NewScoped(db, tenant.Scope{})
+	if _, err := q.Exec(ctx, `DELETE FROM projects WHERE org_id = $1`, "org_a"); !errors.Is(err, tenant.ErrEmptyOrg) {
+		t.Fatalf("Exec with zero scope err = %v, want ErrEmptyOrg", err)
+	}
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM projects WHERE org_id = $1`).Scan(new(int)); !errors.Is(err, tenant.ErrEmptyOrg) {
+		t.Fatalf("QueryRow with zero scope err = %v, want ErrEmptyOrg", err)
+	}
+}
+
+func TestScoped_BypassSQLIsRefusedBeforeExecution(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	seed(t, db)
+	ctx := context.Background()
+
+	scopeA, _ := tenant.NewScope("org_a")
+	qA := tenant.NewScoped(db, scopeA)
+	var n int
+	if err := qA.QueryRow(ctx, `SELECT count(*) FROM projects /* org_id */ WHERE id = 'prj_b1'`).Scan(&n); err == nil {
+		t.Fatal("comment-injected bypass query was executed")
+	}
+	if err := qA.QueryRow(ctx, `SELECT count(*) FROM projects WHERE org_id = org_id`).Scan(&n); err == nil {
+		t.Fatal("tautology bypass query was executed")
+	}
+}

@@ -18,7 +18,7 @@ backend/
     clock/        Clock interface + System/Fake clocks for non-hot-path logic
     dbtest/       TEST_DATABASE_URL / TEST_REDIS_ADDR defaults + temp-database helpers for integration tests
     errorcatalog/ generated v1 error catalog (code -> 中文说明/建议动作/是否可重试) + Lookup/All
-    estimator/    local tokenizer + bytes/4 fallback estimator, usage_note constants, Reserve formula
+    estimator/    local tiktoken BPE tokenizer (OpenAI families) + bytes/4 fallback, usage_note constants, Reserve formula
     httpmw/       CSRF double-check, JSON-only content type, security headers, request-ID middleware
     ids/          injectable prefixed-ULID generator (Real / deterministic NewSequence)
     pagination/   cursor pagination (limit default 50 max 100, opaque base64url cursor, Page{items,next_cursor})

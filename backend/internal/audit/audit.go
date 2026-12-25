@@ -21,6 +21,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clientinfo"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/redact"
+	"github.com/poorCode/sass-platform/backend/internal/tenant"
 )
 
 // Error is a validation error for an audit event.
@@ -188,9 +189,15 @@ type Execer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-func validateTenantEvent(ev Event) error {
-	if strings.TrimSpace(ev.OrgID) == "" {
-		return errf("audit: org_id is required for tenant audit events")
+// validateTenantEvent checks the scope and event of a tenant audit write:
+// the org comes from the tenant.Scope (ADR-0001); an Event.OrgID, when set,
+// must match it (or never be used as the source of truth).
+func validateTenantEvent(scope tenant.Scope, ev Event) error {
+	if strings.TrimSpace(scope.OrgID()) == "" {
+		return tenant.ErrEmptyOrg
+	}
+	if ev.OrgID != "" && ev.OrgID != scope.OrgID() {
+		return errf("audit: event org_id %q does not match tenant scope %q", ev.OrgID, scope.OrgID())
 	}
 	if strings.TrimSpace(ev.Action) == "" {
 		return errf("audit: action is required")
@@ -248,9 +255,12 @@ func nullable(s string) any {
 }
 
 // WriteTenantTx inserts one audit_events row using tx (the caller's business
-// transaction), so the audit write commits or rolls back with the change.
-func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, ev Event) error {
-	if err := validateTenantEvent(ev); err != nil {
+// transaction), so the audit write commits or rolls back with the change. The
+// org_id is taken from the tenant scope and the insert goes through the
+// tenant-scoped repository base, so the row can only be written for the
+// caller's org (ADR-0001).
+func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, scope tenant.Scope, ev Event) error {
+	if err := validateTenantEvent(scope, ev); err != nil {
 		return err
 	}
 	before, err := marshalWhitelisted(ev.Action, ev.Before)
@@ -266,10 +276,12 @@ func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, ev Event) error 
 		createdAt = time.Now().UTC()
 	}
 	eventID := ids.Real("aev_")
-	_, err = tx.ExecContext(ctx, `INSERT INTO audit_events
+	// Scoped prepends scope org_id as $1.
+	scoped := tenant.NewScoped(tx, scope)
+	_, err = scoped.Exec(ctx, `INSERT INTO audit_events
 		(event_id, org_id, actor, action, target_type, target_id, before, after, ip, user_agent, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		eventID, ev.OrgID, ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
+		VALUES ($2, $1, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		eventID, ev.Actor, ev.Action, ev.TargetType, ev.TargetID,
 		before, after, nullable(ev.IP), nullable(clientinfo.TruncateUserAgent(ev.UserAgent)), createdAt)
 	if err != nil {
 		return fmt.Errorf("audit: insert audit_events: %w", err)
@@ -279,13 +291,13 @@ func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, ev Event) error 
 
 // WriteTenant inserts one tenant audit event in its own transaction (for
 // actions without a business transaction, e.g. login succeeded/failed).
-func (w *Writer) WriteTenant(ctx context.Context, ev Event) error {
+func (w *Writer) WriteTenant(ctx context.Context, scope tenant.Scope, ev Event) error {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("audit: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := w.WriteTenantTx(ctx, tx, ev); err != nil {
+	if err := w.WriteTenantTx(ctx, tx, scope, ev); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -335,30 +347,37 @@ func (w *Writer) WriteOps(ctx context.Context, ev Event) error {
 }
 
 // WriteTenantAndOpsTx performs the dual write for an ops action that affects a
-// tenant (ops-console §4.6, docs/operations/audit-and-privacy.md §1.4):
-// ops_audit_events plus the tenant-visible audit_events, with the actor in
-// ops_admin:<opu_id> form. Both rows are written in tx.
-func (w *Writer) WriteTenantAndOpsTx(ctx context.Context, tx *sql.Tx, ev Event) error {
-	if err := validateTenantEvent(ev); err != nil {
+// tenant (ops-console §4.6, docs/operations/audit-and-privacy.md §1.1, §1.4):
+// the ops_audit_events row carries the raw opu_... actor, while the
+// tenant-visible audit_events row carries actor=ops_admin:<opu_id>. The
+// tenant event's org comes from scope. Both rows are written in tx.
+func (w *Writer) WriteTenantAndOpsTx(ctx context.Context, tx *sql.Tx, scope tenant.Scope, ev Event) error {
+	if err := validateTenantEvent(scope, ev); err != nil {
 		return err
 	}
-	if !strings.HasPrefix(ev.Actor, "ops_admin:") || len(ev.Actor) == len("ops_admin:") {
+	const prefix = "ops_admin:"
+	if !strings.HasPrefix(ev.Actor, prefix) || len(ev.Actor) == len(prefix) {
 		return errf("audit: dual-write actor must be ops_admin:<opu_id>, got %q", ev.Actor)
 	}
-	if err := w.WriteOpsTx(ctx, tx, ev); err != nil {
+	opsEv := ev
+	opsEv.Actor = strings.TrimPrefix(ev.Actor, prefix) // ops_audit_events.actor is opu_...
+	opsEv.OrgID = scope.OrgID()
+	if err := w.WriteOpsTx(ctx, tx, opsEv); err != nil {
 		return err
 	}
-	return w.WriteTenantTx(ctx, tx, ev)
+	tenantEv := ev
+	tenantEv.OrgID = scope.OrgID()
+	return w.WriteTenantTx(ctx, tx, scope, tenantEv)
 }
 
 // WriteTenantAndOps performs the dual write in its own transaction.
-func (w *Writer) WriteTenantAndOps(ctx context.Context, ev Event) error {
+func (w *Writer) WriteTenantAndOps(ctx context.Context, scope tenant.Scope, ev Event) error {
 	tx, err := w.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("audit: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := w.WriteTenantAndOpsTx(ctx, tx, ev); err != nil {
+	if err := w.WriteTenantAndOpsTx(ctx, tx, scope, ev); err != nil {
 		return err
 	}
 	return tx.Commit()

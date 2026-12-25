@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/config"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/handler"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 
 	"github.com/zeromicro/go-zero/core/conf"
 	"github.com/zeromicro/go-zero/rest"
+	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
 var configFile = flag.String("f", "etc/ops-api.yaml", "the config file")
@@ -22,6 +24,9 @@ func main() {
 
 	var c config.Config
 	conf.MustLoad(*configFile, &c, conf.UseEnv())
+	// Unified error envelope for every response (docs/api/console-api.md §1,
+	// docs/api/v1-contract.md §5): register once at startup.
+	httpx.SetErrorHandlerCtx(apperror.Handler)
 
 	server := rest.MustNewServer(c.RestConf)
 	defer server.Stop()

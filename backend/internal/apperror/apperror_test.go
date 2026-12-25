@@ -221,3 +221,22 @@ func TestError_ErrorMethodIncludesMessage(t *testing.T) {
 		t.Fatal("errors.As failed to find *apperror.Error")
 	}
 }
+
+func TestNew_UnknownCodeDropsCallerMessage(t *testing.T) {
+	t.Parallel()
+	e := apperror.New("not_a_real_code", "connection reset: secret detail")
+	if e.Code != "internal_error" || e.Status != 500 {
+		t.Fatalf("unknown code = %s/%d", e.Code, e.Status)
+	}
+	if strings.Contains(e.Message, "secret") || strings.Contains(e.Message, "connection reset") {
+		t.Fatalf("unknown code leaked caller message: %q", e.Message)
+	}
+}
+
+func TestNew_ServerErrorsUseGenericMessage(t *testing.T) {
+	t.Parallel()
+	e := apperror.New("internal_error", "db password authentication failed for user sass")
+	if strings.Contains(e.Message, "password") {
+		t.Fatalf("5xx leaked internal message: %q", e.Message)
+	}
+}

@@ -110,9 +110,30 @@ func splitRow(line string) []string {
 	return out
 }
 
-// deriveAction returns the developer action: the text after the last "；"
-// when the description has one, otherwise a status-based default.
+// actionOverrides are curated developer actions for codes whose contract
+// description does not end in an action clause (it is a consequence, a status
+// or a note), or where observability.md §7.1 gives an explicit example
+// (rate_limit_exceeded / quota_exceeded / api_key_revoked).
+var actionOverrides = map[string]string{
+	"missing_api_key":    "检查 Authorization 头，携带 `Bearer sk-...` 形式的 API Key 后重试",
+	"invalid_api_key":    "检查 API Key 是否正确（未知 Key）；必要时在控制台创建新的 API Key",
+	"project_archived":   "项目已归档不可调用；请管理员在控制台恢复项目（取消归档）后重试",
+	"model_not_allowed":  "该模型不在平台/项目允许范围；联系平台确认可用模型",
+	"model_not_found":    "确认模型名是否在 GET /v1/models 列表中；模型未启用时联系平台",
+	"not_found":          "确认请求路径或资源 ID 后重试",
+	"method_not_allowed": "该路径存在但方法不对；改用支持的 HTTP 方法",
+	"conflict":           "并发修改冲突；重新获取最新状态后重试",
+	"request_too_large":  "缩小请求体后重试",
+	"quota_exceeded":     "本月额度用尽，重试无意义；联系平台调整或等下月 UTC 1 日重置",
+}
+
+// deriveAction returns the developer action: a curated override when present,
+// otherwise the text after the last "；" in the description, otherwise a
+// status-based default.
 func deriveAction(desc string, status int, code string) string {
+	if a, ok := actionOverrides[code]; ok {
+		return a
+	}
 	if i := strings.LastIndex(desc, "；"); i >= 0 && i+len("；") < len(desc) {
 		action := strings.TrimSpace(desc[i+len("；"):])
 		if action != "" {

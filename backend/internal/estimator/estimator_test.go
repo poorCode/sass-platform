@@ -221,3 +221,40 @@ func TestEstimateOutput_EmptyRegisteredTokenizer(t *testing.T) {
 		t.Fatalf("EstimateOutput empty registered = %+v", got)
 	}
 }
+
+func TestNew_UsesLocalTiktokenForOpenAIFamilies(t *testing.T) {
+	t.Parallel()
+	est := estimator.New()
+
+	// A local BPE tokenizer (embedded tiktoken vocabulary) is used for a
+	// known OpenAI family: "hello world" is 2 tokens in cl100k/o200k, not
+	// ceil(11/4)=3 from the fallback.
+	got := est.EstimateInput("gpt-4o-mini", []byte("hello world"))
+	if got.Tokenizer == estimator.FallbackTokenizer {
+		t.Fatalf("gpt-4o-mini used the bytes/4 fallback: %+v", got)
+	}
+	if got.Tokens != 2 {
+		t.Fatalf("gpt-4o-mini EstimateInput(\"hello world\") = %d tokens, want 2 (cl100k/o200k)", got.Tokens)
+	}
+	if !got.Estimated || got.Note == "" {
+		t.Fatalf("result not marked estimated: %+v", got)
+	}
+
+	// An unknown family falls back to ceil(bytes/4).
+	got = est.EstimateInput("claude-x", []byte("hello world"))
+	if got.Tokenizer != estimator.FallbackTokenizer || got.Tokens != 3 {
+		t.Fatalf("claude-x = %+v, want bytes/4 fallback with 3 tokens", got)
+	}
+}
+
+func TestNew_LazyTiktokenLoadsOnFirstUse(t *testing.T) {
+	t.Parallel()
+	est := estimator.New()
+	got := est.EstimateInput("gpt-3.5-turbo", []byte("The quick brown fox jumps over the lazy dog."))
+	if got.Tokenizer == estimator.FallbackTokenizer {
+		t.Fatalf("gpt-3.5-turbo used the fallback: %+v", got)
+	}
+	if got.Tokens < 5 || got.Tokens > 15 {
+		t.Fatalf("gpt-3.5-turbo token count = %d, expected roughly 9-11", got.Tokens)
+	}
+}

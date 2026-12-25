@@ -5,12 +5,25 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/tenant"
 )
+
+var scopeA = mustScope("org_a")
+
+func mustScope(org string) tenant.Scope {
+	s, err := tenant.NewScope(org)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
 
 func TestMaskEmail(t *testing.T) {
 	t.Parallel()
@@ -189,7 +202,7 @@ func TestWriter_WritesTenantAuditEvent(t *testing.T) {
 		IP:         "203.0.113.10",
 		UserAgent:  "Mozilla/5.0",
 	}
-	if err := w.WriteTenant(ctx, ev); err != nil {
+	if err := w.WriteTenant(ctx, scopeA, ev); err != nil {
 		t.Fatalf("WriteTenant: %v", err)
 	}
 
@@ -238,7 +251,7 @@ func TestWriter_TruncatesUserAgentAndMasksEmailValues(t *testing.T) {
 		After:      map[string]any{"email": "alice@example.com", "role": "owner", "status": "pending"},
 		UserAgent:  strings.Repeat("u", 600),
 	}
-	if err := w.WriteTenant(ctx, ev); err != nil {
+	if err := w.WriteTenant(ctx, scopeA, ev); err != nil {
 		t.Fatalf("WriteTenant: %v", err)
 	}
 	var ua string
@@ -274,8 +287,7 @@ func TestWriter_WriteOpsEventAndDualWrite(t *testing.T) {
 
 	// Affecting a tenant: dual write ops_audit_events + audit_events with
 	// actor=ops_admin:<opu_id> (docs/architecture/ops-console.md §4.6, T-AUD-08).
-	if err := w.WriteTenantAndOps(ctx, audit.Event{
-		OrgID:      "org_a",
+	if err := w.WriteTenantAndOps(ctx, scopeA, audit.Event{
 		Actor:      "ops_admin:opu_1",
 		Action:     "org.suspended",
 		TargetType: "org",
@@ -284,6 +296,16 @@ func TestWriter_WriteOpsEventAndDualWrite(t *testing.T) {
 		After:      map[string]any{"status": "suspended"},
 	}); err != nil {
 		t.Fatalf("WriteTenantAndOps: %v", err)
+	}
+
+	// The ops row carries the raw opu_... actor, the tenant row the
+	// ops_admin:<opu_id> form (docs/architecture/ops-console.md §4.6).
+	var opsActor string
+	if err := db.QueryRow(`SELECT actor FROM ops_audit_events WHERE action = 'org.suspended'`).Scan(&opsActor); err != nil {
+		t.Fatal(err)
+	}
+	if opsActor != "opu_1" {
+		t.Fatalf("ops_audit_events.actor = %q, want opu_1", opsActor)
 	}
 
 	var opsCount, tenantCount int
@@ -336,8 +358,8 @@ func TestWriter_InTxRollsBackWhenAuditWriteFails(t *testing.T) {
 	// action? Simpler: use a cancelled context to simulate the write failing.
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	err = w.WriteTenantTx(cancelled, tx, audit.Event{
-		OrgID: "org_a", Actor: "usr_1", Action: "project.created",
+	err = w.WriteTenantTx(cancelled, tx, scopeA, audit.Event{
+		Actor: "usr_1", Action: "project.created",
 		TargetType: "project", TargetID: "prj_1",
 		After: map[string]any{"name": "default", "status": "active"},
 	})
@@ -361,10 +383,13 @@ func TestWriter_RequiresOrgIDAndAction(t *testing.T) {
 	ctx := context.Background()
 	w := audit.NewWriter(db)
 
-	if err := w.WriteTenant(ctx, audit.Event{Actor: "usr_1", Action: "project.created", TargetType: "project", TargetID: "prj_1"}); err == nil {
-		t.Fatal("WriteTenant accepted an event without org_id")
+	if err := w.WriteTenant(ctx, tenant.Scope{}, audit.Event{Actor: "usr_1", Action: "project.created", TargetType: "project", TargetID: "prj_1"}); !errors.Is(err, tenant.ErrEmptyOrg) {
+		t.Fatalf("WriteTenant with zero scope err = %v, want ErrEmptyOrg", err)
 	}
-	if err := w.WriteTenant(ctx, audit.Event{OrgID: "org_a", Actor: "usr_1", TargetType: "project", TargetID: "prj_1"}); err == nil {
+	if err := w.WriteTenant(ctx, mustScope("org_a"), audit.Event{OrgID: "org_b", Actor: "usr_1", Action: "project.created", TargetType: "project", TargetID: "prj_1"}); err == nil {
+		t.Fatal("WriteTenant accepted an event whose org_id differs from the scope")
+	}
+	if err := w.WriteTenant(ctx, scopeA, audit.Event{Actor: "usr_1", TargetType: "project", TargetID: "prj_1"}); err == nil {
 		t.Fatal("WriteTenant accepted an event without action")
 	}
 }
@@ -382,8 +407,8 @@ func TestWriter_ValidatesDualWriteActor(t *testing.T) {
 	ctx := context.Background()
 	w := audit.NewWriter(db)
 	// Dual-write tenant events must carry the ops_admin:<opu_id> actor form.
-	err := w.WriteTenantAndOps(ctx, audit.Event{
-		OrgID: "org_a", Actor: "usr_1", Action: "org.suspended", TargetType: "org", TargetID: "org_a",
+	err := w.WriteTenantAndOps(ctx, scopeA, audit.Event{
+		Actor: "usr_1", Action: "org.suspended", TargetType: "org", TargetID: "org_a",
 	})
 	var appErr *audit.Error
 	if err == nil {
@@ -402,3 +427,92 @@ func TestWriter_ValidatesDualWriteActor(t *testing.T) {
 }
 
 var _ = sql.ErrNoRows
+
+// TestWhitelist_EveryContractActionIsListed exercises every action in
+// docs/operations/audit-and-privacy.md §1.3 and asserts that secret-bearing
+// keys are never emitted and only whitelisted keys survive (T-AUD-02).
+func TestWhitelist_EveryContractActionIsListed(t *testing.T) {
+	t.Parallel()
+	secrets := map[string]any{
+		"password":      "hunter2-secret",
+		"password_hash": "$argon2id$v=19$m=65536,t=3,p=4$abc",
+		"session_token": "raw-session-token",
+		"invite_token":  "raw-invite-token",
+		"reset_token":   "raw-reset-token",
+		"token_hash":    "hash-of-token",
+		"plaintext":     "sk-" + strings.Repeat("A", 43),
+		"api_key":       "sk-" + strings.Repeat("B", 43),
+		"authorization": "Bearer abc.def.ghi",
+		"cookie":        "__Host-session=abc123",
+	}
+	actions := []string{
+		"api_key.created", "api_key.rotated", "api_key.renamed", "api_key.disabled",
+		"api_key.enabled", "api_key.revoked",
+		"member.role_changed", "member.removed", "member.left",
+		"invitation.created", "invitation.resent", "invitation.accepted", "invitation.revoked",
+		"project.created", "project.renamed", "project.archived", "project.unarchived", "project.deleted",
+		"quota.updated",
+		"org.created", "org.renamed", "org.suspended", "org.resumed",
+		"user.disabled", "user.enabled", "user.password_reset",
+		"model.created", "model.updated", "model.status_changed", "model.price_added",
+		"ops_admin.created", "ops_admin.disabled", "ops_admin.enabled", "ops_admin.password_reset",
+		"login.succeeded", "login.failed", "logout", "password.changed", "session.org_switched",
+		"privacy.deletion_request",
+	}
+	// Plausible safe values for every whitelisted key used across the table.
+	benign := map[string]any{
+		"name": "ci", "status": "active", "last4": "abcd", "expires_at": "2027-01-01T00:00:00Z",
+		"email": "alice@example.com", "role": "developer", "rpm": 600, "tpm": 200000,
+		"concurrency": 50, "monthly_token_quota": 10000000, "model_name": "gpt-x",
+		"provider": "openai", "router_model_id": "openai/gpt-x", "modalities": []string{"text"},
+		"context_window": 128000, "max_output_tokens": 4096, "deprecated_at": nil,
+		"effective_from": "2026-01-01T00:00:00Z", "effective_to": nil,
+		"input_price": 1000000, "output_price": 2000000, "cache_read_price": 250000,
+		"cache_write_price": nil, "reasoning_price": nil, "user_id": "usr_1",
+	}
+	for _, action := range actions {
+		in := map[string]any{}
+		for k, v := range benign {
+			in[k] = v
+		}
+		for k, v := range secrets {
+			in[k] = v
+		}
+		out := audit.Whitelist(action, in)
+		// Every output key must be one of the known safe keys; secrets never survive.
+		for k, v := range out {
+			if _, secret := secrets[k]; secret {
+				t.Errorf("%s: secret key %q survived whitelist: v=%v", action, k, v)
+			}
+			if _, ok := benign[k]; !ok {
+				t.Errorf("%s: unexpected key %q in output", action, k)
+			}
+			if k == "email" {
+				if s, ok := v.(string); ok && s == "alice@example.com" {
+					t.Errorf("%s: email not masked: %v", action, v)
+				}
+			}
+		}
+	}
+}
+
+func TestAuditFailureMapsToInternalError(t *testing.T) {
+	t.Parallel()
+	// T-AUD-08: when the audit write fails, the handler layer must return 500
+	// internal_error (never silently drop the audit).
+	var appErr *apperror.Error
+	err := fmt.Errorf("audit: insert audit_events: %w", errors.New("permission denied for table audit_events"))
+	if !errors.As(err, &appErr) {
+		status, body := apperror.Handler(context.Background(), err)
+		if status != 500 {
+			t.Fatalf("status = %d, want 500", status)
+		}
+		b, _ := json.Marshal(body)
+		if !strings.Contains(string(b), `"code":"internal_error"`) {
+			t.Fatalf("error body = %s, want internal_error", b)
+		}
+		if strings.Contains(string(b), "permission denied") {
+			t.Fatalf("internal detail leaked: %s", b)
+		}
+	}
+}

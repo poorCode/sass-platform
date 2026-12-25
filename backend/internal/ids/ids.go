@@ -10,7 +10,9 @@ package ids
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/binary"
+	"io"
 	"sync"
 	"time"
 
@@ -20,10 +22,18 @@ import (
 // Generator produces a prefixed ULID, e.g. Generator("req_") -> "req_01H...".
 type Generator func(prefix string) string
 
+// cryptoEntropy is the process-wide monotonic entropy source backed by
+// crypto/rand, so production IDs are cryptographically unpredictable while
+// still monotonic within a millisecond (unlike oklog's default math/rand
+// entropy).
+var cryptoEntropy = func() io.Reader {
+	return &ulid.LockedMonotonicReader{MonotonicReader: ulid.Monotonic(rand.Reader, 0)}
+}()
+
 // Real is the production generator: a real ULID from crypto/rand with the
 // process-wide monotonic entropy source.
 func Real(prefix string) string {
-	return prefix + ulid.Make().String()
+	return prefix + ulid.MustNew(ulid.Timestamp(time.Now().UTC()), cryptoEntropy).String()
 }
 
 // NewSequence returns a deterministic generator for unit tests. Every call

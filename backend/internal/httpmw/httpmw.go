@@ -139,18 +139,32 @@ func constantTimeEqual(a, b string) bool {
 	return diff == 0
 }
 
-// RequireJSON rejects requests whose Content-Type is present and not
-// application/json. Requests without a body (and therefore without a
-// Content-Type, e.g. DELETE) pass through.
+// RequireJSON rejects write requests (POST/PATCH/PUT/DELETE) that carry a
+// Content-Type other than application/json, and write requests that declare a
+// non-empty body without a Content-Type at all (the control-plane API only
+// accepts JSON, docs/architecture/console-identity.md §5). A write without a
+// body (Content-Length 0/absent, e.g. a bodyless DELETE) passes; GET/HEAD
+// always pass.
 func RequireJSON(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			next(w, r)
+			return
+		}
 		ct := r.Header.Get("Content-Type")
-		if ct != "" {
-			mediaType, _, err := mime.ParseMediaType(ct)
-			if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		if ct == "" {
+			if r.ContentLength > 0 || len(r.TransferEncoding) > 0 {
 				apperror.Write(w, r, apperror.InvalidRequest("Content-Type must be application/json."))
 				return
 			}
+			next(w, r)
+			return
+		}
+		mediaType, _, err := mime.ParseMediaType(ct)
+		if err != nil || !strings.EqualFold(mediaType, "application/json") {
+			apperror.Write(w, r, apperror.InvalidRequest("Content-Type must be application/json."))
+			return
 		}
 		next(w, r)
 	}
@@ -204,6 +218,7 @@ func ClientInfoFromContext(ctx context.Context) ClientInfo {
 	return v
 }
 
-// ValidRequestIDHeader truncates an optional client request id to its maximum
-// length; the header value is echoed by the handler layer after validation.
+// MaxClientRequestIDLen is the maximum accepted X-Client-Request-Id length
+// (docs/api/v1-contract.md §4); validation/echoing is enforced by the gateway
+// request-ID middleware (IMP-10).
 const MaxClientRequestIDLen = 512

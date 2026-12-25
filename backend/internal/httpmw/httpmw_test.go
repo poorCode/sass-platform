@@ -184,7 +184,6 @@ func TestRequireJSON_RejectsNonJSONContentType(t *testing.T) {
 	}{
 		{"application/json", http.StatusOK},
 		{"application/json; charset=utf-8", http.StatusOK},
-		{"", http.StatusOK}, // no body / no content-type on DELETE etc.
 		{"application/x-www-form-urlencoded", http.StatusBadRequest},
 		{"text/plain", http.StatusBadRequest},
 		{"multipart/form-data; boundary=x", http.StatusBadRequest},
@@ -330,5 +329,27 @@ func TestSecurityHeadersAndJSONEnvelopeUseApperror(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"request_id":null`) {
 		t.Fatalf("envelope missing null request_id: %s", rec.Body.String())
+	}
+}
+
+func TestRequireJSON_WriteWithoutContentTypeAndBodyIsRejected(t *testing.T) {
+	t.Parallel()
+	// A POST with a body but no Content-Type is rejected: only JSON is accepted.
+	r := httptest.NewRequest(http.MethodPost, "/console/api/projects", strings.NewReader(`{"name":"x"}`))
+	r.Header.Del("Content-Type")
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	rec := httptest.NewRecorder()
+	httpmw.RequireJSON(next).ServeHTTP(rec, r)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("POST body without Content-Type: status = %d, want 400", rec.Code)
+	}
+
+	// A bodyless DELETE without Content-Type passes.
+	r = httptest.NewRequest(http.MethodDelete, "/console/api/projects/prj_1", nil)
+	r.ContentLength = 0
+	rec = httptest.NewRecorder()
+	httpmw.RequireJSON(next).ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("bodyless DELETE: status = %d, want 200", rec.Code)
 	}
 }

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/tiktoken-go/tokenizer"
 )
 
 // Usage note constants stored on CallRecord.usage_note / UsageEvent.
@@ -55,11 +57,21 @@ type Estimator struct {
 	tokenizers map[string]Tokenizer // prefix -> tokenizer
 }
 
-// New returns an Estimator with no tokenizers registered: every model uses
-// the documented bytes/4 fallback until a service wires in model-family
-// tokenizers via Register (docs/data/metering-model.md §3).
+// New returns an Estimator with the built-in local tokenizers registered for
+// model families whose tokenizer is available offline (the embedded OpenAI
+// tiktoken BPE vocabularies: o200k_base and cl100k_base). Models of other
+// families (e.g. claude-*) have no local tokenizer and use the documented
+// bytes/4 fallback (docs/data/metering-model.md §3). Register more families
+// via Register.
 func New() *Estimator {
-	return &Estimator{tokenizers: map[string]Tokenizer{}}
+	e := &Estimator{tokenizers: map[string]Tokenizer{}}
+	for _, prefix := range []string{"o1-", "o3-", "o4-", "chatgpt-4o-", "gpt-4o"} {
+		e.tokenizers[prefix] = &lazyTiktoken{encoding: tokenizer.O200kBase}
+	}
+	for _, prefix := range []string{"gpt-4-", "gpt-4", "gpt-3.5-", "gpt-35-turbo-", "text-embedding-", "text-davinci-", "code-davinci-"} {
+		e.tokenizers[prefix] = &lazyTiktoken{encoding: tokenizer.Cl100kBase}
+	}
+	return e
 }
 
 // Register installs a tokenizer for the given model-name prefix (matched
@@ -170,6 +182,33 @@ func Reserve(inputEstimate, maxCompletionTokens, modelDefaultOutputLimit int) in
 		inputEstimate = 0
 	}
 	return inputEstimate + completion
+}
+
+// lazyTiktoken wraps a tiktoken BPE codec, loading the embedded vocabulary on
+// first use (the vocabularies are large; models that use the fallback should
+// not pay for loading them). Codec.Count is safe for concurrent use.
+type lazyTiktoken struct {
+	encoding tokenizer.Encoding
+	once     sync.Once
+	codec    tokenizer.Codec
+	initErr  error
+}
+
+// Count implements Tokenizer. It returns 0 when the codec cannot be loaded
+// (the caller falls back to bytes/4 only if the model is not matched; a loaded
+// encoding is compiled into the binary so init errors are not expected).
+func (t *lazyTiktoken) Count(text string) int {
+	t.once.Do(func() {
+		t.codec, t.initErr = tokenizer.Get(t.encoding)
+	})
+	if t.initErr != nil || t.codec == nil {
+		return 0
+	}
+	n, err := t.codec.Count(text)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 // WordTokenizer is a dependency-free local approximation: each run of ASCII

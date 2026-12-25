@@ -17,6 +17,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/poorCode/sass-platform/backend/internal/redact"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
 )
@@ -91,17 +92,18 @@ var catalog = map[string]Spec{
 }
 
 // New returns a platform error for the given code. Unknown codes are treated as
-// internal server errors so a typo can never leak as a 2xx or an unintended 4xx.
+// internal server errors so a typo can never leak as a 2xx or an unintended 4xx,
+// and the caller's message is dropped: an internal error never echoes internal
+// detail to clients (it is logged instead).
 func New(code, message string) *Error {
 	spec, ok := catalog[code]
 	if !ok {
 		spec = catalog["internal_error"]
-		code = "internal_error"
-		if message == "" {
-			message = spec.Message
-		}
+		return &Error{Status: spec.Status, Type: spec.Type, Code: "internal_error", Message: spec.Message}
 	}
-	if message == "" {
+	if message == "" || spec.Status >= 500 {
+		// 5xx messages are always the generic catalog text; internal detail
+		// must not reach clients.
 		message = spec.Message
 	}
 	return &Error{Status: spec.Status, Type: spec.Type, Code: code, Message: message}
@@ -211,13 +213,14 @@ func Handler(ctx context.Context, err error) (int, any) {
 	return appErr.Status, envelope(ctx, appErr)
 }
 
-// redactError keeps internal error detail out of structured logs when it may
-// contain credentials; callers should already log safe detail.
+// redactError scrubs credentials (API keys, Bearer tokens, cookies, passwords,
+// invite/reset tokens) out of an error string before it is written to the
+// structured log (docs/operations/observability.md §2).
 func redactError(err error) string {
 	if err == nil {
 		return ""
 	}
-	return err.Error()
+	return redact.Scrub(err.Error())
 }
 
 func envelope(ctx context.Context, e *Error) response {
