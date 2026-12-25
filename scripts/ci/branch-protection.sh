@@ -10,7 +10,10 @@
 set -euo pipefail
 
 repo="${1:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}"
-strict="${STRICT:-false}"
+case "${STRICT:-}" in
+  1 | true | TRUE | yes | YES) strict=true ;;
+  *) strict=false ;;
+esac
 
 gh api --method PUT "repos/${repo}/branches/master/protection" \
   --input - <<JSON
