@@ -68,12 +68,22 @@ type RouterConf struct {
 	StreamTotalTimeout time.Duration `json:",default=30m"`
 }
 
-// MeteringConf configures the metering event enqueue (data-plane-gateway §6).
+// MeteringConf configures the metering event enqueue and fallback chain
+// (data-plane-gateway §6, ADR-0011).
 type MeteringConf struct {
 	// Stream is the Redis Stream name (default metering:events).
 	Stream string `json:",default=metering:events"`
 	// MaxLen caps the approximate stream length (default 100000).
 	MaxLen int64 `json:",default=100000"`
+	// SpoolDir is the local disk spool directory used when XADD and the direct
+	// PG write both fail (emptyDir in k8s; default /var/lib/sass/spool).
+	SpoolDir string `json:",default=/var/lib/sass/spool"`
+	// PGRetries is the number of direct PG write attempts after XADD fails
+	// (default 2).
+	PGRetries int `json:",default=2"`
+	// ReplayInterval is how often the spool compensation task replays spooled
+	// events into PG (default 30s).
+	ReplayInterval time.Duration `json:",default=30s"`
 }
 
 // CatalogConf configures the model catalog snapshot refresh (ADR-0012).

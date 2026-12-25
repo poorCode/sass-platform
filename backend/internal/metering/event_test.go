@@ -16,7 +16,7 @@ import (
 // The Redis enqueuer XADDs call_record and usage_event fields to the stream.
 func TestRedisEnqueuer_XAdd(t *testing.T) {
 	t.Parallel()
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
 	// Use a unique stream name per test so the shared Redis is never flushed.
 	stream := "metering:test:" + strings.ToLower(ids.Real(""))
 	enq := metering.NewRedisEnqueuer(rds, stream, 1000)

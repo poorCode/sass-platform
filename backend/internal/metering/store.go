@@ -1,0 +1,415 @@
+package metering
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// Observer receives metering signals for metrics/alerting (docs/operations/
+// observability.md §4: "silent metering loss" signals must alert — XADD
+// failure, spool, dead letter, duplicates/payload mismatch, reconciliation
+// differences). Zero value is a no-op; implementations must be safe for
+// concurrent use and non-blocking.
+type Observer interface {
+	// Observe records one metering signal.
+	Observe(ev Signal)
+}
+
+// SignalKind classifies a metering signal.
+type SignalKind string
+
+// Signal kinds.
+const (
+	// SignalXAddFailed: the Redis Stream XADD failed; fallback engaged.
+	SignalXAddFailed SignalKind = "xadd_failed"
+	// SignalPGDirectWrite: an event was written directly to PG after XADD failed.
+	SignalPGDirectWrite SignalKind = "pg_direct_write"
+	// SignalPGDirectFailed: the direct PG write failed; spooling to disk.
+	SignalPGDirectFailed SignalKind = "pg_direct_failed"
+	// SignalSpooled: an event was written to the local disk spool.
+	SignalSpooled SignalKind = "spooled"
+	// SignalReplayed: a spooled event was replayed successfully.
+	SignalReplayed SignalKind = "replayed"
+	// SignalReplayFailed: a spool replay attempt failed.
+	SignalReplayFailed SignalKind = "replay_failed"
+	// SignalDuplicate: a duplicate event (same request_id) was dropped.
+	SignalDuplicate SignalKind = "duplicate"
+	// SignalPayloadMismatch: same request_id arrived with a different payload;
+	// first payload kept.
+	SignalPayloadMismatch SignalKind = "payload_mismatch"
+	// SignalDeadLetter: a stream message exceeded the retry limit and was
+	// moved to the dead-letter stream.
+	SignalDeadLetter SignalKind = "dead_letter"
+	// SignalConsumerError: an unexpected consumer error (logged/metric).
+	SignalConsumerError SignalKind = "consumer_error"
+	// SignalReconcileDiff: monthly quota reconciliation found a difference.
+	SignalReconcileDiff SignalKind = "reconcile_diff"
+	// SignalCatalogMismatch: the daily catalog probe found a mismatch.
+	SignalCatalogMismatch SignalKind = "catalog_mismatch"
+	// SignalRetention: retention cleanup dropped partitions / deleted rows.
+	SignalRetention SignalKind = "retention"
+	// SignalRebuild: daily aggregate rebuild completed.
+	SignalRebuild SignalKind = "rebuild"
+	// SignalUpstreamErrorScrubbed: upstream_error exceeded bounds and was
+	// truncated/scrubbed (informational).
+	SignalUpstreamErrorScrubbed SignalKind = "upstream_error_scrubbed"
+)
+
+// Signal is one metering observation emitted to an Observer.
+type Signal struct {
+	Kind      SignalKind
+	RequestID string
+	ProjectID string
+	Detail    string
+	Count     int64
+	Time      time.Time
+}
+
+// ObserverFunc adapts a function to Observer.
+type ObserverFunc func(Signal)
+
+// Observe implements Observer.
+func (f ObserverFunc) Observe(s Signal) { f(s) }
+
+// NoopObserver discards signals.
+type NoopObserver struct{}
+
+// Observe implements Observer.
+func (NoopObserver) Observe(Signal) {}
+
+// PGWriter writes metering events directly to PostgreSQL using the same
+// transactional idempotency contract as the stream consumer
+// (docs/data/metering-model.md §5, ADR-0011):
+//
+//	BEGIN;
+//	INSERT INTO usage_event_keys ... ON CONFLICT (request_id) DO NOTHING;
+//	-- only if inserted: INSERT usage_events + call_records + incremental
+//	-- usage_aggregates (hour + day UTC buckets)
+//	COMMIT;
+//
+// It is used both by the `usage` consumer and by the gateway's direct-write
+// fallback when Redis Stream XADD fails (T-MT-04).
+type PGWriter struct{}
+
+// NewPGWriter returns a PGWriter.
+func NewPGWriter() *PGWriter { return &PGWriter{} }
+
+// WriteResult reports what one Write call did.
+type WriteResult struct {
+	// CallRecordInserted is true when the call record row was inserted.
+	CallRecordInserted bool
+	// UsageEventInserted is true when the usage event detail row was inserted
+	// and the aggregates were incremented.
+	UsageEventInserted bool
+	// Duplicate is true when the event's request_id was already recorded.
+	Duplicate bool
+	// PayloadMismatch is true when the duplicate's payload differs from the
+	// stored one (kept the first; the caller should alert).
+	PayloadMismatch bool
+}
+
+// writeBatch processes a batch of events in one transaction (used by the
+// stream consumer). It preserves per-event results in order.
+func (w *PGWriter) writeBatch(ctx context.Context, tx *sql.Tx, events []Event) ([]WriteResult, error) {
+	results := make([]WriteResult, 0, len(events))
+	for _, ev := range events {
+		res, err := w.writeTx(ctx, tx, ev)
+		if err != nil {
+			return results, err
+		}
+		results = append(results, res)
+	}
+	return results, nil
+}
+
+// WriteBatch writes a batch of events in one transaction (the stream consumer
+// contract: batch XREADGROUP → one transaction for the batch). It returns one
+// WriteResult per event in order. If any event fails the whole transaction
+// rolls back and the error is returned; the caller redelivers the batch via
+// XAUTOCLAIM.
+func (w *PGWriter) WriteBatch(ctx context.Context, db *sql.DB, events []Event) ([]WriteResult, error) {
+	if db == nil {
+		return nil, errors.New("metering: nil database")
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("metering: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	results, err := w.writeBatch(ctx, tx, events)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("metering: commit: %w", err)
+	}
+	return results, nil
+}
+
+// Write writes one event in its own transaction. The caller is responsible for
+// bounds on the event (see NormalizeEvent). Errors are returned for the caller
+// to log/spool; a duplicate is not an error.
+func (w *PGWriter) Write(ctx context.Context, db *sql.DB, ev Event) (WriteResult, error) {
+	if db == nil {
+		return WriteResult{}, errors.New("metering: nil database")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return WriteResult{}, fmt.Errorf("metering: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := w.writeTx(ctx, tx, ev)
+	if err != nil {
+		return WriteResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return WriteResult{}, fmt.Errorf("metering: commit: %w", err)
+	}
+	return res, nil
+}
+
+// writeTx writes one event within tx following the dedup + detail +
+// incremental aggregate contract (docs/data/metering-model.md §5).
+func (w *PGWriter) writeTx(ctx context.Context, tx *sql.Tx, ev Event) (WriteResult, error) {
+	var res WriteResult
+	cr := ev.CallRecord
+	if cr.RequestID == "" {
+		return res, errors.New("metering: event missing request_id")
+	}
+	recAt := cr.RecordedAt.UTC()
+	if recAt.IsZero() {
+		recAt = time.Now().UTC()
+	}
+
+	// 1. Claim call_record_keys (idempotency registry, unpartitioned).
+	var crInserted int
+	err := tx.QueryRowContext(ctx,
+		`INSERT INTO call_record_keys (request_id, recorded_at) VALUES ($1, $2)
+		 ON CONFLICT (request_id) DO NOTHING
+		 RETURNING 1`, cr.RequestID, recAt).Scan(&crInserted)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return res, fmt.Errorf("metering: insert call_record_keys: %w", err)
+	}
+	if crInserted == 1 {
+		res.CallRecordInserted = true
+		if err := insertCallRecord(ctx, tx, cr, recAt); err != nil {
+			return res, err
+		}
+	} else {
+		res.Duplicate = true
+		mismatch, err := callRecordDiffers(ctx, tx, cr)
+		if err != nil {
+			return res, err
+		}
+		if mismatch {
+			res.PayloadMismatch = true
+		}
+	}
+
+	// 2. UsageEvent (only when present and metered).
+	if ue := ev.UsageEvent; ue != nil {
+		evTime := ue.EventTime.UTC()
+		if evTime.IsZero() {
+			evTime = recAt
+		}
+		var ueInserted int
+		err := tx.QueryRowContext(ctx,
+			`INSERT INTO usage_event_keys (request_id, event_time) VALUES ($1, $2)
+			 ON CONFLICT (request_id) DO NOTHING
+			 RETURNING 1`, ue.RequestID, evTime).Scan(&ueInserted)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return res, fmt.Errorf("metering: insert usage_event_keys: %w", err)
+		}
+		if ueInserted == 1 {
+			res.UsageEventInserted = true
+			if err := insertUsageEvent(ctx, tx, ev, evTime); err != nil {
+				return res, err
+			}
+			// Incremental aggregates only when the event insert succeeded.
+			if err := incrementAggregates(ctx, tx, ue, evTime); err != nil {
+				return res, err
+			}
+		} else {
+			mismatch, err := usageEventDiffers(ctx, tx, *ue)
+			if err != nil {
+				return res, err
+			}
+			if mismatch {
+				res.PayloadMismatch = true
+			}
+		}
+	}
+	return res, nil
+}
+
+func insertCallRecord(ctx context.Context, tx *sql.Tx, cr CallRecord, recAt time.Time) error {
+	var upstreamErr any
+	if len(cr.UpstreamError) > 0 {
+		upstreamErr = string(cr.UpstreamError)
+	}
+	var snapshot any
+	if cr.TokenSnapshot != nil {
+		b, err := json.Marshal(cr.TokenSnapshot)
+		if err != nil {
+			return fmt.Errorf("metering: marshal token_snapshot: %w", err)
+		}
+		snapshot = string(b)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO call_records
+		(request_id, org_id, project_id, api_key_id, client_request_id, upstream_request_id,
+		 endpoint, stream, model, http_status, error_code, error_message, latency_ms, ttft_ms,
+		 metered, usage_note, token_snapshot, upstream_error, recorded_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+		cr.RequestID, cr.OrgID, cr.ProjectID, cr.APIKeyID, nullableStr(cr.ClientRequestID),
+		nullableStr(cr.UpstreamRequestID), cr.Endpoint, cr.Stream, nullableStr(cr.Model),
+		cr.HTTPStatus, nullableStr(cr.ErrorCode), nullableStr(cr.ErrorMessage),
+		cr.LatencyMs, nullableInt(cr.TTFTMs), cr.Metered, nullableStr(cr.UsageNote),
+		snapshot, upstreamErr, recAt)
+	if err != nil {
+		return fmt.Errorf("metering: insert call_records: %w", err)
+	}
+	return nil
+}
+
+func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Time) error {
+	ue := ev.UsageEvent
+	cr := ev.CallRecord
+	orgID := ue.OrgID
+	if orgID == "" {
+		orgID = cr.OrgID
+	}
+	projectID := ue.ProjectID
+	if projectID == "" {
+		projectID = cr.ProjectID
+	}
+	apiKeyID := ue.APIKeyID
+	if apiKeyID == "" {
+		apiKeyID = cr.APIKeyID
+	}
+	status := ue.Status
+	if status == "" {
+		status = StatusSuccess
+	}
+	var upstreamUsage any
+	if len(ue.UpstreamUsage) > 0 {
+		upstreamUsage = string(ue.UpstreamUsage)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO usage_events
+		(request_id, org_id, project_id, api_key_id, model_id, model_name,
+		 input_tokens, output_tokens, cache_read_tokens, total_tokens,
+		 estimated, status, upstream_usage, event_time)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		ue.RequestID, orgID, projectID, apiKeyID, ue.ModelID, ue.ModelName,
+		ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, ue.TotalTokens,
+		ue.Estimated, status, upstreamUsage, evTime)
+	if err != nil {
+		return fmt.Errorf("metering: insert usage_events: %w", err)
+	}
+	return nil
+}
+
+// incrementAggregates upserts the hour and day UTC buckets for one usage
+// event (pure additive; docs/data/metering-model.md §4.3, §5).
+func incrementAggregates(ctx context.Context, tx *sql.Tx, ue *UsageEvent, evTime time.Time) error {
+	evTime = evTime.UTC()
+	hour := time.Date(evTime.Year(), evTime.Month(), evTime.Day(), evTime.Hour(), 0, 0, 0, time.UTC)
+	day := time.Date(evTime.Year(), evTime.Month(), evTime.Day(), 0, 0, 0, 0, time.UTC)
+	interrupted := 0
+	if ue.Status == StatusInterrupted {
+		interrupted = 1
+	}
+	estimated := 0
+	if ue.Estimated {
+		estimated = 1
+	}
+	for _, b := range []struct {
+		granularity string
+		start       time.Time
+	}{{"hour", hour}, {"day", day}} {
+		_, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+			(granularity, bucket_start, org_id, project_id, api_key_id, model_id,
+			 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens,
+			 interrupted_requests, estimated_events, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$12,now())
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id)
+			DO UPDATE SET
+				requests = usage_aggregates.requests + 1,
+				input_tokens = usage_aggregates.input_tokens + EXCLUDED.input_tokens,
+				output_tokens = usage_aggregates.output_tokens + EXCLUDED.output_tokens,
+				cache_read_tokens = usage_aggregates.cache_read_tokens + EXCLUDED.cache_read_tokens,
+				total_tokens = usage_aggregates.total_tokens + EXCLUDED.total_tokens,
+				interrupted_requests = usage_aggregates.interrupted_requests + EXCLUDED.interrupted_requests,
+				estimated_events = usage_aggregates.estimated_events + EXCLUDED.estimated_events,
+				updated_at = now()`,
+			b.granularity, b.start, ue.OrgID, ue.ProjectID, ue.APIKeyID, ue.ModelID,
+			ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, ue.TotalTokens,
+			interrupted, estimated)
+		if err != nil {
+			return fmt.Errorf("metering: upsert usage_aggregates (%s): %w", b.granularity, err)
+		}
+	}
+	return nil
+}
+
+// callRecordDiffers reports whether the stored call record under request_id
+// differs from the incoming payload (keeping the first payload and alerting,
+// docs/data/metering-model.md §5).
+func callRecordDiffers(ctx context.Context, tx *sql.Tx, cr CallRecord) (bool, error) {
+	var httpStatus int
+	var metered bool
+	var endpoint string
+	err := tx.QueryRowContext(ctx,
+		`SELECT http_status, metered, endpoint FROM call_records WHERE request_id = $1 LIMIT 1`,
+		cr.RequestID).Scan(&httpStatus, &metered, &endpoint)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Registry claimed but the detail row is missing: still a mismatch
+		// worth alerting; do not insert a second detail row.
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("metering: read stored call_record: %w", err)
+	}
+	return httpStatus != cr.HTTPStatus || metered != cr.Metered || endpoint != cr.Endpoint, nil
+}
+
+// usageEventDiffers reports whether the stored usage event under request_id
+// differs from the incoming payload.
+func usageEventDiffers(ctx context.Context, tx *sql.Tx, ue UsageEvent) (bool, error) {
+	var total, input, output int64
+	var status string
+	err := tx.QueryRowContext(ctx,
+		`SELECT total_tokens, input_tokens, output_tokens, status FROM usage_events WHERE request_id = $1 LIMIT 1`,
+		ue.RequestID).Scan(&total, &input, &output, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("metering: read stored usage_event: %w", err)
+	}
+	wantStatus := ue.Status
+	if wantStatus == "" {
+		wantStatus = StatusSuccess
+	}
+	return total != ue.TotalTokens || input != ue.InputTokens || output != ue.OutputTokens || status != wantStatus, nil
+}
+
+func nullableStr(s *string) any {
+	if s == nil {
+		return nil
+	}
+	return *s
+}
+
+func nullableInt(n *int) any {
+	if n == nil {
+		return nil
+	}
+	return *n
+}
