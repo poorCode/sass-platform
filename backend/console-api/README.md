@@ -14,7 +14,13 @@ forgot-password, reset-password, session, session/org) in `internal/auth`,
 `/readyz`. IMP-06 implements the org/members/invitations group
 (`GET/PATCH /org`, `/members*`, `/invitations*`) in `internal/org`,
 `internal/rbac` (role matrix) and `internal/middleware/rbac_middleware.go`.
-The remaining groups are generated stubs until IMP-07..08.
+IMP-07 implements the projects and API keys groups
+(`GET/POST /projects`, `GET/PATCH /projects/:id`, archive/unarchive/delete,
+`GET/POST /projects/:id/keys`, `PATCH /keys/:id`, disable/enable/rotate/revoke,
+`GET /keys/:id/events`) in `internal/projects`, `internal/keys` and
+`internal/access`, plus the `Idempotency-Key` support (`internal/idempotency`,
+wired on create project / create key / rotate key / create invitation; created
+resources return 201). The remaining groups are generated stubs until IMP-08.
 
 ```sh
 goctl api validate -api console-api.api
@@ -35,9 +41,12 @@ console-api/
                     accept-invite, reset-password, cookies
     config/         config.Config (rest.RestConf + DatabaseURL/Redis/Auth)
     handler/        generated handlers by group + routes.go
-    logic/          generated logic by group (auth/session implemented)
+    logic/          generated logic by group (auth/session/org/projects/keys implemented)
     middleware/     AuthMiddleware + CSRFMiddleware + RBACMiddleware
+    access/         shared live-permission, tenant-scope, password and name helpers (IMP-07)
     org/            org/member/invitation business logic (IMP-06)
+    projects/       project lifecycle business logic (IMP-07)
+    keys/           API key lifecycle business logic (IMP-07)
     server/         server.New: routes + global middleware + httpx hooks
     svc/            ServiceContext
     types/          generated request/response types

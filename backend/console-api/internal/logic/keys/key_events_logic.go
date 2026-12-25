@@ -6,6 +6,8 @@ package keys
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/keys"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +28,17 @@ func NewKeyEventsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *KeyEven
 	}
 }
 
+// KeyEvents returns the audit events targeting one API key (cursor).
 func (l *KeyEventsLogic) KeyEvents(req *types.KeyEventsReq) (resp *types.AuditEventListResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	page, err := l.svcCtx.Keys.KeyEvents(l.ctx, sessionauth.SessionFromContext(l.ctx), keys.EventsInput{
+		KeyID: req.ID, Limit: req.Limit, Cursor: req.Cursor,
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]types.AuditEventItem, len(page.Items))
+	for i := range page.Items {
+		items[i] = auditEventItemFromView(page.Items[i])
+	}
+	return &types.AuditEventListResp{Items: items, NextCursor: page.NextCursor}, nil
 }

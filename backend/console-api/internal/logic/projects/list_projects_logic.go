@@ -6,6 +6,8 @@ package projects
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +28,13 @@ func NewListProjectsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *List
 	}
 }
 
+// ListProjects returns the current org's non-deleted projects (cursor).
 func (l *ListProjectsLogic) ListProjects(req *types.ListQuery) (resp *types.ProjectListResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	page, err := l.svcCtx.Projects.ListProjects(l.ctx, sessionauth.SessionFromContext(l.ctx), projects.ListInput{
+		Limit: req.Limit, Cursor: req.Cursor,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return projectListResp(page), nil
 }
