@@ -27,6 +27,12 @@ type Config struct {
 	AbsoluteTTL      time.Duration
 	LoginMaxFailures int
 	LoginWindow      time.Duration
+	// LoginSuccessHook, LoginFailureHook and SessionFallbackHook, when set,
+	// feed the control-plane metrics (observability.md §3.4); failures count
+	// every 401 invalid_credentials rejection (not blocklisted 429s).
+	LoginSuccessHook    func()
+	LoginFailureHook    func()
+	SessionFallbackHook func()
 }
 
 // User is the public ops user view.
@@ -97,7 +103,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		clk:   clk,
 		cfg:   cfg,
 		audit: audit.NewWriter(db),
-		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL},
+		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL, fallbackHook: cfg.SessionFallbackHook},
 	}
 }
 
@@ -127,11 +133,13 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 		return nil, fmt.Errorf("ops login: find user: %w", err)
 	}
 	if user == nil || user.Status != "active" {
+		s.loginFailure()
 		s.recordLoginFailure(ctx, failKey, email, in)
 		return nil, apperror.InvalidCredentials()
 	}
 	ok, verifyErr := password.Verify(in.Password, user.PasswordHash)
 	if verifyErr != nil || !ok {
+		s.loginFailure()
 		s.recordLoginFailure(ctx, failKey, email, in)
 		return nil, apperror.InvalidCredentials()
 	}
@@ -168,6 +176,9 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 
 	csrf := DeriveCSRF(s.cfg.SessionSecret, st.TokenHash)
 	st.CSRF = csrf
+	if s.cfg.LoginSuccessHook != nil {
+		s.cfg.LoginSuccessHook()
+	}
 	return &LoginOutput{
 		User:      User{ID: user.ID, Email: user.Email},
 		CSRFToken: csrf,
@@ -294,6 +305,12 @@ func (s *Service) loginBlocked(ctx context.Context, key string) int {
 	return ttl
 }
 
+func (s *Service) loginFailure() {
+	if s.cfg.LoginFailureHook != nil {
+		s.cfg.LoginFailureHook()
+	}
+}
+
 func (s *Service) recordLoginFailure(ctx context.Context, key, email string, in LoginInput) {
 	if s.rds == nil {
 		return
@@ -322,10 +339,17 @@ func (s *Service) clearLoginFailures(ctx context.Context, key string) {
 // ---------------------------------------------------------------------------
 
 type sessionStore struct {
-	rds     *redis.Redis
-	db      *sql.DB
-	clk     clock.Clock
-	idleTTL time.Duration
+	rds          *redis.Redis
+	db           *sql.DB
+	clk          clock.Clock
+	idleTTL      time.Duration
+	fallbackHook func()
+}
+
+func (st *sessionStore) noteFallback() {
+	if st.fallbackHook != nil {
+		st.fallbackHook()
+	}
 }
 
 type createSessionParams struct {
@@ -472,7 +496,9 @@ func (st *sessionStore) validate(ctx context.Context, hash string) (*Session, er
 		return st.renew(ctx, hash, cached, sess, now)
 	}
 
-	// Miss / Redis unavailable: reload the full session from PG.
+	// Miss / Redis unavailable: reload the full session from PG and count the
+	// fallback.
+	st.noteFallback()
 	var s Session
 	var rev sql.NullTime
 	err := st.db.QueryRowContext(ctx, `
