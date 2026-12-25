@@ -65,7 +65,8 @@ jobs:
             internal/redact internal/tenant internal/audit internal/estimator \
             internal/apperror internal/httpmw internal/errorcatalog internal/errorcatalog/cataloggen internal/token \
             internal/clientinfo internal/pagination internal/ids internal/clock internal/reqid \
-            internal/password internal/validate console-api/internal/auth console-api/internal/server
+            internal/password internal/validate internal/rbac console-api/internal/auth \
+            console-api/internal/middleware console-api/internal/org console-api/internal/server
 
       - name: Stop test compose
         if: always()

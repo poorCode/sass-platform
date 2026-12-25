@@ -11,7 +11,10 @@ auth/session endpoints (login, logout, accept-invite, change-password,
 forgot-password, reset-password, session, session/org) in `internal/auth`,
 `internal/middleware`, `internal/handler/{auth,session}` and
 `internal/server` (server wiring + global middleware), plus `/healthz` and
-`/readyz`. The remaining groups are generated stubs until IMP-06..08.
+`/readyz`. IMP-06 implements the org/members/invitations group
+(`GET/PATCH /org`, `/members*`, `/invitations*`) in `internal/org`,
+`internal/rbac` (role matrix) and `internal/middleware/rbac_middleware.go`.
+The remaining groups are generated stubs until IMP-07..08.
 
 ```sh
 goctl api validate -api console-api.api
@@ -33,7 +36,8 @@ console-api/
     config/         config.Config (rest.RestConf + DatabaseURL/Redis/Auth)
     handler/        generated handlers by group + routes.go
     logic/          generated logic by group (auth/session implemented)
-    middleware/     AuthMiddleware + CSRFMiddleware (goctl-generated stubs, implemented)
+    middleware/     AuthMiddleware + CSRFMiddleware + RBACMiddleware
+    org/            org/member/invitation business logic (IMP-06)
     server/         server.New: routes + global middleware + httpx hooks
     svc/            ServiceContext
     types/          generated request/response types
