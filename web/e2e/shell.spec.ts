@@ -124,9 +124,10 @@ test.describe("shared shell", () => {
     expect(app.color).toBe("rgb(24, 24, 27)");
     expect(app.darkClass).toBe(false);
     expect(app.theme).toBe("light");
-    // Chromium normalises BlinkMacSystemFont to system-ui in the computed stack.
-    expect(app.font).toBe(
-      '-apple-system, "system-ui", "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif',
+    // Chromium resolves BlinkMacSystemFont to system-ui on macOS but keeps it
+    // literally on Linux, so compare the stack with that slot normalised.
+    expect(app.font.replace(/BlinkMacSystemFont|"system-ui"/g, "<system>")).toBe(
+      '-apple-system, <system>, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif',
     );
     expect(app.fontVar).toContain("BlinkMacSystemFont");
   });
