@@ -129,6 +129,20 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT password_hash FROM users WHERE user_id = $1`, res.Owner.ID).Scan(&pwHash); err != nil || !strings.HasPrefix(pwHash, "$argon2id$") {
 		t.Fatalf("owner password hash = %q (%v)", pwHash, err)
 	}
+	// Ops admin row is seeded in ops_users (isolated from tenant users) with an
+	// Argon2id hash; per-slot ops target users are active viewers in the main org.
+	var opsEmail, opsHash, opsStatus string
+	if err := db.QueryRow(`SELECT email, password_hash, status FROM ops_users WHERE ops_user_id = $1`, res.OpsAdmin.ID).Scan(&opsEmail, &opsHash, &opsStatus); err != nil ||
+		opsEmail != res.OpsAdmin.Email || !strings.HasPrefix(opsHash, "$argon2id$") || opsStatus != "active" {
+		t.Fatalf("ops admin row = %q %q %q (%v)", opsEmail, opsHash, opsStatus, err)
+	}
+	if len(res.OpsUsers) != seed.TokenSlots || res.OpsUsers[0].Email != "ops-target-"+suffix+"-0@example.com" {
+		t.Fatalf("ops target users = %+v", res.OpsUsers)
+	}
+	var opsTargetRole string
+	if err := db.QueryRow(`SELECT role FROM memberships WHERE user_id = $1 AND org_id = $2`, res.OpsUsers[0].ID, res.OrgID).Scan(&opsTargetRole); err != nil || opsTargetRole != "viewer" {
+		t.Fatalf("ops target membership: %q (%v)", opsTargetRole, err)
+	}
 	// Invitation and reset token hashes are stored as hashes only.
 	var tokenHash string
 	if err := db.QueryRow(`SELECT token_hash FROM invitations WHERE inv_id = $1`, newInv.ID).Scan(&tokenHash); err != nil ||
@@ -175,9 +189,10 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("second run differs: %+v", res2)
 	}
 	var users int
-	// owner, viewer, reset, switcher + TokenSlots existing-account invitees.
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+seed.TokenSlots {
-		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+seed.TokenSlots)
+	// owner, viewer, reset, switcher + TokenSlots existing-account invitees +
+	// TokenSlots ops target users.
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+2*seed.TokenSlots {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+2*seed.TokenSlots)
 	}
 }
 

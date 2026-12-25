@@ -153,6 +153,13 @@ type Result struct {
 	APIKey          APIKeyResult      `json:"api_key"`
 	Invitations     InvitationsResult `json:"invitations"`
 	ResetTokens     ResetTokensResult `json:"reset_tokens"`
+	// OpsAdmin is the seeded ops backoffice account (an ops_users row) for the
+	// (ops) E2E flows (IMP-16); password follows the same policy as accounts.
+	OpsAdmin Identity `json:"ops_admin"`
+	// OpsUsers are per-(viewport, retry) tenant Users targeted by the ops
+	// disable/enable and password-reset-link specs so concurrent runs never
+	// fight over one account's state.
+	OpsUsers []Identity `json:"ops_users"`
 	// LoginLockEmail is a dedicated (non-existent) address for the login 429
 	// countdown spec so failed-attempt counting never locks a real seeded user.
 	LoginLockEmail string `json:"login_lock_email"`
@@ -255,6 +262,7 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		Viewer:          Identity{ID: "usr_e2e_" + suffix + "_viewer", Email: "viewer-" + suffix + "@example.com", Password: pw, Role: "viewer"},
 		ResetUser:       Identity{ID: "usr_e2e_" + suffix + "_reset", Email: "reset-" + suffix + "@example.com", Password: pw, Role: "developer"},
 		Switcher:        Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
+		OpsAdmin:        Identity{ID: "opu_e2e_" + suffix + "_admin", Email: "ops-admin-" + suffix + "@example.com", Password: pw, Role: "ops_admin"},
 		Project:         ProjectResult{ID: "prj_e2e_" + suffix + "_main", Name: "E2E 主项目 " + suffix, Status: "active"},
 		SecondProject:   ProjectResult{ID: "prj_e2e_" + suffix + "_second", Name: "E2E 第二项目 " + suffix, Status: "active"},
 		ArchivedProject: ProjectResult{ID: "prj_e2e_" + suffix + "_archived", Name: "E2E 归档项目 " + suffix, Status: "archived"},
@@ -306,6 +314,12 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		})
 		tok = deterministicToken(fmt.Sprintf("reset-valid-%s-%d", suffix, i))
 		res.ResetTokens.Valid = append(res.ResetTokens.Valid, tok)
+		res.OpsUsers = append(res.OpsUsers, Identity{
+			ID:       fmt.Sprintf("usr_e2e_%s_ops_%d", suffix, i),
+			Email:    fmt.Sprintf("ops-target-%s-%d@example.com", suffix, i),
+			Password: pw,
+			Role:     "viewer",
+		})
 	}
 	_ = resetLink
 
@@ -486,6 +500,18 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 			}
 		}
 	}
+	for _, target := range res.OpsUsers {
+		if err := insertUser(target); err != nil {
+			return err
+		}
+	}
+	// Seeded ops admin account for the /ops E2E flows (IMP-16). ops_users is
+	// fully isolated from tenant users; the hash reuses the cached password.
+	if err := exec(`INSERT INTO ops_users (ops_user_id, email, password_hash, status, created_at, updated_at)
+		VALUES ($1, $2, $3, 'active', $4, $4) ON CONFLICT (ops_user_id) DO NOTHING`,
+		res.OpsAdmin.ID, res.OpsAdmin.Email, hashCache[res.OpsAdmin.Password], now); err != nil {
+		return err
+	}
 
 	// Memberships: owner is owner in the main org and admin in the second
 	// org (multi-org switcher); viewer is a viewer in the main org; the reset
@@ -497,6 +523,11 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		{"mem_e2e_" + res.Suffix + "_reset", res.ResetUser.ID, res.OtherOrgID, "developer"},
 		{"mem_e2e_" + res.Suffix + "_switcher_main", res.Switcher.ID, res.OrgID, "admin"},
 		{"mem_e2e_" + res.Suffix + "_switcher_two", res.Switcher.ID, res.OtherOrgID, "developer"},
+	}
+	for i, target := range res.OpsUsers {
+		memberships = append(memberships, struct{ memID, userID, orgID, role string }{
+			fmt.Sprintf("mem_e2e_%s_ops_%d", res.Suffix, i), target.ID, res.OrgID, "viewer",
+		})
 	}
 	for i, inv := range res.Invitations.ExistingAccount {
 		if inv.User == nil {
