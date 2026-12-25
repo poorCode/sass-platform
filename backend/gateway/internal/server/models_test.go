@@ -1,7 +1,10 @@
 package server_test
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -154,5 +157,75 @@ func TestHTTP_ClientRequestIDValidatedBeforeAuth(t *testing.T) {
 	_ = readBody(t, resp)
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Client-Request-Id") != "cli-abc-123" {
 		t.Fatalf("status = %d echoed = %q", resp.StatusCode, resp.Header.Get("X-Client-Request-Id"))
+	}
+}
+
+// Contract golden (testdata/golden/v1/models_list.json): the live /v1/models
+// response for the seeded catalog matches the fixture structurally (same
+// object, entry field mapping and ordering, first_id/last_id/has_more).
+func TestHTTP_ModelsListMatchesGoldenShape(t *testing.T) {
+	e := startFullServer(t)
+	resp := e.do(http.MethodGet, "/v1/models", nil, authHeader(e.key))
+	defer resp.Body.Close()
+	var live map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&live); err != nil {
+		t.Fatal(err)
+	}
+	golden, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", "v1", "models_list.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(golden, &want); err != nil {
+		t.Fatal(err)
+	}
+	if live["object"] != want["object"] || live["first_id"] != want["first_id"] ||
+		live["last_id"] != want["last_id"] || live["has_more"] != want["has_more"] {
+		t.Fatalf("live = %v, golden = %v", live, want)
+	}
+	liveData, _ := live["data"].([]any)
+	wantData, _ := want["data"].([]any)
+	if len(liveData) != len(wantData) {
+		t.Fatalf("data len = %d, want %d", len(liveData), len(wantData))
+	}
+	for i := range wantData {
+		wm := wantData[i].(map[string]any)
+		lm := liveData[i].(map[string]any)
+		for _, k := range []string{"id", "object", "created", "owned_by"} {
+			if lm[k] != wm[k] {
+				t.Errorf("data[%d].%s = %v, want golden %v", i, k, lm[k], wm[k])
+			}
+		}
+	}
+}
+
+// Contract golden (testdata/golden/v1/error_envelope_400.json): the error
+// envelope carries exactly the golden key set with a non-empty request_id.
+func TestHTTP_ErrorEnvelopeMatchesGoldenShape(t *testing.T) {
+	e := startFullServer(t)
+	resp := e.do(http.MethodPost, "/v1/chat/completions", `{"model":`, authHeader(e.key))
+	body := readBody(t, resp)
+	var live map[string]any
+	decodeJSON(t, body, &live)
+	golden, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", "v1", "error_envelope_400.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(golden, &want); err != nil {
+		t.Fatal(err)
+	}
+	liveErr, _ := live["error"].(map[string]any)
+	wantErr, _ := want["error"].(map[string]any)
+	if len(liveErr) != len(wantErr) {
+		t.Fatalf("error keys = %v, want golden keys %v", liveErr, wantErr)
+	}
+	for k := range wantErr {
+		if _, ok := liveErr[k]; !ok {
+			t.Errorf("missing error key %q", k)
+		}
+	}
+	if rid, _ := liveErr["request_id"].(string); rid == "" {
+		t.Error("request_id empty")
 	}
 }
