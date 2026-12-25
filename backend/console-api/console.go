@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"os"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
@@ -19,6 +20,13 @@ import (
 var configFile = flag.String("f", "etc/console-api.yaml", "the config file")
 
 func main() {
+	// Test-only subcommand (docs/operations/testing-strategy.md §6): reachable
+	// only when explicitly selected as the first argument, never from the
+	// server's default behaviour.
+	if len(os.Args) > 1 && os.Args[1] == "seed" {
+		os.Exit(runSeed(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	flag.Parse()
 
 	var c config.Config

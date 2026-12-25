@@ -1,7 +1,7 @@
 # console-api
 
 Control-plane API service (`/console/api`), generated with goctl `--style go_zero`.
-The full contract lives in `console-api.api` (44 endpoints across auth/session,
+The full contract lives in `console-api.api` (46 endpoints across auth/session,
 org/members/invitations, projects, API keys, quota, usage, call records, model
 catalog and audit); handlers, logic and types are generated from it.
 Endpoint reference: `API.md`.
@@ -32,11 +32,26 @@ goctl api go -api console-api.api -dir . --style go_zero
 go run . -f etc/console-api.yaml
 ```
 
+Test-only seed subcommand (E2E fixtures; `internal/seed`, never part of the
+server's default behaviour — docs/operations/testing-strategy.md §6):
+
+```sh
+go run . seed -database-url "$TEST_DATABASE_URL" -suffix e2e_local \
+  -site-origin http://127.0.0.1:3200 -out .e2e/seed.json
+```
+
+It creates the database when missing, applies migrations, seeds the model
+catalog and writes deterministic Organization/Owner/Viewer/Project/API Key/
+call record/usage aggregate/invitation/reset-token fixtures for the suffix.
+Mutable one-time-token flows (invite accept, reset password) are seeded with
+one token per (viewport, retry) slot (`TokenSlots = 6`); re-running with the
+same suffix is idempotent.
+
 Layout:
 
 ```
 console-api/
-  console-api.api   contract (44 /console/api endpoints + 2 health probes)
+  console-api.api   contract (46 /console/api endpoints + 2 health probes)
   API.md            endpoint reference + error codes + examples
   etc/              console-api.yaml (port 8081, DevServer metrics 6060, pprof off)
   internal/

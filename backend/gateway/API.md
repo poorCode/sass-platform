@@ -76,10 +76,19 @@ entry JSON format are the canonical shared convention in `internal/apikey`
    `ceil(bytes/4)` fallback), written into the response, and the metering
    event is marked `estimated=true`, `usage_note=usage_missing_interrupted`.
    Embeddings usage is `{prompt_tokens, total_tokens}`.
-10. A metering event (`CallRecord` + `UsageEvent` when metered) is `XADD`ed to
-    Redis Stream `metering:events`. Preflight rejections (400/404/413/429) emit
+10. A metering event (`CallRecord` + `UsageEvent` when metered) is delivered
+    through the fallback chain: `XADD` to Redis Stream `metering:events` → on
+    failure direct PG write (short retry) → on failure a local disk spool file
+    in `Metering.SpoolDir` + structured alert; a periodic replay task drains
+    the spool into PG idempotently. Preflight rejections (400/404/413/429) emit
     a CallRecord with `metered=false`, `usage_note=preflight_rejected`. Enqueue
     failures are logged and never fail the request.
+    Upstream non-2xx errors record `call_records.upstream_error` as the
+    whitelisted, `redact.Scrub`-ed summary `{type, code, message}` (≤1KB);
+    `error_message` is the platform-generated text. An upstream error before
+    the first token produces no UsageEvent (`metered=false`), except an
+    interruption after generation started (streaming, IMP-11), which produces
+    `status=interrupted` (estimated when the upstream gave no usage).
 
 ### `POST /v1/chat/completions`
 

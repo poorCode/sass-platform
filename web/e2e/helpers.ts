@@ -1,4 +1,6 @@
-import type { Locator } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 // E2E runs on macOS locally and Linux (ubuntu-latest) in CI. Computed-style
 // assertions must be platform-neutral: normalise OS-dependent values (e.g. the
@@ -30,4 +32,114 @@ export async function tint(
     const raw = getComputedStyle(el).backgroundColor;
     return { r, g, b, a, raw };
   }, base);
+}
+
+/** Seeded E2E fixture shape written by `console-api seed` (scripts/e2e-backend.mjs). */
+export type SeedIdentity = {
+  id: string;
+  email: string;
+  password: string;
+  role: string;
+};
+
+export type SeedInvitation = {
+  id: string;
+  token: string;
+  link: string;
+  email: string;
+  role: string;
+  status: string;
+  user?: SeedIdentity;
+};
+
+export type SeedResult = {
+  suffix: string;
+  site_origin: string;
+  org_id: string;
+  org_name: string;
+  other_org_id: string;
+  other_org_name: string;
+  owner: SeedIdentity;
+  viewer: SeedIdentity;
+  reset_user: SeedIdentity;
+  switcher: SeedIdentity;
+  project: { id: string; name: string; status: string };
+  second_project: { id: string; name: string; status: string };
+  archived_project: { id: string; name: string; status: string };
+  api_key: { id: string; name: string; plaintext: string; last4: string };
+  invitations: {
+    new_account: SeedInvitation[];
+    existing_account: SeedInvitation[];
+    expired: SeedInvitation;
+    revoked: SeedInvitation;
+    accepted: SeedInvitation;
+  };
+  reset_tokens: {
+    valid: string[];
+    expired: string;
+    used: string;
+    new_password: string;
+  };
+  login_lock_email: string;
+  request_ids: string[];
+  error_request_ids: string[];
+};
+
+let cachedSeed: SeedResult | null = null;
+
+/**
+ * Loads the deterministic fixtures seeded for this E2E run by
+ * `scripts/e2e-backend.mjs` (`web/.e2e/seed.json`, overridable with
+ * `E2E_SEED_FILE`).
+ */
+export function loadSeed(): SeedResult {
+  if (cachedSeed) return cachedSeed;
+  const file = process.env.E2E_SEED_FILE ?? path.join(__dirname, "..", ".e2e", "seed.json");
+  cachedSeed = JSON.parse(readFileSync(file, "utf8")) as SeedResult;
+  return cachedSeed;
+}
+
+/**
+ * Picks a one-time invitation/reset-token slot for a consuming test. Mutable
+ * flows consume their token, and Playwright runs every test in two projects
+ * (desktop + mobile, 3 attempts each with CI retries), so the seed reserves
+ * `SlotsPerTest = 6` tokens per test (`testIndex` 0, 1, 2, ...) — the block
+ * layout is `testIndex * 6 + projectIndex * 3 + retry`.
+ */
+export function oneTimeSlot<T>(
+  slots: readonly T[],
+  testInfo: { retry: number; project: { name: string } },
+  testIndex = 0,
+): T {
+  const project = testInfo.project.name === "mobile" ? 1 : 0;
+  const index = Math.min(testIndex * 6 + project * 3 + testInfo.retry, slots.length - 1);
+  return slots[index];
+}
+
+/** Logs in through the real `/login` form (docs/operations/testing-strategy.md §6). */
+export async function login(page: Page, credentials: { email: string; password: string }) {
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "登录" })).toBeVisible();
+  await page.getByLabel("邮箱", { exact: true }).fill(credentials.email);
+  await page.getByLabel("密码", { exact: true }).fill(credentials.password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page).toHaveURL(/\/$|\/\?/);
+  await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("概览");
+}
+
+/** Logs in as the seeded Organization Owner. */
+export async function loginAsOwner(page: Page) {
+  await login(page, loadSeed().owner);
+}
+
+/**
+ * Logs in as the seeded Owner and navigates to `path` (each Playwright test
+ * starts with a fresh context, so the session cookie must be established
+ * through the login flow first).
+ */
+export async function gotoAuthenticated(page: Page, path: string) {
+  await loginAsOwner(page);
+  if (path !== "/") {
+    await page.goto(path);
+  }
 }

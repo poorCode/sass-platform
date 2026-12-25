@@ -243,9 +243,31 @@ func ensureMonth(ctx context.Context, db *sql.DB, p Policy, month time.Time) (st
 // stay bounded by retention. The returned records identify each dropped
 // partition and its range so the caller can log them.
 func DropExpired(ctx context.Context, db *sql.DB, now time.Time) ([]Partition, error) {
+	return dropExpired(ctx, db, now, nil)
+}
+
+// DropExpiredTables drops expired partitions only for the named tables (a
+// subset of Tables()). It is used by the usage deployment unit's retention
+// job, which must not touch the audit tables (docs/operations/audit-and-
+// privacy.md §5: audit partitions are handled separately).
+func DropExpiredTables(ctx context.Context, db *sql.DB, now time.Time, tables ...string) ([]Partition, error) {
+	want := map[string]bool{}
+	for _, t := range tables {
+		if _, ok := policyFor(t); !ok {
+			return nil, fmt.Errorf("partition: unknown partitioned table %q", t)
+		}
+		want[t] = true
+	}
+	return dropExpired(ctx, db, now, want)
+}
+
+func dropExpired(ctx context.Context, db *sql.DB, now time.Time, only map[string]bool) ([]Partition, error) {
 	now = now.UTC()
 	var dropped []Partition
 	for _, p := range policies {
+		if only != nil && !only[p.Table] {
+			continue
+		}
 		cutoff := p.Retention.cutoff(now)
 		parts, err := listPartitions(ctx, db, p.Table)
 		if err != nil {

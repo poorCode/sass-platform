@@ -355,7 +355,7 @@ func TestConsoleEndpoints_ParityWithDoc(t *testing.T) {
 		t.Fatal("cannot locate §2 endpoint table in docs/api/console-api.md")
 	}
 	assertParity(t, "/console/api", parseMarkdownEndpoints(t, doc[start:end]),
-		parseAPIHandlers(t, filepath.Join(repoRoot, "backend/console-api/console-api.api")), 44)
+		parseAPIHandlers(t, filepath.Join(repoRoot, "backend/console-api/console-api.api")), 46)
 }
 
 // TestOpsEndpoints_ParityWithDoc asserts the ops-api .api contract matches

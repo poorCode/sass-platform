@@ -313,7 +313,7 @@ func TestRBACMiddleware_EveryProtectedContractRouteIsMapped(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no protected routes found in contract")
 	}
-	// 44 contract endpoints - 5 public auth endpoints = 39 protected routes.
+	// 46 contract endpoints - 7 public auth endpoints = 39 protected routes.
 	if checked != 39 {
 		t.Fatalf("checked %d protected routes, want 39", checked)
 	}
