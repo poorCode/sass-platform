@@ -64,6 +64,8 @@ func TestSubmit_ScrubsLogsNeverStoresIPAndRateLimits(t *testing.T) {
 	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
 	svc := clienterrors.NewService(rds)
 	svc.RateLimit = 2
+	var accepted int
+	svc.OnAccepted = func() { accepted++ }
 	var logged []map[string]any
 	svc.Log = func(_ context.Context, fields map[string]any) {
 		logged = append(logged, fields)
@@ -130,6 +132,10 @@ func TestSubmit_ScrubsLogsNeverStoresIPAndRateLimits(t *testing.T) {
 	// Report counter increments for accepted reports only.
 	if got := svc.ReportCount(); got != 2 {
 		t.Errorf("ReportCount = %d, want 2", got)
+	}
+	// OnAccepted hook feeds the client-errors metric for accepted reports only.
+	if accepted != 2 {
+		t.Errorf("OnAccepted calls = %d, want 2", accepted)
 	}
 	// Redact placeholder is used for scrubbed content.
 	if !strings.Contains(first["stack"].(string), redact.Placeholder) {
