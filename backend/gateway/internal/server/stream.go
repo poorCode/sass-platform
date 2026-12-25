@@ -61,6 +61,22 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	ctx := r.Context()
 	_, idleTimeout, totalTimeout := s.forwarder.StreamTimeouts()
 
+	// Register the stream with the graceful-shutdown drainer: after SIGTERM
+	// new streams are rejected, and in-flight streams still running after
+	// Graceful.DrainTimeout are force-cancelled (interrupted metering).
+	forceCancel, streamDone, ok := s.drainer.registerStream()
+	if !ok {
+		e := apperror.NewV1("service_unavailable", "")
+		apperror.Write(w, r, e)
+		rec.HTTPStatus = e.Status
+		rec.ErrorCode = &e.Code
+		rec.ErrorMessage = &e.Message
+		note := metering.NotePreflightRejected
+		rec.UsageNote = &note
+		return 0
+	}
+	defer streamDone()
+
 	// Total request ceiling (30m default) bounds the whole stream including
 	// headers; the first-byte timeout (60s default) bounds waiting for the
 	// upstream response headers.
@@ -164,6 +180,13 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	var frame bytes.Buffer
 	for {
 		select {
+		case <-forceCancel:
+			// Graceful shutdown drain timeout: force-cancel the stream and
+			// record an interrupted metering event (T-GW-11).
+			shutdownErr := apperror.NewV1("service_unavailable", "")
+			state.sendErrorFrame(shutdownErr)
+			state.finishInterrupted(http.StatusOK, shutdownErr, "gateway shutdown drain timeout")
+			return state.actualTokens()
 		case <-ctx.Done():
 			// Client disconnect/cancel: close upstream (deferred
 			// res.Body.Close cancels the upstream request context) and

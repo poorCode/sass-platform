@@ -38,6 +38,12 @@ func (s *service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 // X-Client-Request-Id validation → auth → body read (8MB) + minimal parse →
 // catalog check → rate limit → forward → usage/metering.
 func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind proxy.RequestKind) {
+	// Graceful shutdown: once draining, new inference requests are rejected
+	// with 503 service_unavailable (T-GW-11).
+	if s.drainer.Draining() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	start := time.Now()
 	now := s.clk.Now()
 	rec := &metering.CallRecord{RequestID: reqid.FromContext(r.Context()), Endpoint: r.URL.Path, RecordedAt: now}
