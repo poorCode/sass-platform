@@ -35,7 +35,7 @@ export function opsApiUrl(path: string, baseUrl = ""): string {
   return `${cleanBase}${prefixed}`;
 }
 
-export type OpsRequestOptions = Omit<RequestJsonOptions, "baseUrl">;
+export type OpsRequestOptions = RequestJsonOptions;
 
 /**
  * Calls `/ops/api<path>` and returns the parsed JSON body. Throws an ApiError
