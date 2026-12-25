@@ -12,6 +12,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/errorcatalog"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 )
 
@@ -375,5 +376,35 @@ func TestWrite_ErrorHeadersCannotOverrideContentTypeOrRetryAfter(t *testing.T) {
 	}
 	if got := rec.Header().Get("Retry-After"); got != "3" {
 		t.Errorf("Retry-After = %q, want 3 (from Error.RetryAfter)", got)
+	}
+}
+
+// T-OBS-02: the unified request summary log carries error_code; the apperror
+// handler records the platform code into the obslog request state.
+func TestHandler_RecordsErrorCodeForSummaryLog(t *testing.T) {
+	t.Parallel()
+	ctx, _ := obslog.WithFields(reqid.WithContext(context.Background(), "req_obs"))
+	status, _ := apperror.Handler(ctx, apperror.NewV1("quota_exceeded", ""))
+	if status != http.StatusTooManyRequests {
+		t.Fatalf("status = %d", status)
+	}
+	if got := obslog.FieldsFromContext(ctx).Snapshot()["error_code"]; got != "quota_exceeded" {
+		t.Fatalf("error_code = %q, want quota_exceeded", got)
+	}
+
+	// Unknown errors map to internal_error and still record the code (the
+	// internal detail is logged separately, never in the summary).
+	ctx2, _ := obslog.WithFields(context.Background())
+	apperror.Handler(ctx2, errors.New("boom"))
+	if got := obslog.FieldsFromContext(ctx2).Snapshot()["error_code"]; got != "internal_error" {
+		t.Fatalf("unknown error code = %q, want internal_error", got)
+	}
+
+	// Write (used by middleware outside the httpx error path) records it too.
+	ctx3, _ := obslog.WithFields(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil).WithContext(ctx3)
+	apperror.Write(httptest.NewRecorder(), req, apperror.NotFound())
+	if got := obslog.FieldsFromContext(ctx3).Snapshot()["error_code"]; got != "not_found" {
+		t.Fatalf("Write error_code = %q, want not_found", got)
 	}
 }

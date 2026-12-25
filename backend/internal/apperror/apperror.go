@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/redact"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -268,6 +269,7 @@ type body struct {
 func Handler(ctx context.Context, err error) (int, any) {
 	var appErr *Error
 	if !errors.As(err, &appErr) || appErr == nil {
+		obslog.SetErrorCode(ctx, "internal_error")
 		logc.Errorw(ctx, "unhandled error", logc.Field("error", redactError(err)))
 		return http.StatusInternalServerError, envelope(ctx, New("internal_error", ""))
 	}
@@ -276,9 +278,11 @@ func Handler(ctx context.Context, err error) (int, any) {
 		logc.Errorw(ctx, "platform error", logc.Field("error", redactError(err)))
 	}
 	if appErr.Status < 400 || appErr.Status > 599 {
+		obslog.SetErrorCode(ctx, "internal_error")
 		logc.Errorw(ctx, "invalid apperror status, using 500", logc.Field("error", redactError(err)))
 		return http.StatusInternalServerError, envelope(ctx, New("internal_error", ""))
 	}
+	obslog.SetErrorCode(ctx, appErr.Code)
 	return appErr.Status, envelope(ctx, appErr)
 }
 
