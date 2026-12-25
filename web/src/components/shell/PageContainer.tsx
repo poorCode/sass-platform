@@ -30,7 +30,7 @@ export function PageContainer({
   return (
     <div
       role="region"
-      aria-label="Page content"
+      aria-label="页面内容"
       className={cn(
         "mx-auto flex w-full flex-col",
         BLOCK_GAP_CLASS,

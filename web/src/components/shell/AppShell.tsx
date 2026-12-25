@@ -10,7 +10,7 @@ export type { UserBlockUser };
 
 /**
  * Shared app shell: 240px desktop sidebar (off-canvas collapsible), 64px
- * sticky header, and the main content column. On ≤768px the sidebar is hidden
+ * sticky header, and the main content column. Below 768px the sidebar is hidden
  * and navigation moves into a 312px left sheet. Pass `user` to replace the
  * Template User shown in the User Block.
  */
@@ -42,7 +42,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-background">
       <aside
-        aria-label="Sidebar"
+        aria-label="侧边栏"
         inert={sidebarCollapsed}
         className={cn(
           // The 1px hairline is a pseudo-element so the inner width stays 240px
@@ -63,7 +63,7 @@ export function AppShell({
         <Sheet.Backdrop variant="blur">
           <Sheet.Content className="w-[312px] max-w-none">
             <Sheet.Dialog
-              aria-label="Navigation"
+              aria-label="导航"
               className="h-full w-full rounded-none p-0 shadow-none"
             >
               <Sidebar user={user} onNavigate={() => setMobileNavOpen(false)} />

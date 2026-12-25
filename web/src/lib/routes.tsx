@@ -72,14 +72,10 @@ export function getRouteByHref(href: string, routes = ROUTES): LinkRoute | undef
 
 /** Returns the header title for a pathname; unknown paths fall back to the default. */
 export function getPageTitle(pathname: string, routes = ROUTES): string {
-  const match =
-    getRouteByHref(pathname, routes) ??
-    routes.find(
-      (route): route is LinkRoute =>
-        route.href !== undefined &&
-        route.href !== "/" &&
-        pathname.startsWith(`${route.href}/`),
-    );
+  const match = routes.find(
+    (route): route is LinkRoute =>
+      route.href !== undefined && isNavItemActive(route.href, pathname),
+  );
   return match?.title ?? DEFAULT_PAGE_TITLE;
 }
 

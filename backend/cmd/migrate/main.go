@@ -6,8 +6,6 @@ package main
 import (
 	"fmt"
 	"os"
-
-	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 )
 
 func main() {
@@ -17,7 +15,7 @@ func main() {
 	}
 	switch sub {
 	case "migrate":
-		fmt.Printf("migrate: no migration files yet (introduced by IMP-02); database target %s\n", dbtest.DatabaseURL())
+		fmt.Println("migrate: no migration files yet (introduced by IMP-02); nothing to apply")
 	case "seed-catalog":
 		fmt.Fprintln(os.Stderr, "seed-catalog: not implemented yet (introduced by IMP-02)")
 		os.Exit(1)

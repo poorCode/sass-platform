@@ -15,7 +15,7 @@ for (const route of ROUTES) {
 
       // The current route's sidebar link is highlighted as current.
       if (!isDesktop({ viewport: page.viewportSize() })) {
-        await page.getByRole("button", { name: "Open navigation" }).click();
+        await page.getByRole("button", { name: "打开导航" }).click();
       }
       const nav = page.getByRole("navigation", { name: "主导航" });
       await expect(nav.getByRole("link", { name: route.navLabel, exact: true })).toHaveAttribute(

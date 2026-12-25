@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
-import { tint } from "./helpers";
+import { isDesktop, tint } from "./helpers";
 
 // The desktop sidebar only exists at >768px (Tailwind `md`).
-test.skip(({ viewport }) => (viewport?.width ?? 1440) < 768, "desktop sidebar");
+test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop sidebar");
 
 test.describe("sidebar (desktop)", () => {
   test("is 240px wide with the same #f5f5f5 background as the page", async ({
@@ -10,7 +10,7 @@ test.describe("sidebar (desktop)", () => {
   }) => {
     await page.goto("/");
 
-    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+    const sidebar = page.getByRole("complementary", { name: "侧边栏" });
     const metrics = await sidebar.evaluate((el) => {
       const style = getComputedStyle(el);
       return {
@@ -30,8 +30,8 @@ test.describe("sidebar (desktop)", () => {
   }) => {
     await page.goto("/");
 
-    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
-    const avatar = sidebar.getByText("U", { exact: true });
+    const sidebar = page.getByRole("complementary", { name: "侧边栏" });
+    const avatar = sidebar.getByText("用", { exact: true });
     await expect(avatar).toBeVisible();
     // Accent-soft initials avatar: a translucent accent-blue tint, not transparent.
     const fill = await tint(avatar, [245, 245, 245]);
@@ -44,8 +44,8 @@ test.describe("sidebar (desktop)", () => {
     expect(avatarRoot?.height).toBe(36);
     expect(avatarBox).not.toBeNull();
 
-    await expect(sidebar.getByText("User", { exact: true })).toBeVisible();
-    await expect(sidebar.getByText("Admin", { exact: true })).toBeVisible();
+    await expect(sidebar.getByText("用户", { exact: true })).toBeVisible();
+    await expect(sidebar.getByText("管理员", { exact: true })).toBeVisible();
 
     // No interactive element wraps the user block.
     const clickable = sidebar.locator("a, button, [role='button']").filter({
@@ -126,7 +126,7 @@ test.describe("sidebar (desktop)", () => {
   test("h1 sits at the position next to the 32px sidebar trigger", async ({ page }) => {
     await page.goto("/");
 
-    const trigger = page.getByRole("button", { name: "Toggle sidebar" });
+    const trigger = page.getByRole("button", { name: "切换侧边栏" });
     const triggerBox = await trigger.boundingBox();
     expect(triggerBox).not.toBeNull();
     expect(triggerBox?.x).toBe(256);
@@ -146,8 +146,6 @@ test.describe("sidebar (desktop)", () => {
   });
 });
 test.describe("sidebar footer and sticky header (desktop)", () => {
-  test.skip(({ viewport }) => (viewport?.width ?? 1440) < 768, "desktop sidebar");
-
   test("header stays at the top when the page scrolls", async ({ page }) => {
     await page.goto("/");
     await page.evaluate(() => {
@@ -165,11 +163,11 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
     page,
   }) => {
     await page.goto("/");
-    const container = page.getByRole("region", { name: "Page content" });
+    const container = page.getByRole("region", { name: "页面内容" });
 
     expect((await container.boundingBox())?.width).toBe(1200);
 
-    await page.getByRole("button", { name: "Toggle sidebar" }).click();
+    await page.getByRole("button", { name: "切换侧边栏" }).click();
     await expect
       .poll(async () => (await container.boundingBox())?.width, { timeout: 2000 })
       .toBe(1280);
@@ -181,7 +179,7 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
   test("header trigger is a 32px ghost icon button at the left edge", async ({ page }) => {
     await page.goto("/");
 
-    const trigger = page.getByRole("button", { name: "Toggle sidebar" });
+    const trigger = page.getByRole("button", { name: "切换侧边栏" });
     const style = await trigger.evaluate((el) => {
       const s = getComputedStyle(el);
       return {

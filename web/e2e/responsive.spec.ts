@@ -9,8 +9,8 @@ test.describe("desktop sidebar collapse", () => {
   }) => {
     await page.goto("/");
 
-    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
-    const trigger = page.getByRole("button", { name: "Toggle sidebar" });
+    const sidebar = page.getByRole("complementary", { name: "侧边栏" });
+    const trigger = page.getByRole("button", { name: "切换侧边栏" });
     const header = page.getByRole("banner");
 
     await expect(sidebar).toBeVisible();
@@ -52,10 +52,10 @@ test.describe("md breakpoint (768px)", () => {
     await page.setViewportSize({ width: 768, height: 900 });
     await page.goto("/");
 
-    await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Toggle sidebar" })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "侧边栏" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "切换侧边栏" })).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Open navigation" }),
+      page.getByRole("button", { name: "打开导航" }),
     ).toBeHidden();
   });
 
@@ -65,9 +65,9 @@ test.describe("md breakpoint (768px)", () => {
     await page.setViewportSize({ width: 767, height: 900 });
     await page.goto("/");
 
-    await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeHidden();
-    await expect(page.getByRole("button", { name: "Open navigation" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Toggle sidebar" })).toBeHidden();
+    await expect(page.getByRole("complementary", { name: "侧边栏" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "打开导航" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "切换侧边栏" })).toBeHidden();
   });
 });
 
@@ -79,22 +79,22 @@ test.describe("mobile navigation drawer", () => {
   }) => {
     await page.goto("/");
 
-    const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+    const sidebar = page.getByRole("complementary", { name: "侧边栏" });
     await expect(sidebar).toBeHidden();
     await expect(
-      page.getByRole("button", { name: "Toggle sidebar" }),
+      page.getByRole("button", { name: "切换侧边栏" }),
     ).toBeHidden();
 
-    const openButton = page.getByRole("button", { name: "Open navigation" });
+    const openButton = page.getByRole("button", { name: "打开导航" });
     await expect(openButton).toBeVisible();
   });
 
   test("opens a 312px left sheet with a blurred backdrop", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("button", { name: "Open navigation" }).click();
+    await page.getByRole("button", { name: "打开导航" }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    const dialog = page.getByRole("dialog", { name: "导航" });
     await expect(dialog).toBeVisible();
 
     await expect.poll(async () => (await dialog.boundingBox())?.x).toBe(0);
@@ -103,9 +103,9 @@ test.describe("mobile navigation drawer", () => {
     expect(box?.height).toBe(844);
 
     // The sheet carries the same Template User block and Route Config navigation.
-    await expect(dialog.getByText("User", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Admin", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("U", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("用户", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("管理员", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("用", { exact: true })).toBeVisible();
     const labels = await dialog.getByRole("link").allTextContents();
     expect(labels.map((text) => text.replace(/\s+/g, ""))).toEqual(["概览"]);
 
@@ -120,8 +120,8 @@ test.describe("mobile navigation drawer", () => {
   test("closes when a nav row is activated", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    await page.getByRole("button", { name: "打开导航" }).click();
+    const dialog = page.getByRole("dialog", { name: "导航" });
     await expect(dialog).toBeVisible();
 
     const overviewLink = dialog.getByRole("link", { name: "概览", exact: true });
@@ -139,8 +139,8 @@ test.describe("mobile navigation drawer", () => {
   test("closes on outside click", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    await page.getByRole("button", { name: "打开导航" }).click();
+    const dialog = page.getByRole("dialog", { name: "导航" });
     await expect(dialog).toBeVisible();
 
     await page.mouse.click(370, 400);
@@ -151,8 +151,8 @@ test.describe("mobile navigation drawer", () => {
   test("closes on Escape", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    const dialog = page.getByRole("dialog", { name: "Navigation" });
+    await page.getByRole("button", { name: "打开导航" }).click();
+    const dialog = page.getByRole("dialog", { name: "导航" });
     await expect(dialog).toBeVisible();
 
     await page.keyboard.press("Escape");
@@ -165,7 +165,7 @@ test.describe("mobile navigation drawer", () => {
 
     const header = page.getByRole("banner");
     await expect(header.getByRole("heading", { level: 1 })).toHaveText("概览");
-    await expect(header.getByRole("button", { name: "Open navigation" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "打开导航" })).toBeVisible();
   });
 
   test("page has no horizontal overflow on mobile", async ({ page }) => {

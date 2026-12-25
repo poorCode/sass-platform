@@ -10,8 +10,7 @@ checklist (IMP-19).
 |---|----------|---------|--------|
 | 1 | Gateway concurrency | `POST /v1/chat/completions` with N virtual users | p95/p99 latency, error rate, concurrency lease accounting |
 | 2 | Rate-limit 429 behaviour | sustained requests above project RPM/TPM | 429 with `rate_limit_exceeded` + `x-ratelimit-*` + `Retry-After`, no 5xx |
-| 3 | Streaming TTFT / latency baseline | `stream: true` mixed with non-streaming | TTFT p95, stream completion rate, no truncated streams |
-| 4 | Metering drain | traffic burst then idle | `metering:events` lag returns to 0, PG row counts match |
+| 3 | Streaming latency baseline | `stream: true` mixed with non-streaming | full-stream duration p95 (`stream_duration_ms`; true TTFT needs a streaming k6 client, wired in IMP-19), stream completion rate, no truncated streams |
 
 ## Running
 

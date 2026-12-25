@@ -13,8 +13,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -93,19 +95,43 @@ type Usage struct {
 	TotalTokens      int `json:"total_tokens"`
 }
 
-// DefaultUsage is the deterministic usage reported by the fake Router.
-var DefaultUsage = Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15}
+// defaultUsage is the deterministic usage reported by the fake Router.
+var defaultUsage = Usage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15}
+
+// defaultChunks is the streamed delta sequence when Options.Chunks is empty.
+var defaultChunks = []string{"", "Hello"}
 
 // Options configures a Handler.
 type Options struct {
 	// Scenario selects the Router behaviour; empty defaults to non_stream_ok.
 	Scenario Scenario
-	// Delay is the latency knob: time before the first byte (slow_first_byte),
-	// the pause between chunks (idle_between_chunks), or the hang duration
-	// (hang_after_connect).
+	// Delay is the per-scenario latency knob:
+	//   - slow_first_byte: pause before writing response headers;
+	//   - idle_between_chunks: pause between the first and second SSE frames;
+	//   - hang_after_connect: how long to hang before answering 504; zero or
+	//     negative hangs until the client cancels.
 	Delay time.Duration
 	// Usage overrides the usage reported in responses when TotalTokens > 0.
 	Usage Usage
+	// Chunks is the ordered content-delta sequence for streaming scenarios
+	// (defaults to ["", "Hello"]). Non-streaming responses join the chunks
+	// into the assistant message content.
+	Chunks []string
+}
+
+// ClosedAddr returns an address on which nothing is listening, for the
+// connection_refused scenario. The listener is bound and closed immediately,
+// so a client dialing the address gets a dial-time "connection refused".
+func ClosedAddr() (string, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	addr := l.Addr().String()
+	if err := l.Close(); err != nil {
+		return "", err
+	}
+	return addr, nil
 }
 
 // RecordedRequest is a request as the fake Router received it.
@@ -130,7 +156,10 @@ func New(opts Options) *Handler {
 		opts.Scenario = ScenarioNonStreamOK
 	}
 	if opts.Usage.TotalTokens == 0 {
-		opts.Usage = DefaultUsage
+		opts.Usage = defaultUsage
+	}
+	if len(opts.Chunks) == 0 {
+		opts.Chunks = defaultChunks
 	}
 	return &Handler{opts: opts}
 }
@@ -184,21 +213,21 @@ func modelFromBody(body []byte) string {
 // ServeHTTP implements http.Handler.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	model := modelFromBody(h.record(r))
+	created := time.Now().Unix()
 
 	switch h.opts.Scenario {
-	case ScenarioNonStreamOK, ScenarioSlowFirstByte:
-		if h.opts.Scenario == ScenarioSlowFirstByte {
-			if !h.wait(r) {
-				return
-			}
-		}
-		writeJSON(w, http.StatusOK, chatCompletion(model, h.opts.Usage))
-	case ScenarioStreamOKWithUsage, ScenarioStreamOKNoUsage, ScenarioStreamMidErrorFrame, ScenarioStreamAbruptClose:
-		h.serveStream(w, r, model)
-	case ScenarioIdleBetweenChunks:
-		h.serveIdleStream(w, r, model)
-	case ScenarioHangAfterConnect:
+	case ScenarioNonStreamOK:
+		writeJSON(w, http.StatusOK, chatCompletion(model, h.content(), created, h.opts.Usage))
+	case ScenarioSlowFirstByte:
 		if h.wait(r) {
+			writeJSON(w, http.StatusOK, chatCompletion(model, h.content(), created, h.opts.Usage))
+		}
+	case ScenarioStreamOKWithUsage, ScenarioStreamOKNoUsage, ScenarioStreamMidErrorFrame, ScenarioStreamAbruptClose:
+		h.serveStream(w, r, model, created)
+	case ScenarioIdleBetweenChunks:
+		h.serveIdleStream(w, r, model, created)
+	case ScenarioHangAfterConnect:
+		if h.hang(r) {
 			writeError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream_timeout", "upstream did not respond")
 		}
 	case ScenarioBadRequestKnownCode:
@@ -225,6 +254,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case ScenarioGatewayTimeout:
 		writeError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream_timeout", "upstream timeout")
 	case ScenarioConnectionRefused:
+		// In-process fallback: close the accepted socket so the client sees a
+		// reset. For a true dial-time refusal point clients at ClosedAddr().
 		abortConnection(w)
 	default:
 		writeError(w, http.StatusInternalServerError, "server_error", "internal_error", "unknown scenario")
@@ -246,21 +277,34 @@ func (h *Handler) wait(r *http.Request) bool {
 	}
 }
 
-func (h *Handler) serveStream(w http.ResponseWriter, _ *http.Request, model string) {
+// hang blocks until the configured hang duration elapses or the client
+// cancels; a non-positive duration hangs until the client cancels.
+func (h *Handler) hang(r *http.Request) bool {
+	if h.opts.Delay > 0 {
+		return h.wait(r)
+	}
+	<-r.Context().Done()
+	return false
+}
+
+func (h *Handler) content() string {
+	return strings.Join(h.opts.Chunks, "")
+}
+
+func (h *Handler) serveStream(w http.ResponseWriter, _ *http.Request, model string, created int64) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 
-	writeFrame(w, flusher, streamChunk(model, map[string]any{"role": "assistant", "content": ""}, nil))
-	writeFrame(w, flusher, streamChunk(model, map[string]any{"content": "Hello"}, nil))
+	h.writeDeltas(w, flusher, model, created)
 
 	switch h.opts.Scenario {
 	case ScenarioStreamOKWithUsage:
-		writeFrame(w, flusher, streamChunk(model, map[string]any{}, strPtr("stop")))
-		writeFrame(w, flusher, usageChunk(model, h.opts.Usage))
+		writeFrame(w, flusher, streamChunk(model, created, map[string]any{}, strPtr("stop")))
+		writeFrame(w, flusher, usageChunk(model, created, h.opts.Usage))
 		writeDone(w, flusher)
 	case ScenarioStreamOKNoUsage:
-		writeFrame(w, flusher, streamChunk(model, map[string]any{}, strPtr("stop")))
+		writeFrame(w, flusher, streamChunk(model, created, map[string]any{}, strPtr("stop")))
 		writeDone(w, flusher)
 	case ScenarioStreamMidErrorFrame:
 		writeFrame(w, flusher, map[string]any{
@@ -276,33 +320,48 @@ func (h *Handler) serveStream(w http.ResponseWriter, _ *http.Request, model stri
 	}
 }
 
-func (h *Handler) serveIdleStream(w http.ResponseWriter, r *http.Request, model string) {
+// writeDeltas streams the configured chunk sequence: the first chunk carries
+// the assistant role, remaining chunks carry content deltas.
+func (h *Handler) writeDeltas(w http.ResponseWriter, flusher http.Flusher, model string, created int64) {
+	writeFrame(w, flusher, streamChunk(model, created, map[string]any{
+		"role": "assistant", "content": h.opts.Chunks[0],
+	}, nil))
+	for _, delta := range h.opts.Chunks[1:] {
+		writeFrame(w, flusher, streamChunk(model, created, map[string]any{"content": delta}, nil))
+	}
+}
+
+func (h *Handler) serveIdleStream(w http.ResponseWriter, r *http.Request, model string, created int64) {
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	flusher, _ := w.(http.Flusher)
 
-	writeFrame(w, flusher, streamChunk(model, map[string]any{"role": "assistant", "content": ""}, nil))
+	writeFrame(w, flusher, streamChunk(model, created, map[string]any{
+		"role": "assistant", "content": h.opts.Chunks[0],
+	}, nil))
 	if !h.wait(r) {
 		return
 	}
-	writeFrame(w, flusher, streamChunk(model, map[string]any{"content": "Hello"}, nil))
-	writeFrame(w, flusher, streamChunk(model, map[string]any{}, strPtr("stop")))
-	writeFrame(w, flusher, usageChunk(model, h.opts.Usage))
+	for _, delta := range h.opts.Chunks[1:] {
+		writeFrame(w, flusher, streamChunk(model, created, map[string]any{"content": delta}, nil))
+	}
+	writeFrame(w, flusher, streamChunk(model, created, map[string]any{}, strPtr("stop")))
+	writeFrame(w, flusher, usageChunk(model, created, h.opts.Usage))
 	writeDone(w, flusher)
 }
 
-func chatCompletion(model string, usage Usage) map[string]any {
+func chatCompletion(model, content string, created int64, usage Usage) map[string]any {
 	return map[string]any{
 		"id":      "chatcmpl-fake",
 		"object":  "chat.completion",
-		"created": time.Now().Unix(),
+		"created": created,
 		"model":   model,
 		"choices": []map[string]any{
 			{
 				"index": 0,
 				"message": map[string]any{
 					"role":    "assistant",
-					"content": "Hello from fakerouter.",
+					"content": content,
 				},
 				"finish_reason": "stop",
 			},
@@ -311,11 +370,11 @@ func chatCompletion(model string, usage Usage) map[string]any {
 	}
 }
 
-func streamChunk(model string, delta map[string]any, finishReason *string) map[string]any {
+func streamChunk(model string, created int64, delta map[string]any, finishReason *string) map[string]any {
 	return map[string]any{
 		"id":      "chatcmpl-fake",
 		"object":  "chat.completion.chunk",
-		"created": time.Now().Unix(),
+		"created": created,
 		"model":   model,
 		"choices": []map[string]any{
 			{"index": 0, "delta": delta, "finish_reason": finishReason},
@@ -323,11 +382,11 @@ func streamChunk(model string, delta map[string]any, finishReason *string) map[s
 	}
 }
 
-func usageChunk(model string, usage Usage) map[string]any {
+func usageChunk(model string, created int64, usage Usage) map[string]any {
 	return map[string]any{
 		"id":      "chatcmpl-fake",
 		"object":  "chat.completion.chunk",
-		"created": time.Now().Unix(),
+		"created": created,
 		"model":   model,
 		"choices": []any{},
 		"usage":   usage,

@@ -20,6 +20,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Path:    "/healthz",
 				Handler: health.HealthzHandler(serverCtx),
 			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/readyz",
+				Handler: health.ReadyzHandler(serverCtx),
+			},
 		},
 	)
 }

@@ -3,8 +3,12 @@
 
 SHELL := /usr/bin/env bash
 COMPOSE_FILE := $(CURDIR)/backend/docker-compose.test.yml
+
+# Connection addresses for the test stack; exported so every recipe inherits
+# them without repeating the values.
 TEST_DATABASE_URL ?= postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable
 TEST_REDIS_ADDR ?= 127.0.0.1:16379
+export TEST_DATABASE_URL TEST_REDIS_ADDR
 
 .PHONY: test test-web test-integration compose-up compose-down migrate build lint
 
@@ -28,12 +32,12 @@ compose-down:
 test-integration: compose-up
 	@trap 'docker compose -f $(COMPOSE_FILE) down -v' EXIT; \
 	cd backend && \
-	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' go run ./cmd/migrate migrate && \
-	TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_REDIS_ADDR='$(TEST_REDIS_ADDR)' go test -race ./...
+	go run ./cmd/migrate migrate && \
+	go test -race ./...
 
 ## migrate: apply migrations to the Compose test stack
 migrate: compose-up
-	cd backend && TEST_DATABASE_URL='$(TEST_DATABASE_URL)' go run ./cmd/migrate migrate
+	cd backend && go run ./cmd/migrate migrate
 
 ## build: compile all Go binaries
 build:

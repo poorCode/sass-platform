@@ -20,9 +20,9 @@ export type UserBlockUser = {
 
 /** Neutral default identity shown when no `user` prop is supplied. */
 export const TEMPLATE_USER: UserBlockUser = {
-  initials: "U",
-  name: "User",
-  role: "Admin",
+  initials: "用",
+  name: "用户",
+  role: "管理员",
 };
 
 const ROW_CLASS = cn(

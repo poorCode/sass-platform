@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { isDesktop } from "./helpers";
 
 async function containerMetrics(page: Page) {
-  const container = page.getByRole("region", { name: "Page content" });
+  const container = page.getByRole("region", { name: "页面内容" });
   return container.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);

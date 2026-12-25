@@ -33,7 +33,7 @@ export type SortableTableColumn<T> = {
 export type SortableTableProps<T> = {
   /** Accessible name of the grid, e.g. "API Keys". */
   ariaLabel: string;
-  /** Data columns in display order (the Actions column is added via `renderRowActions`). */
+  /** Data columns in display order (the row-actions column is added via `renderRowActions`). */
   columns: readonly SortableTableColumn<T>[];
   /** Rows to display; sorted internally by the active column comparator. */
   rows: readonly T[];
@@ -50,9 +50,9 @@ export type SortableTableProps<T> = {
     columnId: string,
     direction: SortDirection,
   ) => ((a: T, b: T) => number) | undefined;
-  /** Optional trailing "Actions" column: renders each row's action buttons. */
+  /** Optional trailing row-actions column: renders each row's action buttons. */
   renderRowActions?: (row: T) => ReactNode;
-  /** Header label of the Actions column (default "Actions"). */
+  /** Header label of the row-actions column (default "操作"). */
   rowActionsHeader?: string;
   /** Extra class on the <table> element (e.g. "min-w-[880px]" for horizontal scroll). */
   tableClassName?: string;
@@ -65,7 +65,7 @@ export type SortableTableProps<T> = {
  *   starts ascending) and show a direction chevron; other headers are plain.
  * - Sorting is controlled by the `compare` comparator factory so every route
  *   supplies its own pure comparators (Vitest-tested).
- * - A trailing Actions column is rendered from `renderRowActions`.
+ * - A trailing row-actions column is rendered from `renderRowActions`.
  * - An empty row set renders only the header row — no empty-state message.
  * - The table scrolls horizontally inside its container when the `<table>`
  *   is wider than the viewport (give `tableClassName` a `min-w-[…]`).
@@ -78,7 +78,7 @@ export function SortableTable<T>({
   defaultSort,
   compare,
   renderRowActions,
-  rowActionsHeader = "Actions",
+  rowActionsHeader = "操作",
   tableClassName,
 }: SortableTableProps<T>) {
   const [sort, setSort] = useState<SortableTableSort | undefined>(defaultSort);

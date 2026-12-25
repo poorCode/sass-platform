@@ -28,7 +28,7 @@ export function AppHeader({
           isIconOnly
           size="sm"
           variant="ghost"
-          aria-label="Toggle sidebar"
+          aria-label="切换侧边栏"
           aria-expanded={!sidebarCollapsed}
           onPress={onToggleSidebar}
           className="hidden shrink-0 md:inline-flex [&>svg]:size-4"
@@ -39,7 +39,7 @@ export function AppHeader({
           isIconOnly
           size="sm"
           variant="ghost"
-          aria-label="Open navigation"
+          aria-label="打开导航"
           onPress={onOpenMobileNav}
           className="shrink-0 md:hidden [&>svg]:size-4"
         >

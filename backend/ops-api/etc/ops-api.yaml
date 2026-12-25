@@ -7,6 +7,6 @@ Log:
   Level: info
   Encoding: json
 DevServer:
-  Port: 6061
+  Port: 6060
   EnableMetrics: true
   EnablePprof: false

@@ -39,14 +39,18 @@ jobs:
           pnpm exec next typegen
           pnpm typecheck
 
-      - name: Unit tests (Vitest)
+      - name: Unit tests (Vitest with coverage report; no threshold)
         working-directory: web
         run: pnpm test
+
+      - name: Build
+        working-directory: web
+        run: pnpm build
 
       - name: Install Playwright Chromium
         working-directory: web
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Build + E2E (desktop 1440×900, mobile 390×844)
+      - name: E2E (desktop 1440×900, mobile 390×844)
         working-directory: web
         run: pnpm test:e2e

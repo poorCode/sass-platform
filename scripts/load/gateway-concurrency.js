@@ -1,10 +1,6 @@
 // Scenario 1 — gateway concurrency (skeleton; run manually, not in PR CI).
-import http from "k6/http";
 import { check, sleep } from "k6";
-
-const BASE_URL = __ENV.BASE_URL || "http://localhost:8080";
-const API_KEY = __ENV.API_KEY || "";
-const MODEL = __ENV.MODEL || "gpt-4o-mini";
+import { chatBody, postChat } from "./common.js";
 
 export const options = {
   scenarios: {
@@ -21,20 +17,7 @@ export const options = {
 };
 
 export default function () {
-  const res = http.post(
-    `${BASE_URL}/v1/chat/completions`,
-    JSON.stringify({
-      model: MODEL,
-      messages: [{ role: "user", content: "hello" }],
-      max_completion_tokens: 16,
-    }),
-    {
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${API_KEY}`,
-      },
-    },
-  );
+  const res = postChat(chatBody());
   check(res, {
     "status 200 or 429": (r) => r.status === 200 || r.status === 429,
     "has x-request-id": (r) => Boolean(r.headers["X-Request-Id"] || r.headers["x-request-id"]),

@@ -347,3 +347,74 @@ func TestParseScenarioRejectsUnknown(t *testing.T) {
 		t.Errorf("ParseScenario(non_stream_ok) = %v, %v", s, err)
 	}
 }
+
+func TestStreamChunksShareIDCreatedAndModel(t *testing.T) {
+	srv := start(t, fakerouter.Options{Scenario: fakerouter.ScenarioStreamOKWithUsage, Chunks: []string{"", "Hel", "lo", "!"}})
+	resp := post(t, srv, `{"model":"gpt-x","stream":true,"stream_options":{"include_usage":true}}`)
+	lines := readSSELines(t, resp.Body)
+	var id, model string
+	var created float64
+	seen := false
+	var content string
+	for _, l := range lines {
+		if l == "data: [DONE]" || strings.Contains(l, `"error"`) {
+			continue
+		}
+		frame := decode(t, strings.TrimPrefix(l, "data: "))
+		frameID, frameModel := frame["id"].(string), frame["model"].(string)
+		frameCreated, _ := frame["created"].(float64)
+		if !seen {
+			id, model, created, seen = frameID, frameModel, frameCreated, true
+		}
+		if frameID != id || frameModel != model || frameCreated != created || frameCreated <= 0 {
+			t.Errorf("frame %q diverges: id=%s model=%s created=%v (want %s/%s/%v)",
+				l, frameID, frameModel, frameCreated, id, model, created)
+		}
+		if choices, ok := frame["choices"].([]any); ok && len(choices) > 0 {
+			delta := choices[0].(map[string]any)["delta"].(map[string]any)
+			if s, ok := delta["content"].(string); ok {
+				content += s
+			}
+		}
+	}
+	if content != "Hello!" {
+		t.Errorf("reassembled content = %q, want %q", content, "Hello!")
+	}
+	if !seen || id == "" || model != "gpt-x" {
+		t.Errorf("missing stream identity: id=%q created=%v model=%q", id, created, model)
+	}
+}
+
+func TestHangAfterConnectWithZeroDelayHangsUntilClientCancels(t *testing.T) {
+	srv := start(t, fakerouter.Options{Scenario: fakerouter.ScenarioHangAfterConnect})
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL+"/v1/chat/completions",
+		strings.NewReader(`{"model":"gpt-x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	_, err = srv.Client().Do(req)
+	if err == nil {
+		t.Fatal("want client timeout, got a response")
+	}
+	if time.Since(started) < 100*time.Millisecond {
+		t.Errorf("returned after %v, want hang until cancel", time.Since(started))
+	}
+}
+
+func TestClosedAddrRefusesDial(t *testing.T) {
+	addr, err := fakerouter.ClosedAddr()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Client{Timeout: time.Second}
+	_, err = c.Post("http://"+addr+"/v1/chat/completions", "application/json", strings.NewReader(`{}`))
+	if err == nil {
+		t.Fatal("want dial error, got a response")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "refused") {
+		t.Errorf("err = %v, want connection refused", err)
+	}
+}

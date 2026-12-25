@@ -2,9 +2,10 @@
 #
 # Usage (from repo root):
 #   docker compose -f backend/docker-compose.test.yml up -d --wait
-#   TEST_DATABASE_URL=postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable \
-#   TEST_REDIS_ADDR=127.0.0.1:16379 go test -race ./backend/...
+#   cd backend && TEST_DATABASE_URL=postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable \
+#   TEST_REDIS_ADDR=127.0.0.1:16379 go test -race ./...
 #   docker compose -f backend/docker-compose.test.yml down -v
+# or simply: make test-integration
 #
 # The test database name carries a schema-version suffix
 # (`sass_platform_test_v1`); bump it when the migration baseline is reset so a
