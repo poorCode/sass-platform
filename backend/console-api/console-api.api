@@ -530,7 +530,7 @@ service console-api {
 @server (
 	group:      session
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler Logout
@@ -549,7 +549,7 @@ service console-api {
 @server (
 	group:      org
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler GetOrg
@@ -586,7 +586,7 @@ service console-api {
 @server (
 	group:      projects
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler ListProjects
@@ -614,7 +614,7 @@ service console-api {
 @server (
 	group:      keys
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler ListKeys
@@ -645,7 +645,7 @@ service console-api {
 @server (
 	group:      quota
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler GetQuota
@@ -655,7 +655,7 @@ service console-api {
 @server (
 	group:      usage
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler GetUsage
@@ -674,7 +674,7 @@ service console-api {
 @server (
 	group:      callrecords
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler ListCallRecords
@@ -687,7 +687,7 @@ service console-api {
 @server (
 	group:      models
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler ListModels
@@ -697,7 +697,7 @@ service console-api {
 @server (
 	group:      audit
 	prefix:     /console/api
-	middleware: AuthMiddleware,CSRFMiddleware
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
 )
 service console-api {
 	@handler ListAuditEvents
