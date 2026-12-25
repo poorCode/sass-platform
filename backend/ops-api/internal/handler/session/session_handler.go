@@ -1,22 +1,23 @@
 // Code scaffolded by goctl. Safe to edit.
 // goctl 1.11.0
 
-package auth
+package session
 
 import (
 	"net/http"
 
-	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/auth"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/session"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
 func SessionHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		l := auth.NewSessionLogic(r.Context(), svcCtx)
+		l := session.NewSessionLogic(r.Context(), svcCtx)
 		resp, err := l.Session()
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}
