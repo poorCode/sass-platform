@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,5 +364,268 @@ func TestForward_TrailingSlashEndpoint(t *testing.T) {
 		RouterModelID: "r", ModelName: "embed-x", Kind: proxy.KindEmbeddings,
 	}); appErr != nil {
 		t.Fatalf("Forward: %v", appErr)
+	}
+}
+
+// T-GW-02: RewriteStreamBody forces stream_options.include_usage: true while
+// preserving client-set stream_options keys and all other fields verbatim.
+func TestRewriteStreamBody(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, body, wantInclude, wantReasoning string
+	}{
+		{"injects when absent", `{"model":"gpt-x","stream":true,"messages":[{"role":"user","content":"hi"}]}`, "true", ""},
+		{"preserves true and sibling options", `{"model":"gpt-x","stream":true,"stream_options":{"include_usage":true,"other":1}}`, "true", "1"},
+		{"overrides explicit false", `{"model":"gpt-x","stream":true,"stream_options":{"include_usage":false}}`, "true", ""},
+		{"replaces malformed stream_options", `{"model":"gpt-x","stream":true,"stream_options":"bad"}`, "true", ""},
+	}
+	for _, tc := range cases {
+		out, err := proxy.RewriteStreamBody([]byte(tc.body), "openai/gpt-x")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		var got map[string]json.RawMessage
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if string(got["model"]) != `"openai/gpt-x"` {
+			t.Fatalf("%s: model = %s", tc.name, got["model"])
+		}
+		var opts map[string]json.RawMessage
+		if err := json.Unmarshal(got["stream_options"], &opts); err != nil {
+			t.Fatalf("%s: stream_options = %s", tc.name, got["stream_options"])
+		}
+		if string(opts["include_usage"]) != tc.wantInclude {
+			t.Fatalf("%s: include_usage = %s", tc.name, opts["include_usage"])
+		}
+		if tc.wantReasoning != "" && string(opts["other"]) != tc.wantReasoning {
+			t.Fatalf("%s: sibling option lost: %s", tc.name, got["stream_options"])
+		}
+	}
+}
+
+// T-GW-05: a transport failure before any response byte retries once on another
+// instance with the same x-request-id; a response (even 5xx) is never retried.
+func TestForward_RetryBeforeResponseOnly(t *testing.T) {
+	t.Parallel()
+
+	t.Run("connection refused retried on another instance", func(t *testing.T) {
+		t.Parallel()
+		bad, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		badAddr := "http://" + bad.Addr().String()
+		_ = bad.Close()
+		var ids []string
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ids = append(ids, r.Header.Get("x-request-id"))
+			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		}))
+		defer good.Close()
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
+		res, appErr := f.Forward(context.Background(), proxy.ForwardInput{
+			RequestID: "req_retry", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
+		})
+		if appErr != nil {
+			t.Fatalf("Forward: %v", appErr)
+		}
+		if res.Usage == nil || res.Usage.TotalTokens != 2 {
+			t.Fatalf("res = %+v", res)
+		}
+		if len(ids) != 1 || ids[0] != "req_retry" {
+			t.Fatalf("good instance ids = %v", ids)
+		}
+
+		// Both instances refused: exactly one retry (2 attempts), 502.
+		bad2, _ := net.Listen("tcp", "127.0.0.1:0")
+		bad2Addr := "http://" + bad2.Addr().String()
+		_ = bad2.Close()
+		f2 := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, bad2Addr}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
+		_, appErr = f2.Forward(context.Background(), proxy.ForwardInput{
+			RequestID: "req_retry2", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
+		})
+		if appErr == nil || appErr.Status != 502 || appErr.Code != "upstream_error" {
+			t.Fatalf("both refused err = %v", appErr)
+		}
+	})
+
+	t.Run("5xx response is not retried", func(t *testing.T) {
+		t.Parallel()
+		var hits atomic.Int32
+		bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"error":{"message":"boom"}}`))
+		}))
+		defer bad.Close()
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(10)
+			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		}))
+		defer good.Close()
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{bad.URL, good.URL}, NonStreamTimeout: 5 * time.Second}, nil)
+		_, appErr := f.Forward(context.Background(), proxy.ForwardInput{
+			RequestID: "req_nr", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
+		})
+		// Round-robin starts at bad.URL; 500 must map to 502 without touching good.
+		if appErr == nil || appErr.Status != 502 {
+			t.Fatalf("err = %v", appErr)
+		}
+		if hits.Load() != 1 {
+			t.Fatalf("hits = %d, want 1", hits.Load())
+		}
+	})
+
+	t.Run("first-byte timeout not retried", func(t *testing.T) {
+		t.Parallel()
+		var hits atomic.Int32
+		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			select {
+			case <-time.After(500 * time.Millisecond):
+			case <-r.Context().Done():
+			}
+		}))
+		defer slow.Close()
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(10)
+		}))
+		defer good.Close()
+		f := proxy.NewForwarder(config.RouterConf{
+			Endpoints: []string{slow.URL, good.URL}, StreamFirstByteTimeout: 50 * time.Millisecond,
+			StreamTotalTimeout: 5 * time.Second, MaxRetries: 1,
+		}, nil)
+		_, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
+			RequestID: "req_fb", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "r",
+		})
+		if appErr == nil || appErr.Status != 504 || appErr.Code != "upstream_timeout" {
+			t.Fatalf("err = %v", appErr)
+		}
+		if hits.Load() != 1 {
+			t.Fatalf("hits = %d, want 1 (no retry after timeout)", hits.Load())
+		}
+	})
+}
+
+// T-GW-05: streaming transport failure before response bytes retries on a
+// healthy instance.
+func TestForwardStream_RetryAndForcedUsage(t *testing.T) {
+	t.Parallel()
+	bad, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	badAddr := "http://" + bad.Addr().String()
+	_ = bad.Close()
+	var gotBody []byte
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotBody, _ = io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer good.Close()
+	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, StreamFirstByteTimeout: 5 * time.Second}, nil)
+	res, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
+		RequestID: "req_s", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "openai/gpt-x",
+	})
+	if appErr != nil {
+		t.Fatalf("ForwardStream: %v", appErr)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Body == nil {
+		t.Fatalf("res = %+v", res)
+	}
+	raw, _ := io.ReadAll(res.Body)
+	if !strings.Contains(string(raw), "[DONE]") {
+		t.Fatalf("body = %q", raw)
+	}
+	var fwd map[string]any
+	if err := json.Unmarshal(gotBody, &fwd); err != nil {
+		t.Fatalf("forwarded body: %v", err)
+	}
+	opts, _ := fwd["stream_options"].(map[string]any)
+	if opts["include_usage"] != true || fwd["model"] != "openai/gpt-x" {
+		t.Fatalf("forwarded = %s", gotBody)
+	}
+}
+
+// T-GW-06: per-instance circuit breaker fast-fails with 503 service_unavailable
+// + Retry-After: 1 + x-should-retry: true, and skips the open instance to use
+// a healthy one.
+func TestForward_Breaker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("all instances failing open the breaker to 503", func(t *testing.T) {
+		t.Parallel()
+		bad, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		badAddr := "http://" + bad.Addr().String()
+		_ = bad.Close()
+		// Single endpoint: each call fails 502 (refused) and rejects the breaker.
+		// Retry is disabled so the same instance's breaker records failures fast.
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr}, MaxRetries: 1, ConnectTimeout: 2 * time.Second}, nil)
+		var sawUnavailable bool
+		for i := 0; i < 200; i++ {
+			_, appErr := f.Forward(context.Background(), proxy.ForwardInput{
+				RequestID: "req_b", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
+			})
+			if appErr != nil && appErr.Code == "service_unavailable" {
+				if appErr.Status != 503 || appErr.RetryAfter != 1 || appErr.Headers["x-should-retry"] != "true" {
+					t.Fatalf("unavailable error = %+v", appErr)
+				}
+				sawUnavailable = true
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		if !sawUnavailable {
+			t.Fatal("breaker never opened for failing single instance")
+		}
+	})
+
+	t.Run("open instance skipped when another is healthy", func(t *testing.T) {
+		t.Parallel()
+		bad, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		badAddr := "http://" + bad.Addr().String()
+		_ = bad.Close()
+		good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+		}))
+		defer good.Close()
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 2 * time.Second}, nil)
+		for i := 0; i < 20; i++ {
+			if _, appErr := f.Forward(context.Background(), proxy.ForwardInput{
+				RequestID: "req_b2", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
+			}); appErr != nil {
+				t.Fatalf("iteration %d: %v", i, appErr)
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	})
+}
+
+// T-GW-04: stream first-byte timeout yields 504 upstream_timeout.
+func TestForwardStream_FirstByteTimeout(t *testing.T) {
+	t.Parallel()
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(500 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{slow.URL}, StreamFirstByteTimeout: 50 * time.Millisecond}, nil)
+	_, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
+		RequestID: "req_fb", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "r",
+	})
+	if appErr == nil || appErr.Status != 504 || appErr.Code != "upstream_timeout" {
+		t.Fatalf("err = %v", appErr)
 	}
 }
