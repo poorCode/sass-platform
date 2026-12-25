@@ -278,6 +278,7 @@ service ops-api {
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+// Login is the only public endpoint (no session, no CSRF; ops-console §3.3).
 @server (
 	group:  auth
 	prefix: /ops/api
@@ -285,7 +286,16 @@ service ops-api {
 service ops-api {
 	@handler Login
 	post /auth/login (LoginReq) returns (LoginResp)
+}
 
+// Every other endpoint requires the ops session cookie (AuthMiddleware) and
+// writes additionally require the CSRF double check (CSRFMiddleware).
+@server (
+	group:      session
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
 	@handler Logout
 	post /auth/logout returns (StatusResp)
 
@@ -294,8 +304,9 @@ service ops-api {
 }
 
 @server (
-	group:  models
-	prefix: /ops/api
+	group:      models
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service ops-api {
 	@handler ListModels
@@ -321,8 +332,9 @@ service ops-api {
 }
 
 @server (
-	group:  orgs
-	prefix: /ops/api
+	group:      orgs
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service ops-api {
 	@handler ListOrgs
@@ -345,8 +357,9 @@ service ops-api {
 }
 
 @server (
-	group:  quotas
-	prefix: /ops/api
+	group:      quotas
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service ops-api {
 	@handler GetProjectQuota
@@ -357,8 +370,9 @@ service ops-api {
 }
 
 @server (
-	group:  users
-	prefix: /ops/api
+	group:      users
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service ops-api {
 	@handler SearchUsers

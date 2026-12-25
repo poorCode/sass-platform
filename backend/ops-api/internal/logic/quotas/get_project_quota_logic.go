@@ -6,6 +6,7 @@ package quotas
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +27,12 @@ func NewGetProjectQuotaLogic(ctx context.Context, svcCtx *svc.ServiceContext) *G
 	}
 }
 
+// GetProjectQuota returns the effective quota, project version and 30d peaks.
 func (l *GetProjectQuotaLogic) GetProjectQuota(req *types.ProjectIDReq) (resp *types.QuotaResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	q, err := l.svcCtx.Ops.GetProjectQuota(l.ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := view.QuotaResp(*q)
+	return &out, nil
 }

@@ -2,6 +2,15 @@ Name: ops-api
 Host: 0.0.0.0
 Port: 8082
 Mode: pro
+DatabaseURL: "${DATABASE_URL}"
+Redis:
+  Host: "${REDIS_ADDR}"
+  Type: node
+Auth:
+  SiteOrigin: "${SITE_ORIGIN}"
+  SessionSecret: "${OPS_SESSION_SECRET}"
+ConsoleBaseURL: "${CONSOLE_BASE_URL}"
+RetireNoticeDays: ${RETIRE_NOTICE_DAYS}
 Log:
   Mode: console
   Level: info

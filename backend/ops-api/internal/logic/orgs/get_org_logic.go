@@ -6,6 +6,7 @@ package orgs
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +27,12 @@ func NewGetOrgLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetOrgLogi
 	}
 }
 
+// GetOrg returns one Organization with member/project counts.
 func (l *GetOrgLogic) GetOrg(req *types.OrgIDReq) (resp *types.OrgItem, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	o, err := l.svcCtx.Ops.GetOrg(l.ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	item := view.OrgItem(*o)
+	return &item, nil
 }

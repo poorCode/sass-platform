@@ -11,6 +11,7 @@ import (
 	models "github.com/poorCode/sass-platform/backend/ops-api/internal/handler/models"
 	orgs "github.com/poorCode/sass-platform/backend/ops-api/internal/handler/orgs"
 	quotas "github.com/poorCode/sass-platform/backend/ops-api/internal/handler/quotas"
+	session "github.com/poorCode/sass-platform/backend/ops-api/internal/handler/session"
 	users "github.com/poorCode/sass-platform/backend/ops-api/internal/handler/users"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 
@@ -24,16 +25,6 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodPost,
 				Path:    "/auth/login",
 				Handler: auth.LoginHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/auth/logout",
-				Handler: auth.LogoutHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/session",
-				Handler: auth.SessionHandler(serverCtx),
 			},
 		},
 		rest.WithPrefix("/ops/api"),
@@ -55,121 +46,152 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 	)
 
 	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodGet,
-				Path:    "/models",
-				Handler: models.ListModelsHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/models",
-				Handler: models.CreateModelHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/models/:id",
-				Handler: models.GetModelHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPatch,
-				Path:    "/models/:id",
-				Handler: models.PatchModelHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/models/:id/prices",
-				Handler: models.ListModelPricesHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/models/:id/prices",
-				Handler: models.AddModelPriceHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/models/:id/status",
-				Handler: models.SetModelStatusHandler(serverCtx),
-			},
-		},
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/models",
+					Handler: models.ListModelsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/models",
+					Handler: models.CreateModelHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/models/:id",
+					Handler: models.GetModelHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPatch,
+					Path:    "/models/:id",
+					Handler: models.PatchModelHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/models/:id/prices",
+					Handler: models.ListModelPricesHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/models/:id/prices",
+					Handler: models.AddModelPriceHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/models/:id/status",
+					Handler: models.SetModelStatusHandler(serverCtx),
+				},
+			}...,
+		),
 		rest.WithPrefix("/ops/api"),
 	)
 
 	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodGet,
-				Path:    "/orgs",
-				Handler: orgs.ListOrgsHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/orgs",
-				Handler: orgs.CreateOrgHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/orgs/:id",
-				Handler: orgs.GetOrgHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodGet,
-				Path:    "/orgs/:id/projects",
-				Handler: orgs.ListOrgProjectsHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/orgs/:id/resume",
-				Handler: orgs.ResumeOrgHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/orgs/:id/suspend",
-				Handler: orgs.SuspendOrgHandler(serverCtx),
-			},
-		},
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/orgs",
+					Handler: orgs.ListOrgsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/orgs",
+					Handler: orgs.CreateOrgHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/orgs/:id",
+					Handler: orgs.GetOrgHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/orgs/:id/projects",
+					Handler: orgs.ListOrgProjectsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/orgs/:id/resume",
+					Handler: orgs.ResumeOrgHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/orgs/:id/suspend",
+					Handler: orgs.SuspendOrgHandler(serverCtx),
+				},
+			}...,
+		),
 		rest.WithPrefix("/ops/api"),
 	)
 
 	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodGet,
-				Path:    "/projects/:id/quota",
-				Handler: quotas.GetProjectQuotaHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPatch,
-				Path:    "/projects/:id/quota",
-				Handler: quotas.PatchProjectQuotaHandler(serverCtx),
-			},
-		},
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/projects/:id/quota",
+					Handler: quotas.GetProjectQuotaHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPatch,
+					Path:    "/projects/:id/quota",
+					Handler: quotas.PatchProjectQuotaHandler(serverCtx),
+				},
+			}...,
+		),
 		rest.WithPrefix("/ops/api"),
 	)
 
 	server.AddRoutes(
-		[]rest.Route{
-			{
-				Method:  http.MethodGet,
-				Path:    "/users",
-				Handler: users.SearchUsersHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/users/:id/disable",
-				Handler: users.DisableUserHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/users/:id/enable",
-				Handler: users.EnableUserHandler(serverCtx),
-			},
-			{
-				Method:  http.MethodPost,
-				Path:    "/users/:id/reset-password",
-				Handler: users.ResetUserPasswordHandler(serverCtx),
-			},
-		},
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodPost,
+					Path:    "/auth/logout",
+					Handler: session.LogoutHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/session",
+					Handler: session.SessionHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/ops/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/users",
+					Handler: users.SearchUsersHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/users/:id/disable",
+					Handler: users.DisableUserHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/users/:id/enable",
+					Handler: users.EnableUserHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/users/:id/reset-password",
+					Handler: users.ResetUserPasswordHandler(serverCtx),
+				},
+			}...,
+		),
 		rest.WithPrefix("/ops/api"),
 	)
 }
