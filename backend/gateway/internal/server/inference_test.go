@@ -471,24 +471,6 @@ func TestHTTP_UpstreamErrorMapping(t *testing.T) {
 	}
 }
 
-// T-GW-08: stream:true is not yet supported by IMP-10 (IMP-11 adds SSE); it
-// returns the documented platform error and does not call the upstream.
-func TestHTTP_StreamNotSupportedYet(t *testing.T) {
-	routerURL, router := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioStreamOKWithUsage})
-	e := startFullServer(t, withRouter(routerURL))
-	payload := chatBody("gpt-x")
-	payload["stream"] = true
-	resp := e.do(http.MethodPost, "/v1/chat/completions", payload, authHeader(e.key))
-	body := readBody(t, resp)
-	ev := decodeErr(t, body).Error
-	if resp.StatusCode != http.StatusBadRequest || ev.Code != "invalid_request" {
-		t.Fatalf("status = %d body = %s", resp.StatusCode, body)
-	}
-	if len(router.Requests()) != 0 {
-		t.Fatal("upstream called for stream=true placeholder")
-	}
-}
-
 // T-GW-01: body validation — invalid JSON and missing model produce 400
 // invalid_request with request_id.
 func TestHTTP_BodyValidation(t *testing.T) {

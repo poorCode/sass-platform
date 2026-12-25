@@ -272,7 +272,7 @@ func TestForward_ErrorsAndRoundRobin(t *testing.T) {
 		a, b := mk("a"), mk("b")
 		defer a.Close()
 		defer b.Close()
-		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{a.URL, b.URL}, NonStreamTimeout: 5 * time.Second}, nil)
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{a.URL, b.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
 		for i := 0; i < 4; i++ {
 			if _, appErr := f.Forward(context.Background(), proxy.ForwardInput{
 				RequestID: "req_r", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
@@ -464,7 +464,7 @@ func TestForward_RetryBeforeResponseOnly(t *testing.T) {
 			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
 		}))
 		defer good.Close()
-		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{bad.URL, good.URL}, NonStreamTimeout: 5 * time.Second}, nil)
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{bad.URL, good.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
 		_, appErr := f.Forward(context.Background(), proxy.ForwardInput{
 			RequestID: "req_nr", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
 		})
@@ -493,8 +493,8 @@ func TestForward_RetryBeforeResponseOnly(t *testing.T) {
 		}))
 		defer good.Close()
 		f := proxy.NewForwarder(config.RouterConf{
-			Endpoints: []string{slow.URL, good.URL}, StreamFirstByteTimeout: 50 * time.Millisecond,
-			StreamTotalTimeout: 5 * time.Second, MaxRetries: 1,
+			Endpoints: []string{slow.URL, good.URL}, StreamFirstByteTimeout: 100 * time.Millisecond,
+			StreamTotalTimeout: 5 * time.Second, MaxRetries: 1, ConnectTimeout: 5 * time.Second,
 		}, nil)
 		_, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
 			RequestID: "req_fb", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "r",
@@ -526,7 +526,7 @@ func TestForwardStream_RetryAndForcedUsage(t *testing.T) {
 		_, _ = w.Write([]byte("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"))
 	}))
 	defer good.Close()
-	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, StreamFirstByteTimeout: 5 * time.Second}, nil)
+	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, StreamFirstByteTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
 	res, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
 		RequestID: "req_s", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "openai/gpt-x",
 	})
@@ -567,7 +567,7 @@ func TestForward_Breaker(t *testing.T) {
 		_ = bad.Close()
 		// Single endpoint: each call fails 502 (refused) and rejects the breaker.
 		// Retry is disabled so the same instance's breaker records failures fast.
-		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr}, MaxRetries: 1, ConnectTimeout: 2 * time.Second}, nil)
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr}, MaxRetries: 1, ConnectTimeout: 5 * time.Second}, nil)
 		var sawUnavailable bool
 		for i := 0; i < 200; i++ {
 			_, appErr := f.Forward(context.Background(), proxy.ForwardInput{
@@ -599,7 +599,7 @@ func TestForward_Breaker(t *testing.T) {
 			_, _ = w.Write([]byte(`{"choices":[],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
 		}))
 		defer good.Close()
-		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 2 * time.Second}, nil)
+		f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{badAddr, good.URL}, NonStreamTimeout: 5 * time.Second, ConnectTimeout: 5 * time.Second}, nil)
 		for i := 0; i < 20; i++ {
 			if _, appErr := f.Forward(context.Background(), proxy.ForwardInput{
 				RequestID: "req_b2", Path: "/v1/chat/completions", Body: chatInput("gpt-x"), RouterModelID: "r", ModelName: "gpt-x", Kind: proxy.KindChat,
@@ -621,7 +621,7 @@ func TestForwardStream_FirstByteTimeout(t *testing.T) {
 		}
 	}))
 	defer slow.Close()
-	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{slow.URL}, StreamFirstByteTimeout: 50 * time.Millisecond}, nil)
+	f := proxy.NewForwarder(config.RouterConf{Endpoints: []string{slow.URL}, StreamFirstByteTimeout: 100 * time.Millisecond, ConnectTimeout: 5 * time.Second}, nil)
 	_, appErr := f.ForwardStream(context.Background(), proxy.StreamInput{
 		RequestID: "req_fb", Path: "/v1/chat/completions", Body: []byte(`{"model":"gpt-x","stream":true}`), RouterModelID: "r",
 	})

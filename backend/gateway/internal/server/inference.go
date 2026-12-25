@@ -101,6 +101,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		return
 	}
 	rec.Model = &modelName
+	clientIncludeUsage := false
 	if kind == proxy.KindChat {
 		var stream bool
 		if raw, ok := fields["stream"]; ok {
@@ -109,12 +110,14 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 				return
 			}
 		}
+		rec.Stream = stream
 		if stream {
-			// TODO(IMP-11): the SSE streaming pipeline replaces this
-			// placeholder.
-			rec.Stream = true
-			failPreflight(apperror.NewV1("invalid_request", "Streaming responses are not supported yet."))
-			return
+			includeUsage, appErr := parseStreamIncludeUsage(fields)
+			if appErr != nil {
+				failPreflight(appErr)
+				return
+			}
+			clientIncludeUsage = includeUsage
 		}
 	}
 
@@ -158,8 +161,24 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		}
 	}()
 
-	// 7. Forward to the upstream Router (non-stream).
+	// 7. Forward to the upstream Router. Streaming requests run the SSE
+	// pipeline; everything else is a single non-stream call.
 	traceparent := tracing.Traceparent(r.Header.Get("traceparent"))
+	if rec.Stream {
+		actualTokens = s.serveStream(w, r, streamRequest{
+			principal:          p,
+			model:              model,
+			modelName:          modelName,
+			reqID:              reqID,
+			traceparent:        traceparent,
+			body:               body,
+			rec:                rec,
+			usageEvTarget:      &usageEv,
+			clientIncludeUsage: clientIncludeUsage,
+			start:              start,
+		})
+		return
+	}
 	fwd, appErr := s.forwarder.Forward(r.Context(), proxy.ForwardInput{
 		RequestID:     reqID,
 		Traceparent:   traceparent,
@@ -282,4 +301,28 @@ func (s *service) enqueueMetering(r *http.Request, rec *metering.CallRecord, usa
 			logc.Field("request_id", rec.RequestID),
 			logc.Field("error", err))
 	}
+}
+
+// parseStreamIncludeUsage extracts stream_options.include_usage (whether the
+// client asked for the trailing usage chunk; default false). A malformed
+// stream_options object is rejected as 400 invalid_request so the client gets
+// a clear error instead of silently missing usage.
+func parseStreamIncludeUsage(fields map[string]json.RawMessage) (bool, *apperror.Error) {
+	raw, ok := fields["stream_options"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return false, nil
+	}
+	var opts map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options must be an object.").WithParam("stream_options")
+	}
+	incRaw, ok := opts["include_usage"]
+	if !ok {
+		return false, nil
+	}
+	var inc bool
+	if err := json.Unmarshal(incRaw, &inc); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options.include_usage must be a boolean.").WithParam("stream_options.include_usage")
+	}
+	return inc, nil
 }
