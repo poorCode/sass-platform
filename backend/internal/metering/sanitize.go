@@ -130,3 +130,40 @@ func truncateBytes(s string, maxBytes int) string {
 func SanitizeText(s string) string {
 	return redact.Scrub(s)
 }
+
+// ExtractUpstreamError extracts the whitelisted, scrubbed summary of an
+// upstream Router error response body of the OpenAI shape
+// (`{"error":{"type":"...","code":"...","message":"..."}}`) for
+// call_records.upstream_error (T-AUD-10). Returns nil when body has no error
+// object.
+func ExtractUpstreamError(body []byte) json.RawMessage {
+	if len(body) == 0 {
+		return nil
+	}
+	var env struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil || len(env.Error) == 0 {
+		return nil
+	}
+	// A string/primitive error is not a structured upstream error.
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(env.Error, &obj); err != nil || obj == nil {
+		return nil
+	}
+	want := map[string]json.RawMessage{}
+	for _, k := range []string{"type", "code", "message"} {
+		if v, ok := obj[k]; ok {
+			want[k] = v
+		}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(want)
+	if err != nil {
+		return nil
+	}
+	out, _ := SanitizeUpstreamError(raw)
+	return out
+}

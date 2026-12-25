@@ -22,6 +22,10 @@ Router:
 Metering:
   Stream: metering:events
   MaxLen: 100000
+  # Per-pod emptyDir spool for the XADD→PG→spool fallback chain (ADR-0011).
+  SpoolDir: "${METERING_SPOOL_DIR}"
+  PGRetries: 2
+  ReplayInterval: 30s
 Catalog:
   RefreshInterval: 30s
   VersionPollInterval: 1s

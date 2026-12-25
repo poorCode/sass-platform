@@ -135,3 +135,35 @@ func TestNormalizeEvent_SetsSnapshotAndSanitizes(t *testing.T) {
 		t.Fatalf("unmetered not normalized: %+v", un.CallRecord)
 	}
 }
+
+func TestExtractUpstreamError_EnvelopeWhitelistAndScrub(t *testing.T) {
+	body := []byte(`{"error":{"type":"authentication_error","code":"invalid_api_key","message":"bad Bearer abc.def key ` + testAPIKey + `","param":null,"headers":{"Authorization":"Bearer xyz"}}}`)
+	out := metering.ExtractUpstreamError(body)
+	if len(out) == 0 || len(out) > 1024 {
+		t.Fatalf("out = %q (len %d)", out, len(out))
+	}
+	var m map[string]string
+	if err := json.Unmarshal(out, &m); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if m["type"] != "authentication_error" || m["code"] != "invalid_api_key" {
+		t.Fatalf("type/code = %v", m)
+	}
+	for k := range m {
+		if k != "type" && k != "code" && k != "message" {
+			t.Fatalf("key %q leaked", k)
+		}
+	}
+	if strings.Contains(m["message"], "abc.def") || strings.Contains(m["message"], testAPIKey) || strings.Contains(m["message"], "xyz") {
+		t.Fatalf("secret leaked: %q", m["message"])
+	}
+	if out := metering.ExtractUpstreamError([]byte(`{"error":"plain string"}`)); out != nil {
+		t.Fatalf("plain error string extracted: %s", out)
+	}
+	if out := metering.ExtractUpstreamError([]byte(`not json`)); out != nil {
+		t.Fatalf("invalid json extracted: %s", out)
+	}
+	if out := metering.ExtractUpstreamError(nil); out != nil {
+		t.Fatalf("nil extracted: %s", out)
+	}
+}
