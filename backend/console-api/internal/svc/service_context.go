@@ -29,9 +29,7 @@ type ServiceContext struct {
 
 func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceContext {
 	authSvc := auth.NewService(db, rds, clock.System{}, auth.Config{
-		SiteOrigin:            c.Auth.SiteOrigin,
 		SessionSecret:         c.Auth.SessionSecret,
-		CookieSecure:          c.Auth.CookieSecure,
 		IdleTTL:               c.Auth.IdleTTL,
 		AbsoluteTTL:           c.Auth.AbsoluteTTL,
 		LoginMaxFailures:      c.Auth.LoginMaxFailures,

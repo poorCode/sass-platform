@@ -9,6 +9,7 @@ import (
 	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/logic/session"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
@@ -17,7 +18,7 @@ func LogoutHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		l := session.NewLogoutLogic(r.Context(), svcCtx)
 		resp, err := l.Logout()
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			sessionauth.WriteCookies(w, r)
 			httpx.OkJsonCtx(r.Context(), w, resp)

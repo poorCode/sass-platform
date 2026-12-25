@@ -18,7 +18,7 @@ func AcceptInviteHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.AcceptInviteReq
 		if err := httpx.Parse(r, &req); err != nil {
-			httpx.ErrorCtx(r.Context(), w, apperror.ParseError(err))
+			apperror.Write(w, r, apperror.ParseError(err))
 			return
 		}
 		// An existing account must be logged in: carry the raw session cookie
@@ -30,7 +30,7 @@ func AcceptInviteHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		l := auth.NewAcceptInviteLogic(r.Context(), svcCtx)
 		resp, err := l.AcceptInvite(&req)
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			sessionauth.WriteCookies(w, r)
 			httpx.OkJsonCtx(r.Context(), w, resp)

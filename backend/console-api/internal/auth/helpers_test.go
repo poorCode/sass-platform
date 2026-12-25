@@ -17,15 +17,8 @@ func TestSessionCookieFor_AndWriteHelpers(t *testing.T) {
 	if c.Name != auth.SessionCookieName || c.Value != "tok" || c.MaxAge != 43200 || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 		t.Fatalf("SessionCookieFor = %+v", c)
 	}
-	rec := httptest.NewRecorder()
-	auth.WriteSessionCookie(rec, st, true)
-	if got := rec.Header().Get("Set-Cookie"); got == "" {
-		t.Fatal("WriteSessionCookie did not set a cookie header")
-	}
-	rec = httptest.NewRecorder()
-	auth.WriteClearSessionCookie(rec)
-	if got := rec.Header().Get("Set-Cookie"); got == "" {
-		t.Fatal("WriteClearSessionCookie did not set a cookie header")
+	if c := auth.ClearSessionCookie(false); c.Secure || c.MaxAge != -1 {
+		t.Fatalf("ClearSessionCookie(false) = %+v", c)
 	}
 }
 

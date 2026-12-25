@@ -10,40 +10,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"time"
 )
 
 // SessionCookieName is the console session cookie name. The __Host- prefix
 // requires Secure, Path=/ and no Domain attribute (host-only).
 const SessionCookieName = "__Host-session"
 
-// SessionCookie builds the session cookie for token. maxAge is the remaining
-// absolute lifetime in seconds (absoluteExpiresAt - now).
-func SessionCookie(token string, now, absoluteExpiresAt time.Time, secure bool) *http.Cookie {
-	maxAge := int(absoluteExpiresAt.Sub(now).Seconds())
-	if maxAge < 1 {
-		maxAge = 1
-	}
-	return &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    token,
-		Path:     "/",
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-	}
-}
-
 // ClearSessionCookie returns the cookie that removes the session cookie.
-func ClearSessionCookie() *http.Cookie {
+func ClearSessionCookie(secure bool) *http.Cookie {
 	return &http.Cookie{
 		Name:     SessionCookieName,
 		Value:    "",
 		Path:     "/",
 		MaxAge:   -1,
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	}
 }
@@ -55,24 +36,6 @@ func DeriveCSRF(secret, tokenHash string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(tokenHash))
 	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// WriteSessionCookie sets the session cookie for a freshly issued session.
-func WriteSessionCookie(w http.ResponseWriter, st *SessionToken, secure bool) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    st.Token,
-		Path:     "/",
-		MaxAge:   st.MaxAge,
-		HttpOnly: true,
-		Secure:   secure,
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-// WriteClearSessionCookie removes the session cookie from the browser.
-func WriteClearSessionCookie(w http.ResponseWriter) {
-	http.SetCookie(w, ClearSessionCookie())
 }
 
 // SessionCookieFor builds the session cookie for a freshly issued session

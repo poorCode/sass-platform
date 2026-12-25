@@ -2,12 +2,14 @@ package server_test
 
 import (
 	"bytes"
-	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +33,7 @@ type env struct {
 	t      *testing.T
 	base   string
 	client *http.Client
+	db     *sql.DB
 	orgID  string
 	email  string
 	pw     string
@@ -49,7 +52,7 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-func startServer(t *testing.T) (*env, string) {
+func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string) {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
 	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
@@ -96,6 +99,10 @@ func startServer(t *testing.T) (*env, string) {
 		},
 	}
 	c.DatabaseURL = dbtest.DatabaseURL()
+	for _, opt := range opts {
+		opt(&c, e)
+	}
+	e.db = db
 
 	srv := server.New(c, db, rds)
 	done := make(chan struct{})
@@ -193,12 +200,11 @@ func errorCode(t *testing.T, resp *http.Response) string {
 	return env.Error.Code
 }
 
-// runNonParallel runs a test serially (the go-zero server registry and proc
-// shutdown listeners are process-global).
+// The HTTP tests below run serially (no t.Parallel): the go-zero server
+// registry and proc shutdown listeners are process-global.
+
 func TestHTTP_LoginCreatesSessionCookieAndSessionEndpoint(t *testing.T) {
 	e, _ := startServer(t)
-	ctx := context.Background()
-	_ = ctx
 
 	// Wrong password: 401 invalid_credentials with envelope + request id.
 	resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": "wrong-password-123"}, nil, nil)
@@ -390,4 +396,156 @@ func TestHTTP_AcceptInviteNewAccountAndResetPassword(t *testing.T) {
 		t.Fatalf("forgot-password status = %d, want 404", r.StatusCode)
 	}
 	_ = r.Body.Close()
+}
+
+// T-AUTH-08 over HTTP: after the failure limit, login returns 429
+// too_many_attempts with a Retry-After header on the wire (the go-zero error
+// handler alone cannot set headers — the handler writes the envelope itself).
+func TestHTTP_LoginFailureCounter429WithRetryAfterHeader(t *testing.T) {
+	e, _ := startServer(t, func(c *config.Config, _ *env) {
+		c.Auth.LoginMaxFailures = 2
+	})
+	ip := "198.51.100.77"
+
+	for i := 0; i < 2; i++ {
+		resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": "wrong-password-123"}, nil, map[string]string{"X-Forwarded-For": ip})
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i, resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": e.pw}, nil, map[string]string{"X-Forwarded-For": ip})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("3rd attempt status = %d, want 429", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Retry-After"); got == "" || got == "0" {
+		t.Fatalf("Retry-After = %q, want a positive number of seconds", got)
+	}
+	if code := errorCode(t, resp); code != "too_many_attempts" {
+		t.Fatalf("code = %q, want too_many_attempts", code)
+	}
+}
+
+// T-ISO-03: org_id is derived only from the session; a request-supplied
+// org_id (query or body) never changes the acting org.
+func TestHTTP_OrgIDDerivedOnlyFromSession(t *testing.T) {
+	e, _ := startServer(t)
+	otherOrg := "org_01HTTPTESTORG0000000000999"
+	if _, err := e.db.Exec(`INSERT INTO organizations (id, name, status) VALUES ($1, 'Other', 'active')`, otherOrg); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{
+		"email": e.email, "password": e.pw, "org_id": otherOrg,
+	}, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+	var login struct {
+		CurrentOrgID string `json:"current_org_id"`
+	}
+	decodeJSON(t, resp, &login)
+	// The body-supplied org_id is ignored.
+	if login.CurrentOrgID != e.orgID {
+		t.Fatalf("login current_org_id = %q, want session-derived %q", login.CurrentOrgID, e.orgID)
+	}
+	cookies := resp.Cookies()
+
+	// GET /session?org_id=... still reports the session's org.
+	resp = e.do(http.MethodGet, "/console/api/session?org_id="+otherOrg, nil, cookies, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("session status = %d", resp.StatusCode)
+	}
+	var sess struct {
+		CurrentOrg struct {
+			ID string `json:"id"`
+		} `json:"current_org"`
+	}
+	decodeJSON(t, resp, &sess)
+	if sess.CurrentOrg.ID != e.orgID {
+		t.Fatalf("session current_org = %q, want session-derived %q", sess.CurrentOrg.ID, e.orgID)
+	}
+}
+
+// Suspended org: login is rejected (T-OPS-07 / ops-console §4.2), and an
+// existing session is limited to logout + GET /session with 403
+// organization_suspended for everything else (console-api §7).
+func TestHTTP_SuspendedOrg(t *testing.T) {
+	e, _ := startServer(t)
+
+	// Create a session first (org active).
+	resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": e.pw}, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login status = %d", resp.StatusCode)
+	}
+	var login struct {
+		CSRFToken string `json:"csrf_token"`
+	}
+	decodeJSON(t, resp, &login)
+	cookies := resp.Cookies()
+
+	// Suspend the org. New logins are rejected with invalid_credentials.
+	if _, err := e.db.Exec(`UPDATE organizations SET status = 'suspended' WHERE id = $1`, e.orgID); err != nil {
+		t.Fatal(err)
+	}
+	resp = e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": e.pw}, nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("login on suspended org status = %d, want 401", resp.StatusCode)
+	}
+	if code := errorCode(t, resp); code != "invalid_credentials" {
+		t.Fatalf("login on suspended org code = %q", code)
+	}
+
+	// Existing session: GET /session still works.
+	resp = e.do(http.MethodGet, "/console/api/session", nil, cookies, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("session on suspended org status = %d, want 200", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Any other endpoint: 403 organization_suspended.
+	resp = e.do(http.MethodPost, "/console/api/session/org", map[string]string{"org_id": e.orgID}, cookies, map[string]string{"X-CSRF-Token": login.CSRFToken})
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("switch org on suspended org status = %d, want 403", resp.StatusCode)
+	}
+	if code := errorCode(t, resp); code != "organization_suspended" {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
+
+// T-AUTH-05 golden 401 envelope: the runtime 401 body matches the golden
+// fixture (with the dynamic request_id normalised).
+func TestHTTP_Golden401EnvelopeMatchesFixture(t *testing.T) {
+	e, _ := startServer(t)
+
+	resp := e.do(http.MethodGet, "/console/api/session", nil, nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+	var live map[string]any
+	decodeJSON(t, resp, &live)
+
+	golden, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", "console", "error_envelope_401_unauthenticated.json"))
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	var want map[string]any
+	if err := json.Unmarshal(golden, &want); err != nil {
+		t.Fatal(err)
+	}
+	// Normalise volatile fields: request_id is per request.
+	liveErr := live["error"].(map[string]any)
+	wantErr := want["error"].(map[string]any)
+	if liveErr["request_id"] == "" {
+		t.Error("live request_id is empty")
+	}
+	for _, k := range []string{"message", "type", "param", "code"} {
+		if liveErr[k] != wantErr[k] {
+			t.Errorf("error.%s = %v, want golden %v", k, liveErr[k], wantErr[k])
+		}
+	}
+	// The envelope carries the same key set as the golden fixture.
+	if len(liveErr) != len(wantErr) {
+		t.Errorf("error keys = %v, want same as golden %v", liveErr, wantErr)
+	}
 }

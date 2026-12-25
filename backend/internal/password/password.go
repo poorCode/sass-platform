@@ -71,12 +71,31 @@ var weakPasswords = map[string]bool{
 	"passw0rd1234":        true,
 	"passw0rd12345":       true,
 	"correcthorsebattery": true,
+	"qwertyuiop":          true,
+	"1q2w3e4r5t6y":        true,
+	"1qaz2wsx3edc":        true,
+	"zaq12wsx":            true,
+	"q1w2e3r4t5y6":        true,
+	"asdfghjkl123":        true,
+	"letmein123":          true,
+	"welcome123":          true,
+	"admin123":            true,
+	"root123456":          true,
+	"passw0rd":            true,
+	"iloveyou123":         true,
+	"monkey123456":        true,
+	"dragon123456":        true,
+	"football1234":        true,
+	"baseball1234":        true,
+	"superman1234":        true,
+	"trustno1":            true,
+	"sunshine1234":        true,
 }
 
 // ErrInvalidHash is returned by Verify for a malformed PHC string.
 var ErrInvalidHash = errors.New("password: invalid hash encoding")
 
-// ErrMismatchedPassword is the policy failure for a mismatched password.
+// PolicyError is a password-policy failure (too short, weak, contains email).
 type PolicyError struct{ Reason string }
 
 func (e *PolicyError) Error() string { return e.Reason }

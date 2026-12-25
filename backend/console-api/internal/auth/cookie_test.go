@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 )
@@ -17,10 +16,9 @@ import (
 func TestSessionCookie_MatchesGoldenAttributes(t *testing.T) {
 	t.Parallel()
 	rec := &goldenCookie{}
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := auth.SessionCookie("SESSION_TOKEN", now, now.Add(12*time.Hour), true)
-	// Set-Cookie string must match the golden fixture byte-for-byte (with a
-	// fixed clock the Max-Age is deterministic: absolute expiry - now).
+	st := &auth.SessionToken{Token: "SESSION_TOKEN", MaxAge: 43200}
+	c := auth.SessionCookieFor(st, true)
+	// Set-Cookie string must match the golden fixture byte-for-byte.
 	rec.SetCookie(c)
 	golden, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", "console", "set_cookie_session.txt"))
 	if err != nil {
@@ -37,7 +35,7 @@ func TestSessionCookie_MatchesGoldenAttributes(t *testing.T) {
 func TestClearSessionCookie_MatchesGolden(t *testing.T) {
 	t.Parallel()
 	rec := &goldenCookie{}
-	rec.SetCookie(auth.ClearSessionCookie())
+	rec.SetCookie(auth.ClearSessionCookie(true))
 	golden, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "golden", "console", "set_cookie_clear.txt"))
 	if err != nil {
 		t.Fatalf("read golden: %v", err)
@@ -45,7 +43,7 @@ func TestClearSessionCookie_MatchesGolden(t *testing.T) {
 	if got, want := rec.header, strings.TrimSpace(string(golden)); got != want {
 		t.Fatalf("clear Set-Cookie = %q, want golden %q", got, want)
 	}
-	c := auth.ClearSessionCookie()
+	c := auth.ClearSessionCookie(true)
 	if c.MaxAge != -1 {
 		t.Fatalf("clear cookie MaxAge = %d, want -1", c.MaxAge)
 	}

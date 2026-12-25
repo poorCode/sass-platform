@@ -66,9 +66,9 @@ func messageFor(fe validator.FieldError) string {
 	case "gte":
 		return fe.Field() + " must be greater than or equal to " + fe.Param()
 	case "min":
-		return fe.Field() + " must be at least " + fe.Param() + " characters"
+		return fe.Field() + " must be at least " + fe.Param()
 	case "max":
-		return fe.Field() + " must be at most " + fe.Param() + " characters"
+		return fe.Field() + " must be at most " + fe.Param()
 	default:
 		return fe.Field() + " is invalid"
 	}

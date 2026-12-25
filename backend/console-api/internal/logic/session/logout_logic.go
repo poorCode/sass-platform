@@ -38,6 +38,6 @@ func (l *LogoutLogic) Logout() (resp *types.StatusResp, err error) {
 	if err := l.svcCtx.Auth.Logout(l.ctx, sessionauth.RawSessionCookieFromContext(l.ctx), sess); err != nil {
 		return nil, err
 	}
-	sessionauth.CookieJarFromContext(l.ctx).Add(sessionauth.ClearSessionCookie())
+	sessionauth.CookieJarFromContext(l.ctx).Add(sessionauth.ClearSessionCookie(l.svcCtx.Config.Auth.CookieSecure))
 	return &types.StatusResp{Status: "ok"}, nil
 }

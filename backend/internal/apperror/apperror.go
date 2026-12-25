@@ -215,10 +215,9 @@ func ParseError(err error) *Error {
 	msg := err.Error()
 	// go-zero mapping errors look like:
 	//   field "password" is not set
-	//   type mismatch for field "email", expect "string", actual "number"
 	//   field "name" is not fully set
+	//   type mismatch for field "email", expect "string", actual "number"
 	const fieldPrefix = `field "`
-	const typePrefix = `type mismatch for field "`
 	if i := strings.Index(msg, fieldPrefix); i >= 0 {
 		rest := msg[i+len(fieldPrefix):]
 		if j := strings.IndexByte(rest, '"'); j > 0 {
@@ -230,13 +229,6 @@ func ParseError(err error) *Error {
 				return ValidationFailed(field, field+" is required")
 			}
 			return ValidationFailed(field, field+" is invalid")
-		}
-	}
-	if i := strings.Index(msg, typePrefix); i >= 0 {
-		rest := msg[i+len(typePrefix):]
-		if j := strings.IndexByte(rest, '"'); j > 0 {
-			field := rest[:j]
-			return ValidationFailed(field, field+" has an invalid type")
 		}
 	}
 	return InvalidRequest("The request body is malformed.")

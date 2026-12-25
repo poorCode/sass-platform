@@ -5,7 +5,6 @@ package session
 
 import (
 	"context"
-	"time"
 
 	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
@@ -36,15 +35,10 @@ func (l *SessionLogic) Session() (resp *types.SessionResp, err error) {
 	if err != nil {
 		return nil, err
 	}
-	orgs := make([]types.OrgSummary, len(view.Orgs))
-	for i, o := range view.Orgs {
-		orgs[i] = types.OrgSummary{ID: o.ID, Name: o.Name, Role: o.Role}
+	cur := &sessionauth.Session{
+		UserID: view.User.ID, Email: view.User.Email, UserStatus: view.User.Status,
+		CurrentOrgID: view.CurrentOrg.ID, OrgName: view.CurrentOrg.Name, OrgStatus: view.CurrentOrg.Status,
+		OrgCreatedAt: view.CurrentOrg.CreatedAt, Role: view.Role,
 	}
-	return &types.SessionResp{
-		User:       types.UserItem{ID: view.User.ID, Email: view.User.Email, Status: view.User.Status},
-		CurrentOrg: types.OrgItem{ID: view.CurrentOrg.ID, Name: view.CurrentOrg.Name, Status: view.CurrentOrg.Status, CreatedAt: view.CurrentOrg.CreatedAt.UTC().Format(time.RFC3339)},
-		Role:       view.Role,
-		CSRFToken:  view.CSRFToken,
-		Orgs:       orgs,
-	}, nil
+	return sessionRespFromView(cur, view.CSRFToken, view.Orgs), nil
 }

@@ -20,12 +20,11 @@ import (
 
 const testSecret = "test-session-secret"
 
+// newTestRedis connects to the shared test Redis. Tests isolate their keys by
+// using a unique email/IP suffix per fixture (see seedIdentity).
 func newTestRedis(t *testing.T) *redis.Redis {
 	t.Helper()
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
-	// Use a unique key prefix per test by flushing only the keys this test
-	// uses; the suite shares the Redis instance with other packages.
-	return rds
+	return redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
 }
 
 type fixture struct {
@@ -62,8 +61,6 @@ func seedIdentity(t *testing.T) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stmts := []string{}
-	_ = stmts
 	mustExec := func(q string, args ...any) {
 		if _, err := db.Exec(q, args...); err != nil {
 			t.Fatalf("seed %q: %v", q, err)
@@ -591,12 +588,25 @@ func TestAuthenticate_DisabledUserAndSuspendedOrgAndRemovedMembership(t *testing
 	if _, err := f.db.Exec(`UPDATE users SET status = 'active' WHERE user_id = $1`, f.user); err != nil {
 		t.Fatal(err)
 	}
-	// Removed membership: rejected automatically.
+	// Current-org membership removed: the session is forced to another active
+	// membership when one exists (console-identity §4) — the user has an active
+	// membership in org2 (role viewer).
 	if _, err := f.db.Exec(`UPDATE memberships SET status = 'removed' WHERE mem_id = 'mem_1'`); err != nil {
 		t.Fatal(err)
 	}
+	got, err = f.svc.Authenticate(ctx, s.Token)
+	if err != nil {
+		t.Fatalf("forced switch to remaining org: %v", err)
+	}
+	if got.CurrentOrgID != f.org2 || got.Role != "viewer" {
+		t.Fatalf("forced switch session = org %q role %q, want org2/viewer", got.CurrentOrgID, got.Role)
+	}
+	// With no active membership left, the session is invalidated.
+	if _, err := f.db.Exec(`UPDATE memberships SET status = 'removed' WHERE mem_id = 'mem_2'`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.svc.Authenticate(ctx, s.Token); err == nil {
-		t.Fatal("session accepted with removed membership")
+		t.Fatal("session accepted with no active membership")
 	}
 }
 
@@ -628,7 +638,7 @@ func TestLogin_NoOrgsUserCannotLogin(t *testing.T) {
 	}
 }
 
-func TestLogin_PointerNotSharedAndLoginFailedAudit(t *testing.T) {
+func TestLogin_FailedAttemptWritesLoginFailedAudit(t *testing.T) {
 	t.Parallel()
 	f := seedIdentity(t)
 	ctx := context.Background()
