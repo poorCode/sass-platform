@@ -322,3 +322,58 @@ func TestParseError_PassesThroughAppError(t *testing.T) {
 		t.Fatalf("ParseError(appError) = %p, want same pointer %p", got, in)
 	}
 }
+
+func TestWrite_SetsExtraHeaders(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	r = r.WithContext(reqid.WithContext(r.Context(), "req_hdr"))
+	e := apperror.NewV1("rate_limit_exceeded", "Rate limit exceeded: requests per minute limit is 600")
+	e.RetryAfter = 12
+	e.Headers = map[string]string{
+		"x-ratelimit-limit-requests":     "600",
+		"x-ratelimit-remaining-requests": "0",
+		"x-ratelimit-reset-requests":     "12s",
+		"retry-after-ms":                 "12345",
+		"x-should-retry":                 "true",
+	}
+	apperror.Write(rec, r, e)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	want := map[string]string{
+		"Retry-After":                    "12",
+		"x-ratelimit-limit-requests":     "600",
+		"x-ratelimit-remaining-requests": "0",
+		"x-ratelimit-reset-requests":     "12s",
+		"retry-after-ms":                 "12345",
+		"x-should-retry":                 "true",
+	}
+	for k, v := range want {
+		if got := rec.Header().Get(k); got != v {
+			t.Errorf("header %s = %q, want %q", k, got, v)
+		}
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+}
+
+func TestWrite_ErrorHeadersCannotOverrideContentTypeOrRetryAfter(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	e := apperror.NewV1("rate_limit_exceeded", "slow")
+	e.RetryAfter = 3
+	e.Headers = map[string]string{
+		"Content-Type": "text/plain",
+		"Retry-After":  "999",
+	}
+	apperror.Write(rec, r, e)
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want application/json; charset=utf-8", got)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "3" {
+		t.Errorf("Retry-After = %q, want 3 (from Error.RetryAfter)", got)
+	}
+}

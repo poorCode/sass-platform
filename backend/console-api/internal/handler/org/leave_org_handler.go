@@ -8,6 +8,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/logic/org"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/zeromicro/go-zero/rest/httpx"
 )
 
@@ -16,7 +17,7 @@ func LeaveOrgHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 		l := org.NewLeaveOrgLogic(r.Context(), svcCtx)
 		resp, err := l.LeaveOrg()
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}

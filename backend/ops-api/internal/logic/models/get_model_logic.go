@@ -6,6 +6,7 @@ package models
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +27,12 @@ func NewGetModelLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GetModel
 	}
 }
 
+// GetModel returns a model with all price versions ascending.
 func (l *GetModelLogic) GetModel(req *types.ModelIDReq) (resp *types.ModelItem, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	m, err := l.svcCtx.Ops.GetModel(l.ctx, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	item := view.ModelItem(*m)
+	return &item, nil
 }

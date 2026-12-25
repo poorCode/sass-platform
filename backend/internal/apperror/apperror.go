@@ -39,6 +39,11 @@ type Error struct {
 	// RetryAfter is the Retry-After header value in seconds (0 = no header),
 	// currently used for 429 too_many_attempts (docs/api/console-api.md §5).
 	RetryAfter int
+	// Headers are additional response headers attached to the error (e.g. the
+	// /v1 x-ratelimit-*, retry-after-ms and x-should-retry headers of a 429;
+	// docs/api/v1-contract.md §6). They are written by Write; the Retry-After
+	// header always comes from RetryAfter and Content-Type is never overridden.
+	Headers map[string]string
 }
 
 // Error implements the error interface.
@@ -186,14 +191,23 @@ func TooManyAttemptsWithRetry(seconds int) *Error {
 }
 
 // Write writes err to w in the unified envelope using Handler's mapping and
-// sets any error-carried headers (Retry-After). It is for middleware that runs
-// outside go-zero's httpx error path and for handlers that need
-// error-carried headers (httpx's error handler signature cannot set headers).
+// sets any error-carried headers (Retry-After and Headers). It is for
+// middleware that runs outside go-zero's httpx error path and for handlers
+// that need error-carried headers (httpx's error handler signature cannot set
+// headers).
 func Write(w http.ResponseWriter, r *http.Request, err error) {
 	status, body := Handler(r.Context(), err)
 	var appErr *Error
-	if errors.As(err, &appErr) && appErr != nil && appErr.RetryAfter > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(appErr.RetryAfter))
+	if errors.As(err, &appErr) && appErr != nil {
+		for k, v := range appErr.Headers {
+			if strings.EqualFold(k, "Content-Type") || strings.EqualFold(k, "Retry-After") {
+				continue
+			}
+			w.Header().Set(k, v)
+		}
+		if appErr.RetryAfter > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(appErr.RetryAfter))
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)

@@ -6,6 +6,9 @@ package quotas
 import (
 	"context"
 
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/view"
+	"github.com/poorCode/sass-platform/backend/ops-api/internal/ops"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
 
@@ -26,8 +29,24 @@ func NewPatchProjectQuotaLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
+// PatchProjectQuota updates a project's quota under optimistic locking, then
+// invalidates the quota cache and bumps catalog:version.
 func (l *PatchProjectQuotaLogic) PatchProjectQuota(req *types.PatchQuotaReq) (resp *types.QuotaResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	actor, err := logic.ActorFromContext(l.ctx)
+	if err != nil {
+		return nil, err
+	}
+	q, err := l.svcCtx.Ops.PatchProjectQuota(l.ctx, actor, ops.PatchQuotaInput{
+		ProjectID:         req.ID,
+		RPM:               req.RPM,
+		TPM:               req.TPM,
+		Concurrency:       req.Concurrency,
+		MonthlyTokenQuota: req.MonthlyTokenQuota,
+		ProjectVersion:    req.ProjectVersion,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := view.QuotaResp(*q)
+	return &out, nil
 }

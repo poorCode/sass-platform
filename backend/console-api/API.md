@@ -68,8 +68,45 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
-> is implemented in IMP-05..IMP-08; each logic file currently returns a
-> `todo` stub.
+> is implemented in IMP-05..IMP-08 (IMP-05 auth/session, IMP-06 org/members/
+> invitations, IMP-07 projects/API keys + Idempotency-Key). The remaining
+> groups (quota, usage, callrecords, models, audit) are stubs until IMP-08.
+
+## Projects and API keys (IMP-07)
+
+- Status codes: reads 200, creates 201 (`POST /projects`, `POST
+  /projects/:id/keys`, `POST /keys/:id/rotate`, `POST /invitations`); other
+  writes return the updated resource with 200; `DELETE /keys/:id` and `DELETE
+  /projects/:id` return 200 `{"status":"ok"}`.
+- Project names are unique among non-deleted projects of the org (`409
+  conflict`); archived projects are read-only — every write (rename, key
+  write, delete, archive again) is `409 project_archived` until unarchived.
+  `DELETE /projects/:id` requires the caller's current `password` (`400
+  validation_failed` when missing, `401 invalid_credentials` when wrong),
+  soft-deletes the project and its keys and revokes active/disabled keys.
+- Key lifecycle: `sk-` + 43 base62 (only SHA-256 + `last4` stored; plaintext
+  returned once on create/rotate); `active ↔ disabled`; `revoked` terminal
+  (`409 invalid_state_transition` on disable/enable/rotate/rename of a revoked
+  key); optional `expires_at` must be in the future and at most 1 year
+  (`400 validation_failed` param `expires_at`); at most 20 non-revoked keys
+  per project (`409 conflict`); rotate atomically creates the replacement key
+  (inheriting name and `expires_at`) and revokes the old one.
+- `GET /keys/:id/events` requires Owner/Admin (`AuditRead`) and returns the
+  `api_key` audit rows for that key, newest first, cursor-paginated.
+- `Idempotency-Key` (optional, ≤128 chars; >128 `400 validation_failed` param
+  `Idempotency-Key`) on `POST /projects`, `POST /projects/:id/keys`, `POST
+  /keys/:id/rotate`, `POST /invitations` (and IMP-08's `POST /usage/exports`):
+  Redis record scoped to `(org_id, endpoint + path, key)` + body SHA-256,
+  TTL 24h; same key + same body replays the stored response (including the
+  one-time secret); same key + different body is `409 idempotency_conflict`;
+  error responses (≥400) are not cached.
+- Gateway auth cache: every key create/disable/enable/rotate/revoke and every
+  project archive/unarchive/delete deletes `apikey:auth:<sha256>` entries
+  (`internal/apikey`) so the gateway sees state changes immediately.
+- Audit: `project.created|renamed|archived|unarchived|deleted` and
+  `api_key.created|rotated|renamed|disabled|enabled|revoked` with the
+  before/after whitelist (`name`/`status`/`last4`/`expires_at`, never the
+  plaintext), written in the same transaction as the change.
 
 ## Configuration
 
@@ -105,15 +142,30 @@ go run . -f etc/console-api.yaml
 
 Middleware: `RequestID` (all responses carry `x-request-id`), `CookieJar`,
 `SecurityHeaders` and `RequireJSON` are global; `AuthMiddleware` +
-`CSRFMiddleware` are attached by the generated `routes.go` to every group
-except the public `auth` group (login / accept-invite / forgot-password /
-reset-password / client-errors) and the health probes. `GET /session`,
-`POST /auth/logout` remain reachable while the current org is suspended
-(403 `organization_suspended` for everything else).
+`CSRFMiddleware` + `RBACMiddleware` are attached by the generated `routes.go`
+to every protected group (`session`, `org`, `projects`, `keys`, `quota`,
+`usage`, `callrecords`, `models`, `audit`); the public `auth` group (login /
+accept-invite / forgot-password / reset-password / client-errors) and the
+health probes have no auth/CSRF/RBAC. `GET /session`, `POST /auth/logout`
+remain reachable while the current org is suspended (403
+`organization_suspended` for everything else).
+
+`RBACMiddleware` (`internal/middleware/rbac_middleware.go`) maps each
+protected route to a permission family from `docs/api/console-api.md` §3
+(`internal/rbac`: `Read`, `APIKeyWrite`, `ProjectManage`, `MemberManage`,
+`OrgManage`, `OwnerManage`, `AuditRead`, `SelfManage`) and re-reads the
+caller's live membership role from the database on every request — so role
+changes and removals take effect immediately (T-ISO-04). Unauthorized roles
+get 403 `forbidden`; unknown routes fail closed (500 `internal_error`).
 
 IMP-05 implements the auth/session endpoints (`internal/auth` service,
-`internal/middleware`, `internal/handler/auth`, `internal/handler/session`);
-the other groups remain generated stubs until IMP-06..08.
+`internal/middleware`, `internal/handler/auth`, `internal/handler/session`).
+IMP-06 implements the org / members / invitations group (`internal/org`
+service, `internal/rbac` matrix, `internal/logic/org`, `internal/handler/org`):
+`GET/PATCH /org`, `GET /members`, `PATCH/DELETE /members/:id`,
+`POST /members/leave`, `GET/POST /invitations`,
+`POST /invitations/:id/resend` (≤3), `DELETE /invitations/:id`. The other
+groups remain generated stubs until IMP-07..08.
 
 ## Regenerate
 

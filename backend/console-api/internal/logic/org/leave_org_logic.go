@@ -6,8 +6,11 @@ package org
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
+	"github.com/poorCode/sass-platform/backend/internal/httpmw"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -26,8 +29,14 @@ func NewLeaveOrgLogic(ctx context.Context, svcCtx *svc.ServiceContext) *LeaveOrg
 	}
 }
 
+// LeaveOrg leaves the session's current org; the last active Owner is
+// rejected with 409 last_owner.
 func (l *LeaveOrgLogic) LeaveOrg() (resp *types.StatusResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	info := httpmw.ClientInfoFromContext(l.ctx)
+	if err := l.svcCtx.Org.LeaveOrg(l.ctx, sessionauth.SessionFromContext(l.ctx), org.LeaveOrgInput{
+		IP: info.IP, UserAgent: info.UserAgent,
+	}); err != nil {
+		return nil, err
+	}
+	return &types.StatusResp{Status: "ok"}, nil
 }

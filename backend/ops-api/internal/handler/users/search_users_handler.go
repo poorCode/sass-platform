@@ -6,6 +6,7 @@ package users
 import (
 	"net/http"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/users"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
@@ -16,14 +17,14 @@ func SearchUsersHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.UserSearchQuery
 		if err := httpx.Parse(r, &req); err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, apperror.ParseError(err))
 			return
 		}
 
 		l := users.NewSearchUsersLogic(r.Context(), svcCtx)
 		resp, err := l.SearchUsers(&req)
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}

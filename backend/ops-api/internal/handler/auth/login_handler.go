@@ -6,6 +6,8 @@ package auth
 import (
 	"net/http"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	opsauth "github.com/poorCode/sass-platform/backend/ops-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/auth"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
@@ -16,15 +18,16 @@ func LoginHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.LoginReq
 		if err := httpx.Parse(r, &req); err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, apperror.ParseError(err))
 			return
 		}
 
 		l := auth.NewLoginLogic(r.Context(), svcCtx)
 		resp, err := l.Login(&req)
 		if err != nil {
-			httpx.ErrorCtx(r.Context(), w, err)
+			apperror.Write(w, r, err)
 		} else {
+			opsauth.WriteCookies(w, r)
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}
 	}
