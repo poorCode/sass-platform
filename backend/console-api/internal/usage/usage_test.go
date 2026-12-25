@@ -35,7 +35,15 @@ func (f *fixture) dbH() *sql.DB { return f.db }
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	now := time.Now().UTC().Truncate(time.Second)
+	// A fixed mid-month 12:30 UTC "now" keeps the hour buckets deterministic
+	// (11:00 holds two calls, 12:00 holds one) while staying inside the
+	// current month's call_records partition.
+	realNow := time.Now().UTC()
+	day := realNow.Day()
+	if day < 2 {
+		day = 2
+	}
+	now := time.Date(realNow.Year(), realNow.Month(), day, 12, 30, 0, 0, time.UTC)
 	dir := t.TempDir()
 	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportDir: dir})
 	for _, q := range []struct {
@@ -82,6 +90,7 @@ func newFixture(t *testing.T) *fixture {
 		}
 	}
 	// Call records for /usage/summary (within last 2h): 3 calls, one error, latencies 100/200/300.
+	// Two calls in the 11:00 bucket, one 5xx call in the 12:00 bucket.
 	calls := []struct {
 		reqID  string
 		status int
@@ -92,7 +101,7 @@ func newFixture(t *testing.T) *fixture {
 	}{
 		{"req_1", 200, nil, 100, []byte(`{"total_tokens":10}`), now.Add(-90 * time.Minute)},
 		{"req_2", 200, nil, 200, []byte(`{"total_tokens":20}`), now.Add(-60 * time.Minute)},
-		{"req_3", 500, "upstream_error", 300, nil, now.Add(-30 * time.Minute)},
+		{"req_3", 500, "upstream_error", 300, nil, now.Add(-10 * time.Minute)},
 	}
 	for _, c := range calls {
 		if _, err := db.Exec(`INSERT INTO call_records (request_id, org_id, project_id, api_key_id, endpoint, http_status, error_code, latency_ms, metered, token_snapshot, recorded_at)
@@ -208,8 +217,9 @@ func TestGetSummary_KPIsAndSeries(t *testing.T) {
 	if diff := sum.ErrorRate - 1.0/3.0; diff > 1e-9 || diff < -1e-9 {
 		t.Fatalf("error_rate = %v, want 1/3", sum.ErrorRate)
 	}
-	// Two hour buckets: the two 2xx calls in one hour and the 5xx call in the next.
-	if len(sum.Series) != 2 || sum.Series[1].Requests != 2 || sum.Series[1].TotalTokens != 20 || sum.Series[1].ErrorRate != 0.5 || sum.Series[0].ErrorRate != 0 {
+	// Two hour buckets: the two 2xx calls in the previous hour and the 5xx
+	// call in the current hour.
+	if len(sum.Series) != 2 || sum.Series[0].Requests != 2 || sum.Series[0].TotalTokens != 30 || sum.Series[0].ErrorRate != 0 || sum.Series[1].Requests != 1 || sum.Series[1].ErrorRate != 1 {
 		t.Fatalf("series = %+v", sum.Series)
 	}
 	// 7d uses hour buckets too.
