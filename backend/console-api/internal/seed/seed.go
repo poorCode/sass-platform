@@ -377,6 +377,11 @@ func EnsureDatabase(ctx context.Context, dsn string) (bool, error) {
 		return false, nil
 	}
 	if _, err := admin.ExecContext(ctx, `CREATE DATABASE "`+name+`"`); err != nil {
+		// Another concurrent run may have created it between the check and
+		// the CREATE (SQLSTATE 42P04 duplicate_database); treat as existing.
+		if strings.Contains(err.Error(), "already exists") {
+			return false, nil
+		}
 		return false, fmt.Errorf("seed: create database %s: %w", name, err)
 	}
 	return true, nil
