@@ -8,6 +8,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -26,8 +27,10 @@ func NewForgotPasswordLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Fo
 	}
 }
 
-func (l *ForgotPasswordLogic) ForgotPassword(req *types.ForgotPasswordReq) (resp *types.StatusResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+// ForgotPassword is reserved and disabled in v1: self-service password reset
+// is not offered (platform ops generate one-time reset links via /ops;
+// docs/architecture/console-identity.md §7). It responds 404 not_found so the
+// endpoint exists in the contract without enabling a flow.
+func (l *ForgotPasswordLogic) ForgotPassword(_ *types.ForgotPasswordReq) (resp *types.StatusResp, err error) {
+	return nil, apperror.NotFound()
 }

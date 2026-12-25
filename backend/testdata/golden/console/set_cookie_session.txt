@@ -1,0 +1,1 @@
+__Host-session=SESSION_TOKEN; Path=/; Max-Age=43200; HttpOnly; Secure; SameSite=Lax

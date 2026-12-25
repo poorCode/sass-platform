@@ -1,0 +1,1 @@
+__Host-session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax

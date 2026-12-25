@@ -502,6 +502,8 @@ service console-api {
 // ---------------------------------------------------------------------------
 // Routes
 // ---------------------------------------------------------------------------
+// Public auth endpoints: no session required, no CSRF check (the CSRF
+// middleware is not attached to this group; docs/api/console-api.md §1).
 @server (
 	group:  auth
 	prefix: /console/api
@@ -510,14 +512,8 @@ service console-api {
 	@handler Login
 	post /auth/login (LoginReq) returns (LoginResp)
 
-	@handler Logout
-	post /auth/logout returns (StatusResp)
-
 	@handler AcceptInvite
 	post /auth/accept-invite (AcceptInviteReq) returns (SessionResp)
-
-	@handler ChangePassword
-	post /auth/change-password (ChangePasswordReq) returns (StatusResp)
 
 	@handler ForgotPassword
 	post /auth/forgot-password (ForgotPasswordReq) returns (StatusResp)
@@ -525,19 +521,35 @@ service console-api {
 	@handler ResetPassword
 	post /auth/reset-password (ResetPasswordReq) returns (StatusResp)
 
+	@handler ClientErrors
+	post /client-errors (ClientErrorReq) returns (StatusResp)
+}
+
+// Session-required endpoints: AuthMiddleware validates the session cookie;
+// CSRFMiddleware enforces X-CSRF-Token + Origin/Referer on writes.
+@server (
+	group:      session
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service console-api {
+	@handler Logout
+	post /auth/logout returns (StatusResp)
+
+	@handler ChangePassword
+	post /auth/change-password (ChangePasswordReq) returns (StatusResp)
+
 	@handler Session
 	get /session returns (SessionResp)
 
 	@handler SwitchOrg
 	post /session/org (SwitchOrgReq) returns (SwitchOrgResp)
-
-	@handler ClientErrors
-	post /client-errors (ClientErrorReq) returns (StatusResp)
 }
 
 @server (
-	group:  org
-	prefix: /console/api
+	group:      org
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler GetOrg
@@ -572,8 +584,9 @@ service console-api {
 }
 
 @server (
-	group:  projects
-	prefix: /console/api
+	group:      projects
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler ListProjects
@@ -599,8 +612,9 @@ service console-api {
 }
 
 @server (
-	group:  keys
-	prefix: /console/api
+	group:      keys
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler ListKeys
@@ -629,8 +643,9 @@ service console-api {
 }
 
 @server (
-	group:  quota
-	prefix: /console/api
+	group:      quota
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler GetQuota
@@ -638,8 +653,9 @@ service console-api {
 }
 
 @server (
-	group:  usage
-	prefix: /console/api
+	group:      usage
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler GetUsage
@@ -656,8 +672,9 @@ service console-api {
 }
 
 @server (
-	group:  callrecords
-	prefix: /console/api
+	group:      callrecords
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler ListCallRecords
@@ -668,8 +685,9 @@ service console-api {
 }
 
 @server (
-	group:  models
-	prefix: /console/api
+	group:      models
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler ListModels
@@ -677,8 +695,9 @@ service console-api {
 }
 
 @server (
-	group:  audit
-	prefix: /console/api
+	group:      audit
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware
 )
 service console-api {
 	@handler ListAuditEvents

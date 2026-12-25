@@ -2,6 +2,13 @@ Name: console-api
 Host: 0.0.0.0
 Port: 8081
 Mode: pro
+DatabaseURL: "${DATABASE_URL}"
+Redis:
+  Host: "${REDIS_ADDR}"
+  Type: node
+Auth:
+  SiteOrigin: "${SITE_ORIGIN}"
+  SessionSecret: "${SESSION_SECRET}"
 Log:
   Mode: console
   Level: info

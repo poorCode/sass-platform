@@ -16,6 +16,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/poorCode/sass-platform/backend/internal/redact"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
@@ -34,6 +36,9 @@ type Error struct {
 	Message string
 	// Param optionally names the offending request field.
 	Param *string
+	// RetryAfter is the Retry-After header value in seconds (0 = no header),
+	// currently used for 429 too_many_attempts (docs/api/console-api.md §5).
+	RetryAfter int
 }
 
 // Error implements the error interface.
@@ -169,14 +174,72 @@ func Conflict(message string) *Error { return New("conflict", message) }
 // TooManyAttempts returns a 429 too_many_attempts error.
 func TooManyAttempts() *Error { return New("too_many_attempts", "") }
 
-// Write writes err to w in the unified envelope using Handler's mapping. It is
-// for middleware that runs outside go-zero's httpx error path (or before the
-// handler registers SetErrorHandlerCtx).
+// TooManyAttemptsWithRetry returns a 429 too_many_attempts error carrying the
+// Retry-After header value (seconds, minimum 1).
+func TooManyAttemptsWithRetry(seconds int) *Error {
+	if seconds < 1 {
+		seconds = 1
+	}
+	e := New("too_many_attempts", "")
+	e.RetryAfter = seconds
+	return e
+}
+
+// Write writes err to w in the unified envelope using Handler's mapping and
+// sets any error-carried headers (Retry-After). It is for middleware that runs
+// outside go-zero's httpx error path and for handlers that need
+// error-carried headers (httpx's error handler signature cannot set headers).
 func Write(w http.ResponseWriter, r *http.Request, err error) {
 	status, body := Handler(r.Context(), err)
+	var appErr *Error
+	if errors.As(err, &appErr) && appErr != nil && appErr.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(appErr.RetryAfter))
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)
+}
+
+// ParseError maps a request-parsing/validation error (from go-zero httpx.Parse
+// or the validator) to the platform envelope: field-not-set and type-mismatch
+// messages become 400 validation_failed naming the field; anything else
+// becomes 400 invalid_request. An existing *Error is returned unchanged.
+func ParseError(err error) *Error {
+	if err == nil {
+		return nil
+	}
+	var appErr *Error
+	if errors.As(err, &appErr) && appErr != nil {
+		return appErr
+	}
+	msg := err.Error()
+	// go-zero mapping errors look like:
+	//   field "password" is not set
+	//   type mismatch for field "email", expect "string", actual "number"
+	//   field "name" is not fully set
+	const fieldPrefix = `field "`
+	const typePrefix = `type mismatch for field "`
+	if i := strings.Index(msg, fieldPrefix); i >= 0 {
+		rest := msg[i+len(fieldPrefix):]
+		if j := strings.IndexByte(rest, '"'); j > 0 {
+			field := rest[:j]
+			if strings.Contains(msg, "type mismatch") {
+				return ValidationFailed(field, field+" has an invalid type")
+			}
+			if strings.Contains(msg, "is not set") || strings.Contains(msg, "is not fully set") || strings.Contains(msg, "mustn't be nil") {
+				return ValidationFailed(field, field+" is required")
+			}
+			return ValidationFailed(field, field+" is invalid")
+		}
+	}
+	if i := strings.Index(msg, typePrefix); i >= 0 {
+		rest := msg[i+len(typePrefix):]
+		if j := strings.IndexByte(rest, '"'); j > 0 {
+			field := rest[:j]
+			return ValidationFailed(field, field+" has an invalid type")
+		}
+	}
+	return InvalidRequest("The request body is malformed.")
 }
 
 // response is the wire shape of the error envelope.

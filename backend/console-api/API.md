@@ -22,13 +22,13 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | health | GET | `/healthz` | `health.HealthzHandler` | liveness probe |
 | health | GET | `/readyz` | `health.ReadyzHandler` | readiness probe |
 | auth | POST | `/console/api/auth/login` | `auth.LoginHandler` | email + password → session cookie + `{user, orgs, current_org_id, csrf_token}` |
-| auth | POST | `/console/api/auth/logout` | `auth.LogoutHandler` | delete current session |
 | auth | POST | `/console/api/auth/accept-invite` | `auth.AcceptInviteHandler` | set password/create account or accept as existing user |
-| auth | POST | `/console/api/auth/change-password` | `auth.ChangePasswordHandler` | re-auth with current password; revoke all sessions |
-| auth | POST | `/console/api/auth/forgot-password` | `auth.ForgotPasswordHandler` | reserved, v1 disabled |
+| auth | POST | `/console/api/auth/forgot-password` | `auth.ForgotPasswordHandler` | reserved, v1 disabled (404) |
 | auth | POST | `/console/api/auth/reset-password` | `auth.ResetPasswordHandler` | one-time reset token (1h), no login/CSRF, IP rate-limited |
-| auth | GET | `/console/api/session` | `auth.SessionHandler` | current user + org + role + CSRF token + orgs |
-| auth | POST | `/console/api/session/org` | `auth.SwitchOrgHandler` | switch current org (active Membership; audited) |
+| session | POST | `/console/api/auth/logout` | `session.LogoutHandler` | delete current session (clears cookie) |
+| session | POST | `/console/api/auth/change-password` | `session.ChangePasswordHandler` | re-auth with current password; revoke all sessions, re-login current session |
+| session | GET | `/console/api/session` | `session.SessionHandler` | current user + org + role + CSRF token + orgs |
+| session | POST | `/console/api/session/org` | `session.SwitchOrgHandler` | switch current org (active Membership; audited) |
 | auth | POST | `/console/api/client-errors` | `auth.ClientErrorsHandler` | unauthenticated, rate-limited, whitelisted fields, not stored |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
@@ -71,18 +71,47 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 
 ## Configuration
 
-`etc/console-api.yaml` (env via `conf.UseEnv()`):
+`etc/console-api.yaml` (env via `conf.UseEnv()`, plain `${ENV}` placeholders):
 
 ```yaml
 Name: console-api
 Host: 0.0.0.0
 Port: 8081
 Mode: pro
+DatabaseURL: "${DATABASE_URL}"
+Redis:
+  Host: "${REDIS_ADDR}"
+  Type: node
+Auth:
+  SiteOrigin: "${SITE_ORIGIN}"
+  SessionSecret: "${SESSION_SECRET}"
 DevServer:
   Port: 6060
   EnableMetrics: true
   EnablePprof: false
 ```
+
+Local run (Compose stack):
+
+```sh
+export DATABASE_URL='postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?sslmode=disable'
+export REDIS_ADDR='127.0.0.1:16379'
+export SITE_ORIGIN='http://localhost:3000'
+export SESSION_SECRET='dev-session-secret'
+go run . -f etc/console-api.yaml
+```
+
+Middleware: `RequestID` (all responses carry `x-request-id`), `CookieJar`,
+`SecurityHeaders` and `RequireJSON` are global; `AuthMiddleware` +
+`CSRFMiddleware` are attached by the generated `routes.go` to every group
+except the public `auth` group (login / accept-invite / forgot-password /
+reset-password / client-errors) and the health probes. `GET /session`,
+`POST /auth/logout` remain reachable while the current org is suspended
+(403 `organization_suspended` for everything else).
+
+IMP-05 implements the auth/session endpoints (`internal/auth` service,
+`internal/middleware`, `internal/handler/auth`, `internal/handler/session`);
+the other groups remain generated stubs until IMP-06..08.
 
 ## Regenerate
 

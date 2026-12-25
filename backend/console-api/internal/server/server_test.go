@@ -1,0 +1,393 @@
+package server_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/server"
+	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/password"
+	"github.com/poorCode/sass-platform/backend/internal/token"
+	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/proc"
+	"github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/core/stores/redis"
+	"github.com/zeromicro/go-zero/rest"
+)
+
+const siteOrigin = "http://localhost:3000"
+
+type env struct {
+	t      *testing.T
+	base   string
+	client *http.Client
+	orgID  string
+	email  string
+	pw     string
+	userID string
+	invTok string
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := l.Addr().(*net.TCPAddr).Port
+	_ = l.Close()
+	return port
+}
+
+func startServer(t *testing.T) (*env, string) {
+	t.Helper()
+	db, _ := dbtest.TempDB(t)
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+
+	suffix := strings.ToLower(ids.Real("e_"))
+	e := &env{
+		t:      t,
+		orgID:  "org_01HTTPTESTORG0000000000001",
+		email:  "owner-" + suffix + "@example.com",
+		pw:     "correct-horse-battery",
+		userID: "usr_01HTTPTESTUSER000000000001",
+	}
+	hash, err := password.Hash(e.pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO organizations (id, name, status) VALUES ($1, 'Acme', 'active')`, []any{e.orgID}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ($1, $2, $3, 'active')`, []any{e.userID, e.email, hash}},
+		{`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_http_1', $1, $2, 'owner', 'active')`, []any{e.userID, e.orgID}},
+	} {
+		if _, err := db.Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	e.invTok = "invite-http-token-" + suffix
+	if _, err := db.Exec(`INSERT INTO invitations (inv_id, org_id, email, role, token_hash, invited_by, status, expires_at)
+		VALUES ('inv_http_1', $1, $2, 'developer', $3, 'system', 'pending', $4)`,
+		e.orgID, "invitee-"+suffix+"@example.com", token.HashSecret(e.invTok), time.Now().UTC().Add(7*24*time.Hour)); err != nil {
+		t.Fatalf("seed invitation: %v", err)
+	}
+
+	port := freePort(t)
+	c := config.Config{
+		RestConf: restConf(port),
+		Redis:    redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"},
+		Auth: config.AuthConf{
+			SiteOrigin: siteOrigin, SessionSecret: "http-test-secret",
+			CookieSecure: false, IdleTTL: 2 * time.Hour, AbsoluteTTL: 12 * time.Hour,
+			LoginMaxFailures: 10, LoginWindow: 15 * time.Minute, ResetPasswordMaxPerIP: 10,
+		},
+	}
+	c.DatabaseURL = dbtest.DatabaseURL()
+
+	srv := server.New(c, db, rds)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.Start()
+	}()
+	t.Cleanup(func() {
+		proc.Shutdown()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond); err == nil {
+			_ = conn.Close()
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.base = "http://" + addr
+	e.client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return e, e.invTok
+}
+
+func restConf(port int) rest.RestConf {
+	return rest.RestConf{
+		ServiceConf: service.ServiceConf{
+			Name: "console-api-test",
+			Log:  logx.LogConf{Mode: "console", Level: "error"},
+		},
+		Host: "127.0.0.1",
+		Port: port,
+	}
+}
+
+func (e *env) do(method, path string, body any, cookies []*http.Cookie, headers map[string]string) *http.Response {
+	e.t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			e.t.Fatal(err)
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, e.base+path, rdr)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	if _, ok := headers["Origin"]; !ok && method != http.MethodGet {
+		req.Header.Set("Origin", siteOrigin)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		e.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return resp
+}
+
+func decodeJSON(t *testing.T, resp *http.Response, v any) {
+	t.Helper()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.Fatalf("decode %s: %v", b, err)
+	}
+}
+
+func errorCode(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	var env struct {
+		Error struct {
+			Code      string `json:"code"`
+			RequestID string `json:"request_id"`
+		} `json:"error"`
+	}
+	decodeJSON(t, resp, &env)
+	return env.Error.Code
+}
+
+// runNonParallel runs a test serially (the go-zero server registry and proc
+// shutdown listeners are process-global).
+func TestHTTP_LoginCreatesSessionCookieAndSessionEndpoint(t *testing.T) {
+	e, _ := startServer(t)
+	ctx := context.Background()
+	_ = ctx
+
+	// Wrong password: 401 invalid_credentials with envelope + request id.
+	resp := e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": "wrong-password-123"}, nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("wrong password status = %d", resp.StatusCode)
+	}
+	if code := errorCode(t, resp); code != "invalid_credentials" {
+		t.Fatalf("code = %q", code)
+	}
+	if resp.Header.Get("x-request-id") == "" {
+		t.Fatal("401 response missing x-request-id")
+	}
+
+	// Correct password: 200 + Set-Cookie with the __Host- attributes.
+	resp = e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email, "password": e.pw}, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("login status = %d %s", resp.StatusCode, b)
+	}
+	sc := resp.Header.Get("Set-Cookie")
+	for _, attr := range []string{"__Host-session=", "Path=/", "HttpOnly", "SameSite=Lax"} {
+		if !strings.Contains(sc, attr) {
+			t.Errorf("Set-Cookie %q missing %q", sc, attr)
+		}
+	}
+	var login struct {
+		User         struct{ ID, Email, Status string } `json:"user"`
+		Orgs         []map[string]string                `json:"orgs"`
+		CurrentOrgID string                             `json:"current_org_id"`
+		CSRFToken    string                             `json:"csrf_token"`
+	}
+	decodeJSON(t, resp, &login)
+	if login.CurrentOrgID != e.orgID || login.CSRFToken == "" || len(login.Orgs) != 1 {
+		t.Fatalf("login response = %+v", login)
+	}
+	cookies := resp.Cookies()
+
+	// GET /session without the cookie: 401 unauthenticated.
+	resp = e.do(http.MethodGet, "/console/api/session", nil, nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized || errorCode(t, resp) != "unauthenticated" {
+		t.Fatalf("session without cookie status = %d", resp.StatusCode)
+	}
+
+	// GET /session with the cookie: current user, org, role, csrf, orgs.
+	resp = e.do(http.MethodGet, "/console/api/session", nil, cookies, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("session status = %d", resp.StatusCode)
+	}
+	var sess struct {
+		User struct {
+			ID    string `json:"id"`
+			Email string `json:"email"`
+		} `json:"user"`
+		CurrentOrg map[string]any `json:"current_org"`
+		Role       string         `json:"role"`
+		CSRFToken  string         `json:"csrf_token"`
+		Orgs       []any          `json:"orgs"`
+	}
+	decodeJSON(t, resp, &sess)
+	if sess.User.ID != e.userID || sess.CurrentOrg["id"] != e.orgID || sess.Role != "owner" || len(sess.Orgs) != 1 {
+		t.Fatalf("session response = %+v", sess)
+	}
+	if sess.CSRFToken != login.CSRFToken {
+		t.Fatalf("session csrf %q != login csrf %q", sess.CSRFToken, login.CSRFToken)
+	}
+
+	// POST /session/org without CSRF header: 403 csrf_failed.
+	resp = e.do(http.MethodPost, "/console/api/session/org", map[string]string{"org_id": e.orgID}, cookies, nil)
+	if resp.StatusCode != http.StatusForbidden || errorCode(t, resp) != "csrf_failed" {
+		t.Fatalf("switch org without csrf status = %d", resp.StatusCode)
+	}
+	// With the CSRF header: 200 and the current org echoed.
+	resp = e.do(http.MethodPost, "/console/api/session/org", map[string]string{"org_id": e.orgID}, cookies, map[string]string{"X-CSRF-Token": login.CSRFToken})
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Fatalf("switch org status = %d %s", resp.StatusCode, b)
+	}
+	var sw struct {
+		CurrentOrgID string `json:"current_org_id"`
+		Role         string `json:"role"`
+	}
+	decodeJSON(t, resp, &sw)
+	if sw.CurrentOrgID != e.orgID || sw.Role != "owner" {
+		t.Fatalf("switch org response = %+v", sw)
+	}
+
+	// Logout clears the cookie and invalidates the session.
+	resp = e.do(http.MethodPost, "/console/api/auth/logout", nil, cookies, map[string]string{"X-CSRF-Token": login.CSRFToken})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logout status = %d", resp.StatusCode)
+	}
+	if sc := resp.Header.Get("Set-Cookie"); !strings.Contains(sc, "Max-Age=0") {
+		t.Errorf("logout Set-Cookie = %q, want Max-Age=0", sc)
+	}
+	_ = resp.Body.Close()
+	resp = e.do(http.MethodGet, "/console/api/session", nil, cookies, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("session after logout status = %d, want 401", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+}
+
+func TestHTTP_RequestIDAndSecurityHeadersAndJSONOnly(t *testing.T) {
+	e, _ := startServer(t)
+
+	// Malformed JSON: 400 invalid_request with envelope and x-request-id.
+	r := e.do(http.MethodPost, "/console/api/auth/login", nil, nil, nil)
+	_ = r.Body.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.base+"/console/api/auth/login", strings.NewReader("{not json"))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", siteOrigin)
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("malformed json status = %d", resp.StatusCode)
+	}
+	if code := errorCode(t, resp); code != "invalid_request" {
+		t.Fatalf("malformed json code = %q", code)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("security headers missing: %v", resp.Header)
+	}
+	if resp.Header.Get("x-request-id") == "" {
+		t.Error("missing x-request-id")
+	}
+
+	// Non-JSON content type: 400 invalid_request.
+	req, _ = http.NewRequest(http.MethodPost, e.base+"/console/api/auth/login", strings.NewReader("email=a"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", siteOrigin)
+	resp, err = e.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("form content type status = %d", resp.StatusCode)
+	}
+	_ = resp.Body.Close()
+
+	// Missing required field: 400 validation_failed with param.
+	resp = e.do(http.MethodPost, "/console/api/auth/login", map[string]string{"email": e.email}, nil, nil)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing password status = %d", resp.StatusCode)
+	}
+	var env struct {
+		Error struct {
+			Code  string  `json:"code"`
+			Param *string `json:"param"`
+		} `json:"error"`
+	}
+	decodeJSON(t, resp, &env)
+	if env.Error.Code != "validation_failed" || env.Error.Param == nil || *env.Error.Param != "password" {
+		t.Fatalf("missing password envelope = %+v", env)
+	}
+}
+
+func TestHTTP_AcceptInviteNewAccountAndResetPassword(t *testing.T) {
+	e, invTok := startServer(t)
+
+	// Accept invite (new account): sets password, creates account, returns session cookie.
+	r := e.do(http.MethodPost, "/console/api/auth/accept-invite", map[string]string{
+		"token": invTok, "password": "brand-new-password-123",
+	}, nil, nil)
+	if r.StatusCode != http.StatusOK && r.StatusCode != http.StatusCreated {
+		b, _ := io.ReadAll(r.Body)
+		t.Fatalf("accept invite status = %d %s", r.StatusCode, b)
+	}
+	if sc := r.Header.Get("Set-Cookie"); !strings.Contains(sc, "__Host-session=") {
+		t.Errorf("accept-invite Set-Cookie = %q", sc)
+	}
+	_ = r.Body.Close()
+
+	// Invalid token: 409 invite_expired.
+	r = e.do(http.MethodPost, "/console/api/auth/accept-invite", map[string]string{
+		"token": "unknown-token", "password": "brand-new-password-123",
+	}, nil, nil)
+	if r.StatusCode != http.StatusConflict {
+		t.Fatalf("bad invite token status = %d", r.StatusCode)
+	}
+	if code := errorCode(t, r); code != "invite_expired" {
+		t.Fatalf("bad invite token code = %q", code)
+	}
+
+	// forgot-password is reserved/disabled: 404 not_found.
+	r = e.do(http.MethodPost, "/console/api/auth/forgot-password", map[string]string{"email": e.email}, nil, nil)
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("forgot-password status = %d, want 404", r.StatusCode)
+	}
+	_ = r.Body.Close()
+}

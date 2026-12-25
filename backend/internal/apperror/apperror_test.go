@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -256,5 +257,68 @@ func TestV1Catalog_MatchesGeneratedErrorCatalog(t *testing.T) {
 		if got.Status != e.Status || got.Type != e.Type {
 			t.Errorf("%s: apperror = %d/%s, contract = %d/%s", e.Code, got.Status, got.Type, e.Status, e.Type)
 		}
+	}
+}
+
+func TestWrite_TooManyAttemptsSetsRetryAfterHeader(t *testing.T) {
+	t.Parallel()
+	rec := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/console/api/auth/login", nil)
+	r = r.WithContext(reqid.WithContext(r.Context(), "req_retry"))
+	err := apperror.TooManyAttemptsWithRetry(12)
+	apperror.Write(rec, r, err)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	if got := rec.Header().Get("Retry-After"); got != "12" {
+		t.Fatalf("Retry-After = %q, want 12", got)
+	}
+	e := decode(t, json.RawMessage(rec.Body.Bytes()))
+	if e.Error.Code != "too_many_attempts" || e.Error.Type != "rate_limit_error" {
+		t.Fatalf("envelope = %+v", e)
+	}
+	if e.Error.RequestID != "req_retry" {
+		t.Fatalf("request_id = %q", e.Error.RequestID)
+	}
+	// Minimum 1 second.
+	rec = httptest.NewRecorder()
+	apperror.Write(rec, r, apperror.TooManyAttemptsWithRetry(0))
+	if got := rec.Header().Get("Retry-After"); got != "1" {
+		t.Fatalf("Retry-After(0) = %q, want 1", got)
+	}
+}
+
+func TestParseError_MapsFieldNotSetToValidationFailed(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		err   error
+		want  int
+		code  string
+		param string
+	}{
+		{errors.New(`field "password" is not set`), 400, "validation_failed", "password"},
+		{errors.New(`type mismatch for field "email", expect "string", actual "number"`), 400, "validation_failed", "email"},
+		{errors.New("string: `{not json`, error: `invalid character`"), 400, "invalid_request", ""},
+		{errors.New("unexpected end of JSON input"), 400, "invalid_request", ""},
+	}
+	for _, tc := range cases {
+		e := apperror.ParseError(tc.err)
+		if e.Status != tc.want || e.Code != tc.code {
+			t.Errorf("ParseError(%q) = %d/%s, want %d/%s", tc.err, e.Status, e.Code, tc.want, tc.code)
+		}
+		if tc.param != "" && (e.Param == nil || *e.Param != tc.param) {
+			t.Errorf("ParseError(%q) param = %v, want %q", tc.err, e.Param, tc.param)
+		}
+		if tc.param == "" && e.Param != nil {
+			t.Errorf("ParseError(%q) param = %v, want nil", tc.err, *e.Param)
+		}
+	}
+}
+
+func TestParseError_PassesThroughAppError(t *testing.T) {
+	t.Parallel()
+	in := apperror.ValidationFailed("email", "bad")
+	if got := apperror.ParseError(in); got != in {
+		t.Fatalf("ParseError(appError) = %p, want same pointer %p", got, in)
 	}
 }
