@@ -67,10 +67,11 @@ var routePermissions = map[routeKey]rbac.Permission{
 	// Quota.
 	{http.MethodGet, "/console/api/projects/:id/quota"}: rbac.Read,
 	// Usage.
-	{http.MethodGet, "/console/api/usage"}:             rbac.Read,
-	{http.MethodGet, "/console/api/usage/summary"}:     rbac.Read,
-	{http.MethodPost, "/console/api/usage/exports"}:    rbac.Read,
-	{http.MethodGet, "/console/api/usage/exports/:id"}: rbac.Read,
+	{http.MethodGet, "/console/api/usage"}:                      rbac.Read,
+	{http.MethodGet, "/console/api/usage/summary"}:              rbac.Read,
+	{http.MethodPost, "/console/api/usage/exports"}:             rbac.Read,
+	{http.MethodGet, "/console/api/usage/exports/:id"}:          rbac.Read,
+	{http.MethodGet, "/console/api/usage/exports/:id/download"}: rbac.Read,
 	// Call records.
 	{http.MethodGet, "/console/api/call-records"}:             rbac.Read,
 	{http.MethodGet, "/console/api/call-records/:request_id"}: rbac.Read,

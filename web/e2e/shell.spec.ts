@@ -1,11 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { isDesktop } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner } from "./helpers";
 import { ROUTES } from "./routes";
 
-for (const route of ROUTES) {
-  test.describe(`route ${route.path}`, () => {
-    test("renders its page heading and document title", async ({ page }) => {
-      await page.goto(route.path);
+test.describe("authenticated shell routes", () => {
+  for (const route of ROUTES) {
+    test(`route ${route.path} renders its heading, document title and active nav state`, async ({
+      page,
+    }) => {
+      await gotoAuthenticated(page, route.path);
 
       const header = page.getByRole("banner");
       await expect(header.getByRole("heading", { level: 1 })).toHaveText(route.heading);
@@ -17,34 +19,62 @@ for (const route of ROUTES) {
       if (!isDesktop({ viewport: page.viewportSize() })) {
         await page.getByRole("button", { name: "打开导航" }).click();
       }
-      const nav = page.getByRole("navigation", { name: "主导航" });
+      const nav = page.getByRole("navigation", {
+        name: route.navGroup === "main" ? "主导航" : "Account",
+      });
       await expect(nav.getByRole("link", { name: route.navLabel, exact: true })).toHaveAttribute(
         "aria-current",
         "page",
       );
     });
-  });
-}
+  }
+});
 
 test.describe("shared shell", () => {
-  test("header shows only the route h1 and the navigation button (no Search, Notifications or Invite)", async ({
+  test("header shows the route h1 and navigation button without template leftovers (no Search, Notifications or Invite)", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const header = page.getByRole("banner");
     await expect(header.getByRole("heading", { level: 1 })).toHaveText("概览");
     for (const name of ["Search", "Notifications", "Invite"]) {
       await expect(header.getByRole("button", { name })).toHaveCount(0);
     }
-    // Only the sidebar toggle (desktop) / Open navigation button (mobile) remains.
+    // Only the sidebar toggle (desktop) / Open navigation button (mobile)
+    // remains on routes without a project selector.
     await expect(header.getByRole("button")).toHaveCount(1);
+  });
+
+  test("header shows the Project selector on /keys, /usage and /logs only", async ({ page }) => {
+    await loginAsOwner(page);
+    const seed = loadSeed();
+    for (const path of ["/keys", "/usage", "/logs"]) {
+      await page.goto(path);
+      const selector = page.getByRole("banner").locator("[data-slot='select-trigger']");
+      await expect(selector, path).toBeVisible();
+      // The selector defaults to the earliest created active project of the
+      // Organization (console-ia §3) — the seeded main project.
+      await expect(selector, path).toContainText(seed.project.name);
+    }
+    // Choosing the second active project writes ?project=<id> to the URL
+    // (the URL drives server-side fetching; console-ia §3).
+    await page.goto("/keys");
+    const selector = page.getByRole("banner").locator("[data-slot='select-trigger']");
+    await expect(selector).toContainText(seed.project.name);
+    await selector.click();
+    await page.getByRole("option", { name: seed.second_project.name }).click();
+    await expect(page).toHaveURL(new RegExp(`/keys\\?project=${seed.second_project.id}$`));
+    await expect(selector).toContainText(seed.second_project.name);
+
+    await page.goto("/projects");
+    await expect(page.getByRole("banner").locator("[data-slot='select-trigger']")).toHaveCount(0);
   });
 
   test("header is 64px, sticky and opaque #f5f5f5 with no border or shadow", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const header = page.getByRole("banner");
     const metrics = await header.evaluate((el) => {
@@ -76,7 +106,7 @@ test.describe("shared shell", () => {
   test("stays light when the OS prefers dark mode", async ({ browser }) => {
     const context = await browser.newContext({ colorScheme: "dark" });
     const page = await context.newPage();
-    await page.goto("/");
+    await page.goto("/login");
 
     const colors = await page.evaluate(() => ({
       bg: getComputedStyle(document.body).backgroundColor,
@@ -90,7 +120,7 @@ test.describe("shared shell", () => {
   });
 
   test("hovering header controls shows no global tooltip", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const header = page.getByRole("banner");
     const buttons = header.getByRole("button");
@@ -101,7 +131,7 @@ test.describe("shared shell", () => {
   });
 
   test("page uses the system sans stack on a #f5f5f5 background", async ({ page }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const app = await page.evaluate(() => {
       const html = getComputedStyle(document.documentElement);
@@ -135,7 +165,7 @@ test.describe("shared shell", () => {
   test("token variables resolve to the template's light colour values", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
 
     const tokens = await page.evaluate(() => {
       const probe = (name: string) => {
@@ -181,6 +211,7 @@ test.describe("unknown paths", () => {
   test("an unknown path returns 404 with the default platform document title", async ({
     page,
   }) => {
+    await loginAsOwner(page);
     const response = await page.goto("/this-route-does-not-exist");
     expect(response?.status()).toBe(404);
     await expect(page).toHaveTitle("模型开放平台");

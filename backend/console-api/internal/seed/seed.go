@@ -1,0 +1,769 @@
+// Package seed writes deterministic E2E fixtures for the web console tests
+// (docs/operations/testing-strategy.md §6). It is only invoked through the
+// explicit, test-only `console-api seed` subcommand — never from the server's
+// default behaviour — and is idempotent for a given run suffix.
+//
+// The fixtures cover an Organization + Owner (plus a second Organization and a
+// Viewer member), an active and an archived Project, an API Key, call records
+// and usage events/aggregates for the current month, and invitations in the
+// pending (new and existing account) / expired / revoked / accepted states.
+// Mutable flows (accepting an invitation, resetting a password) consume
+// one-time tokens, so each flow carries one token per (viewport, retry) slot:
+// Playwright runs every spec in two projects with up to two retries in CI.
+package seed
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
+	"github.com/poorCode/sass-platform/backend/internal/catalog"
+	"github.com/poorCode/sass-platform/backend/internal/password"
+	"github.com/poorCode/sass-platform/backend/internal/token"
+	"github.com/poorCode/sass-platform/backend/migrations"
+)
+
+// DefaultPassword is the password for the seeded accounts. It satisfies the
+// password policy for the seeded email addresses.
+const DefaultPassword = "E2E-Correct-Horse-Battery-42"
+
+// RotatedPassword is the new password used by the reset-password E2E flow; it
+// is shared by both viewports so concurrent runs converge on the same value.
+const RotatedPassword = "E2E-Rotated-Horse-Battery-42"
+
+// TokenSlots is the number of one-time tokens seeded per mutable flow. Each
+// consuming E2E test gets its own block of 6 slots: two Playwright projects
+// (desktop + mobile) times (1 attempt + 2 CI retries). The reset and
+// new-account flows have one consuming test each; the existing-account flow
+// has three.
+const TokenSlots = 18
+
+// SlotsPerTest is the number of token slots reserved per consuming E2E test.
+const SlotsPerTest = 6
+
+// Options configures one seed run.
+type Options struct {
+	// DatabaseURL is the PostgreSQL DSN. The database is created when missing
+	// and migrated before seeding.
+	DatabaseURL string
+	// Suffix makes resource names/IDs unique per run (lowercase letters,
+	// digits, '-', '_'). Empty generates a random 12-character hex suffix.
+	Suffix string
+	// Password is the password for the seeded accounts (default DefaultPassword).
+	Password string
+	// SiteOrigin is used to build invite/reset links (empty → relative links).
+	SiteOrigin string
+	// OutPath optionally writes the Result JSON to this file.
+	OutPath string
+	// CatalogPath optionally points at a catalog YAML file (configs/models.yaml);
+	// when empty the usual repository locations are probed.
+	CatalogPath string
+	// Now overrides the clock (tests); zero uses time.Now().UTC().
+	Now time.Time
+}
+
+// Identity is a seeded user account.
+type Identity struct {
+	ID       string `json:"id"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Role     string `json:"role"`
+}
+
+// OpsOrgResult is a seeded Organization used only by the (ops) E2E specs.
+type OpsOrgResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// ProjectResult is a seeded project.
+type ProjectResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+// APIKeyResult is a seeded API key (plaintext is deterministic for the suffix).
+type APIKeyResult struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Plaintext string `json:"plaintext"`
+	Last4     string `json:"last4"`
+}
+
+// InvitationResult is a seeded invitation token (plaintext is shown here only).
+type InvitationResult struct {
+	ID     string `json:"id"`
+	Token  string `json:"token"`
+	Link   string `json:"link"`
+	Email  string `json:"email"`
+	Role   string `json:"role"`
+	Status string `json:"status"`
+	// User is set for existing-account invitations: the account that must log
+	// in before accepting.
+	User *Identity `json:"user,omitempty"`
+}
+
+// InvitationsResult groups the seeded invitation states. NewAccount and
+// ExistingAccount hold TokenSlots entries each (indexed by viewport*3+retry);
+// Expired, Revoked and Accepted are read-only status fixtures.
+type InvitationsResult struct {
+	NewAccount      []InvitationResult `json:"new_account"`
+	ExistingAccount []InvitationResult `json:"existing_account"`
+	Expired         InvitationResult   `json:"expired"`
+	Revoked         InvitationResult   `json:"revoked"`
+	Accepted        InvitationResult   `json:"accepted"`
+}
+
+// ResetTokensResult holds one-time password reset tokens for ResetUser (the
+// /reset/[token] page fixtures). Valid holds TokenSlots tokens; Expired and
+// Used are read-only status fixtures.
+type ResetTokensResult struct {
+	Valid       []string `json:"valid"`
+	Expired     string   `json:"expired"`
+	Used        string   `json:"used"`
+	NewPassword string   `json:"new_password"`
+}
+
+// Result is the seed output consumed by the E2E harness.
+type Result struct {
+	Suffix       string   `json:"suffix"`
+	SiteOrigin   string   `json:"site_origin"`
+	OrgID        string   `json:"org_id"`
+	OrgName      string   `json:"org_name"`
+	OtherOrgID   string   `json:"other_org_id"`
+	OtherOrgName string   `json:"other_org_name"`
+	Owner        Identity `json:"owner"`
+	Viewer       Identity `json:"viewer"`
+	ResetUser    Identity `json:"reset_user"`
+	// Switcher belongs to both Organizations (admin in the main org, developer
+	// in the second) so the org-switcher E2E flow never changes the Owner's
+	// default org for other specs.
+	Switcher        Identity          `json:"switcher"`
+	Project         ProjectResult     `json:"project"`
+	SecondProject   ProjectResult     `json:"second_project"`
+	ArchivedProject ProjectResult     `json:"archived_project"`
+	APIKey          APIKeyResult      `json:"api_key"`
+	Invitations     InvitationsResult `json:"invitations"`
+	ResetTokens     ResetTokensResult `json:"reset_tokens"`
+	// OpsAdmin is the seeded ops backoffice account (an ops_users row) for the
+	// (ops) E2E flows (IMP-16); password follows the same policy as accounts.
+	OpsAdmin Identity `json:"ops_admin"`
+	// OpsUsers are per-(viewport, retry) tenant Users targeted by the ops
+	// disable/enable and password-reset-link specs so concurrent runs never
+	// fight over one account's state.
+	OpsUsers []Identity `json:"ops_users"`
+	// OpsOrgs/OpsProjects are per-(viewport, retry) Organizations and their
+	// single active Project (with a quota row) for the ops suspend/resume and
+	// quota-edit specs, isolated from the tenant Org/Owner used by other specs.
+	OpsOrgs     []OpsOrgResult  `json:"ops_orgs"`
+	OpsProjects []ProjectResult `json:"ops_projects"`
+	// LoginLockEmail is a dedicated (non-existent) address for the login 429
+	// countdown spec so failed-attempt counting never locks a real seeded user.
+	LoginLockEmail string `json:"login_lock_email"`
+	// RequestIDs are the seeded call record request IDs.
+	RequestIDs      []string `json:"request_ids"`
+	ErrorRequestIDs []string `json:"error_request_ids"`
+}
+
+var (
+	suffixRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+	identRe     = regexp.MustCompile(`^[a-z0-9_]+$`)
+	base62Chars = []byte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+)
+
+// Run creates the database when missing, applies migrations, writes the
+// deterministic fixtures for opts.Suffix and returns (and optionally writes)
+// the Result. Re-running with the same suffix leaves the fixtures unchanged.
+func Run(ctx context.Context, opts Options) (*Result, error) {
+	if opts.DatabaseURL == "" {
+		return nil, errors.New("seed: database URL is required")
+	}
+	if opts.Password == "" {
+		opts.Password = DefaultPassword
+	}
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	suffix := opts.Suffix
+	if suffix == "" {
+		b := make([]byte, 6)
+		if _, err := rand.Read(b); err != nil {
+			return nil, fmt.Errorf("seed: generate suffix: %w", err)
+		}
+		suffix = hex.EncodeToString(b)
+	}
+	if !suffixRe.MatchString(suffix) {
+		return nil, fmt.Errorf("seed: invalid suffix %q (use lowercase letters, digits, '-' or '_')", suffix)
+	}
+	if _, err := EnsureDatabase(ctx, opts.DatabaseURL); err != nil {
+		return nil, err
+	}
+	if err := migrations.Up(opts.DatabaseURL); err != nil {
+		return nil, fmt.Errorf("seed: migrate: %w", err)
+	}
+	db, err := sql.Open("pgx", opts.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("seed: open database: %w", err)
+	}
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		return nil, fmt.Errorf("seed: connect to database: %w", err)
+	}
+
+	res := buildResult(suffix, opts.Password, opts.SiteOrigin)
+
+	gptID, claudeID, err := seedCatalog(ctx, db, opts.CatalogPath)
+	if err != nil {
+		return nil, err
+	}
+	res.APIKey = APIKeyResult{
+		ID:        "key_e2e_" + suffix + "_main",
+		Name:      "E2E 主 Key",
+		Plaintext: deterministicAPIKey("api-key-" + suffix),
+	}
+	res.APIKey.Last4 = res.APIKey.Plaintext[len(res.APIKey.Plaintext)-4:]
+
+	if err := seedRows(ctx, db, res, now, gptID, claudeID); err != nil {
+		return nil, err
+	}
+
+	out, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("seed: encode result: %w", err)
+	}
+	if opts.OutPath != "" {
+		if err := os.MkdirAll(filepath.Dir(opts.OutPath), 0o750); err != nil {
+			return nil, fmt.Errorf("seed: create output directory: %w", err)
+		}
+		if err := os.WriteFile(opts.OutPath, append(out, '\n'), 0o600); err != nil {
+			return nil, fmt.Errorf("seed: write output: %w", err)
+		}
+	}
+	return res, nil
+}
+
+func buildResult(suffix, pw, siteOrigin string) *Result {
+	base := strings.TrimRight(siteOrigin, "/")
+	inviteLink := func(tok string) string { return base + "/invite/" + tok }
+	resetLink := func(tok string) string { return base + "/reset/" + tok }
+
+	res := &Result{
+		Suffix:          suffix,
+		SiteOrigin:      siteOrigin,
+		OrgID:           "org_e2e_" + suffix,
+		OrgName:         "E2E 组织 " + suffix,
+		OtherOrgID:      "org_e2e_" + suffix + "_two",
+		OtherOrgName:    "E2E 第二组织 " + suffix,
+		Owner:           Identity{ID: "usr_e2e_" + suffix + "_owner", Email: "owner-" + suffix + "@example.com", Password: pw, Role: "owner"},
+		Viewer:          Identity{ID: "usr_e2e_" + suffix + "_viewer", Email: "viewer-" + suffix + "@example.com", Password: pw, Role: "viewer"},
+		ResetUser:       Identity{ID: "usr_e2e_" + suffix + "_reset", Email: "reset-" + suffix + "@example.com", Password: pw, Role: "developer"},
+		Switcher:        Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
+		OpsAdmin:        Identity{ID: "opu_e2e_" + suffix + "_admin", Email: "ops-admin-" + suffix + "@example.com", Password: pw, Role: "ops_admin"},
+		Project:         ProjectResult{ID: "prj_e2e_" + suffix + "_main", Name: "E2E 主项目 " + suffix, Status: "active"},
+		SecondProject:   ProjectResult{ID: "prj_e2e_" + suffix + "_second", Name: "E2E 第二项目 " + suffix, Status: "active"},
+		ArchivedProject: ProjectResult{ID: "prj_e2e_" + suffix + "_archived", Name: "E2E 归档项目 " + suffix, Status: "archived"},
+		LoginLockEmail:  "lock-" + suffix + "@example.com",
+		RequestIDs: []string{
+			"req_e2e_" + suffix + "_c01",
+			"req_e2e_" + suffix + "_c02",
+			"req_e2e_" + suffix + "_c03",
+			"req_e2e_" + suffix + "_c04",
+			"req_e2e_" + suffix + "_c05",
+			"req_e2e_" + suffix + "_c06",
+		},
+		ErrorRequestIDs: []string{
+			"req_e2e_" + suffix + "_c05",
+			"req_e2e_" + suffix + "_c06",
+		},
+		ResetTokens: ResetTokensResult{
+			Expired:     deterministicToken("reset-expired-" + suffix),
+			Used:        deterministicToken("reset-used-" + suffix),
+			NewPassword: RotatedPassword,
+		},
+	}
+
+	for i := 0; i < TokenSlots; i++ {
+		tok := deterministicToken(fmt.Sprintf("invite-new-%s-%d", suffix, i))
+		res.Invitations.NewAccount = append(res.Invitations.NewAccount, InvitationResult{
+			ID:     fmt.Sprintf("inv_e2e_%s_new_%d", suffix, i),
+			Token:  tok,
+			Link:   inviteLink(tok),
+			Email:  fmt.Sprintf("invitee-%s-%d@example.com", suffix, i),
+			Role:   "developer",
+			Status: "pending",
+		})
+		existingUser := Identity{
+			ID:       fmt.Sprintf("usr_e2e_%s_existing_%d", suffix, i),
+			Email:    fmt.Sprintf("existing-%s-%d@example.com", suffix, i),
+			Password: pw,
+			Role:     "developer",
+		}
+		tok = deterministicToken(fmt.Sprintf("invite-existing-%s-%d", suffix, i))
+		res.Invitations.ExistingAccount = append(res.Invitations.ExistingAccount, InvitationResult{
+			ID:     fmt.Sprintf("inv_e2e_%s_existing_%d", suffix, i),
+			Token:  tok,
+			Link:   inviteLink(tok),
+			Email:  existingUser.Email,
+			Role:   "admin",
+			Status: "pending",
+			User:   &existingUser,
+		})
+		tok = deterministicToken(fmt.Sprintf("reset-valid-%s-%d", suffix, i))
+		res.ResetTokens.Valid = append(res.ResetTokens.Valid, tok)
+		res.OpsUsers = append(res.OpsUsers, Identity{
+			ID:       fmt.Sprintf("usr_e2e_%s_ops_%d", suffix, i),
+			Email:    fmt.Sprintf("ops-target-%s-%d@example.com", suffix, i),
+			Password: pw,
+			Role:     "viewer",
+		})
+		res.OpsOrgs = append(res.OpsOrgs, OpsOrgResult{
+			ID: fmt.Sprintf("org_e2e_%s_ops_%d", suffix, i), Name: fmt.Sprintf("E2E 运维组织 %s %d", suffix, i), Status: "active",
+		})
+		res.OpsProjects = append(res.OpsProjects, ProjectResult{
+			ID: fmt.Sprintf("prj_e2e_%s_ops_%d", suffix, i), Name: fmt.Sprintf("E2E 运维项目 %s %d", suffix, i), Status: "active",
+		})
+	}
+	_ = resetLink
+
+	expiredTok := deterministicToken("invite-expired-" + suffix)
+	res.Invitations.Expired = InvitationResult{
+		ID: "inv_e2e_" + suffix + "_expired", Token: expiredTok, Link: inviteLink(expiredTok),
+		Email: "expired-" + suffix + "@example.com", Role: "viewer", Status: "pending",
+	}
+	revokedTok := deterministicToken("invite-revoked-" + suffix)
+	res.Invitations.Revoked = InvitationResult{
+		ID: "inv_e2e_" + suffix + "_revoked", Token: revokedTok, Link: inviteLink(revokedTok),
+		Email: "revoked-" + suffix + "@example.com", Role: "viewer", Status: "revoked",
+	}
+	acceptedTok := deterministicToken("invite-accepted-" + suffix)
+	res.Invitations.Accepted = InvitationResult{
+		ID: "inv_e2e_" + suffix + "_accepted", Token: acceptedTok, Link: inviteLink(acceptedTok),
+		Email: "accepted-" + suffix + "@example.com", Role: "viewer", Status: "accepted",
+	}
+	return res
+}
+
+// deterministicToken derives a 43-character base64url token from a label so a
+// re-run with the same suffix reproduces the same invitation/reset tokens.
+func deterministicToken(label string) string {
+	sum := sha256.Sum256([]byte("sass-platform-e2e:" + label))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+// deterministicAPIKey derives an `sk-` + 43 base62 key from a label.
+func deterministicAPIKey(label string) string {
+	sum := sha256.Sum256([]byte("sass-platform-e2e:" + label))
+	out := make([]byte, 43)
+	for i := range out {
+		out[i] = base62Chars[int(sum[i%len(sum)])%len(base62Chars)]
+	}
+	// Mix in a second hash pass so each position depends on more than one byte.
+	sum2 := sha256.Sum256(sum[:])
+	for i := range out {
+		out[i] = base62Chars[(int(out[i])+int(sum2[i%len(sum2)]))%len(base62Chars)]
+	}
+	return "sk-" + string(out)
+}
+
+// EnsureDatabase creates the PostgreSQL database named in dsn when it does not
+// exist yet and reports whether it was created. The database name must be a
+// plain lowercase identifier.
+func EnsureDatabase(ctx context.Context, dsn string) (bool, error) {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return false, fmt.Errorf("seed: parse database URL: %w", err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	if name == "" || !identRe.MatchString(name) {
+		return false, fmt.Errorf("seed: database name %q must match [a-z0-9_]+", name)
+	}
+	adminURL := *u
+	adminURL.Path = "/postgres"
+	admin, err := sql.Open("pgx", adminURL.String())
+	if err != nil {
+		return false, fmt.Errorf("seed: open admin database: %w", err)
+	}
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil {
+		return false, fmt.Errorf("seed: connect to admin database: %w", err)
+	}
+	var exists bool
+	if err := admin.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, name).Scan(&exists); err != nil {
+		return false, fmt.Errorf("seed: check database: %w", err)
+	}
+	if exists {
+		return false, nil
+	}
+	if _, err := admin.ExecContext(ctx, `CREATE DATABASE "`+name+`"`); err != nil {
+		// Another concurrent run may have created it between the check and
+		// the CREATE (SQLSTATE 42P04 duplicate_database); treat as existing.
+		if strings.Contains(err.Error(), "already exists") {
+			return false, nil
+		}
+		return false, fmt.Errorf("seed: create database %s: %w", name, err)
+	}
+	return true, nil
+}
+
+func seedCatalog(ctx context.Context, db *sql.DB, catalogPath string) (gptID, claudeID string, err error) {
+	path := catalogPath
+	if path == "" {
+		path = resolveCatalogPath()
+	}
+	if path != "" {
+		entries, lerr := catalog.LoadFile(path)
+		if lerr != nil {
+			return "", "", fmt.Errorf("seed: load catalog %s: %w", path, lerr)
+		}
+		if _, serr := catalog.Seed(ctx, db, entries); serr != nil {
+			return "", "", fmt.Errorf("seed: seed catalog: %w", serr)
+		}
+	}
+	lookup := func(name, fallback string) (string, error) {
+		var id string
+		err := db.QueryRowContext(ctx, `SELECT id FROM models WHERE model_name = $1`, name).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fallback, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return id, nil
+	}
+	if gptID, err = lookup("gpt-x", "mdl_e2e_gptx"); err != nil {
+		return "", "", fmt.Errorf("seed: lookup model gpt-x: %w", err)
+	}
+	if claudeID, err = lookup("claude-x", "mdl_e2e_claudex"); err != nil {
+		return "", "", fmt.Errorf("seed: lookup model claude-x: %w", err)
+	}
+	return gptID, claudeID, nil
+}
+
+func resolveCatalogPath() string {
+	for _, p := range []string{
+		"configs/models.yaml",
+		"../configs/models.yaml",
+		"../../configs/models.yaml",
+		"../../../configs/models.yaml",
+		"../../../../configs/models.yaml",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID, claudeID string) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("seed: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	exec := func(q string, args ...any) error {
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			return fmt.Errorf("seed: %s: %w", firstLine(q), err)
+		}
+		return nil
+	}
+
+	// Organizations.
+	if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active'), ($3, $4, 'active')
+		ON CONFLICT (id) DO NOTHING`, res.OrgID, res.OrgName, res.OtherOrgID, res.OtherOrgName); err != nil {
+		return err
+	}
+
+	// Users. Password hashes are cached per distinct password (the seeded
+	// accounts share the default password), keeping the seed fast.
+	hashCache := map[string]string{}
+	insertUser := func(id Identity) error {
+		hash, ok := hashCache[id.Password]
+		if !ok {
+			h, herr := password.Hash(id.Password)
+			if herr != nil {
+				return fmt.Errorf("seed: hash password: %w", herr)
+			}
+			hash = h
+			hashCache[id.Password] = h
+		}
+		return exec(`INSERT INTO users (user_id, email, password_hash, status, email_verified_at)
+			VALUES ($1, $2, $3, 'active', $4) ON CONFLICT (user_id) DO NOTHING`, id.ID, id.Email, hash, now)
+	}
+	for _, id := range []Identity{res.Owner, res.Viewer, res.ResetUser, res.Switcher} {
+		if err := insertUser(id); err != nil {
+			return err
+		}
+	}
+	for i := range res.Invitations.ExistingAccount {
+		if u := res.Invitations.ExistingAccount[i].User; u != nil {
+			if err := insertUser(*u); err != nil {
+				return err
+			}
+		}
+	}
+	for _, target := range res.OpsUsers {
+		if err := insertUser(target); err != nil {
+			return err
+		}
+	}
+	// Seeded ops admin account for the /ops E2E flows (IMP-16). ops_users is
+	// fully isolated from tenant users; the hash reuses the cached password.
+	if err := exec(`INSERT INTO ops_users (ops_user_id, email, password_hash, status, created_at, updated_at)
+		VALUES ($1, $2, $3, 'active', $4, $4) ON CONFLICT (ops_user_id) DO NOTHING`,
+		res.OpsAdmin.ID, res.OpsAdmin.Email, hashCache[res.OpsAdmin.Password], now); err != nil {
+		return err
+	}
+
+	// Memberships: owner is owner in the main org and admin in the second
+	// org (multi-org switcher); viewer is a viewer in the main org; the reset
+	// user and the existing-account invitees are developers in the second org.
+	memberships := []struct{ memID, userID, orgID, role string }{
+		{"mem_e2e_" + res.Suffix + "_owner", res.Owner.ID, res.OrgID, "owner"},
+		{"mem_e2e_" + res.Suffix + "_owner_two", res.Owner.ID, res.OtherOrgID, "admin"},
+		{"mem_e2e_" + res.Suffix + "_viewer", res.Viewer.ID, res.OrgID, "viewer"},
+		{"mem_e2e_" + res.Suffix + "_reset", res.ResetUser.ID, res.OtherOrgID, "developer"},
+		{"mem_e2e_" + res.Suffix + "_switcher_main", res.Switcher.ID, res.OrgID, "admin"},
+		{"mem_e2e_" + res.Suffix + "_switcher_two", res.Switcher.ID, res.OtherOrgID, "developer"},
+	}
+	for i, target := range res.OpsUsers {
+		memberships = append(memberships, struct{ memID, userID, orgID, role string }{
+			fmt.Sprintf("mem_e2e_%s_ops_%d", res.Suffix, i), target.ID, res.OrgID, "viewer",
+		})
+	}
+	for i, inv := range res.Invitations.ExistingAccount {
+		if inv.User == nil {
+			continue
+		}
+		memberships = append(memberships, struct{ memID, userID, orgID, role string }{
+			fmt.Sprintf("mem_e2e_%s_existing_%d", res.Suffix, i), inv.User.ID, res.OtherOrgID, inv.User.Role,
+		})
+	}
+	for _, m := range memberships {
+		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, $4, 'active')
+			ON CONFLICT (mem_id) DO NOTHING`, m.memID, m.userID, m.orgID, m.role); err != nil {
+			return err
+		}
+	}
+
+	// Ops-only Organizations and Projects (one active project each, isolated
+	// from the tenant fixtures) for the suspend/resume and quota-edit specs.
+	for i, org := range res.OpsOrgs {
+		proj := res.OpsProjects[i]
+		if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active')
+			ON CONFLICT (id) DO NOTHING`, org.ID, org.Name); err != nil {
+			return err
+		}
+		if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at)
+			VALUES ($1, $2, $3, 'active', $4, $4, NULL) ON CONFLICT (id) DO NOTHING`,
+			proj.ID, org.ID, proj.Name, now.Add(time.Duration(i)*time.Second)); err != nil {
+			return err
+		}
+		if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
+			VALUES ($1, $2, 600, 200000, 50, 10000000) ON CONFLICT (project_id) DO NOTHING`, org.ID, proj.ID); err != nil {
+			return err
+		}
+	}
+
+	// Projects: active main (created earliest), active second (created later,
+	// for the header Project selector) and an archived project.
+	if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at) VALUES
+		($1, $2, $3, 'active', $7, $7, NULL),
+		($4, $2, $5, 'active', $8, $8, NULL),
+		($6, $2, $9, 'archived', $10, $10, $10)
+		ON CONFLICT (id) DO NOTHING`,
+		res.Project.ID, res.OrgID, res.Project.Name,
+		res.SecondProject.ID, res.SecondProject.Name,
+		res.ArchivedProject.ID,
+		now.Add(-2*time.Hour), now.Add(-1*time.Hour),
+		res.ArchivedProject.Name, now); err != nil {
+		return err
+	}
+	// Quotas (defaults: RPM 600 / TPM 200000 / concurrency 50 / monthly 10M).
+	if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota) VALUES
+		($1, $2, 600, 200000, 50, 10000000),
+		($1, $3, 600, 200000, 50, 10000000),
+		($1, $4, 600, 200000, 50, 10000000)
+		ON CONFLICT (project_id) DO NOTHING`,
+		res.OrgID, res.Project.ID, res.SecondProject.ID, res.ArchivedProject.ID); err != nil {
+		return err
+	}
+
+	// API key (active) on the main project.
+	if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7) ON CONFLICT (key_id) DO NOTHING`,
+		res.APIKey.ID, res.OrgID, res.Project.ID, res.APIKey.Name,
+		token.HashSecret(res.APIKey.Plaintext), res.APIKey.Last4, res.Owner.ID); err != nil {
+		return err
+	}
+
+	// Invitations.
+	insertInvite := func(inv *InvitationResult, status string, expires time.Time) error {
+		if err := exec(`INSERT INTO invitations (inv_id, org_id, email, role, token_hash, invited_by, status, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (inv_id) DO NOTHING`,
+			inv.ID, res.OrgID, inv.Email, inv.Role, token.HashSecret(inv.Token), res.Owner.ID, status, expires); err != nil {
+			return err
+		}
+		inv.Status = status
+		return nil
+	}
+	for i := range res.Invitations.NewAccount {
+		if err := insertInvite(&res.Invitations.NewAccount[i], "pending", now.Add(7*24*time.Hour)); err != nil {
+			return err
+		}
+	}
+	for i := range res.Invitations.ExistingAccount {
+		if err := insertInvite(&res.Invitations.ExistingAccount[i], "pending", now.Add(7*24*time.Hour)); err != nil {
+			return err
+		}
+	}
+	if err := insertInvite(&res.Invitations.Expired, "pending", now.Add(-24*time.Hour)); err != nil {
+		return err
+	}
+	if err := insertInvite(&res.Invitations.Revoked, "revoked", now.Add(7*24*time.Hour)); err != nil {
+		return err
+	}
+	if err := insertInvite(&res.Invitations.Accepted, "accepted", now.Add(7*24*time.Hour)); err != nil {
+		return err
+	}
+
+	// Password reset tokens for the /reset/[token] page: TokenSlots valid
+	// tokens for ResetUser plus expired and used status fixtures.
+	insertReset := func(tokenID, plain string, expires time.Time, usedAt *time.Time) error {
+		return exec(`INSERT INTO password_reset_tokens (token_id, user_id, token_hash, created_by, expires_at, used_at)
+			VALUES ($1, $2, $3, 'opu_e2e', $4, $5) ON CONFLICT (token_id) DO NOTHING`,
+			tokenID, res.ResetUser.ID, token.HashSecret(plain), expires, usedAt)
+	}
+	for i, tok := range res.ResetTokens.Valid {
+		if err := insertReset(fmt.Sprintf("prt_e2e_%s_valid_%d", res.Suffix, i), tok, now.Add(time.Hour), nil); err != nil {
+			return err
+		}
+	}
+	if err := insertReset("prt_e2e_"+res.Suffix+"_expired", res.ResetTokens.Expired, now.Add(-time.Minute), nil); err != nil {
+		return err
+	}
+	usedAt := now.Add(-time.Minute)
+	if err := insertReset("prt_e2e_"+res.Suffix+"_used", res.ResetTokens.Used, now.Add(time.Hour), &usedAt); err != nil {
+		return err
+	}
+
+	// Fixed timestamps inside the current UTC month so re-runs keep the same
+	// partition rows (idempotent) and stay inside provisioned partitions.
+	base := time.Date(now.Year(), now.Month(), 1, 1, 0, 0, 0, time.UTC)
+	if err := seedCallAndUsage(ctx, tx, res, base, gptID, claudeID); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("seed: commit: %w", err)
+	}
+	return nil
+}
+
+type seededCall struct {
+	n            int
+	endpoint     string
+	stream       bool
+	model        string
+	modelID      string
+	status       int
+	errorCode    *string
+	errorMsg     *string
+	latencyMs    int
+	ttftMs       *int
+	metered      bool
+	usageNote    *string
+	inputTokens  int
+	outputTokens int
+}
+
+func strPtr(s string) *string { return &s }
+
+func seedCallAndUsage(ctx context.Context, tx *sql.Tx, res *Result, base time.Time, gptID, claudeID string) error {
+	t1 := int(120)
+	t2 := int(340)
+	calls := []seededCall{
+		{1, "/v1/chat/completions", false, "gpt-x", gptID, 200, nil, nil, 420, &t1, true, nil, 1200, 350},
+		{2, "/v1/chat/completions", true, "gpt-x", gptID, 200, nil, nil, 880, &t2, true, nil, 900, 640},
+		{3, "/v1/chat/completions", false, "claude-x", claudeID, 200, nil, nil, 1500, nil, true, nil, 2100, 800},
+		{4, "/v1/embeddings", false, "gpt-x", gptID, 200, nil, nil, 180, nil, true, nil, 400, 0},
+		{5, "/v1/chat/completions", false, "gpt-x", gptID, 400, strPtr("invalid_request"), strPtr("The request is invalid."), 12, nil, false, nil, 0, 0},
+		{6, "/v1/chat/completions", true, "claude-x", claudeID, 429, strPtr("rate_limit_exceeded"), strPtr("Rate limit exceeded: requests per minute limit is 600"), 5, nil, false, nil, 0, 0},
+	}
+	for i, c := range calls {
+		if i >= len(res.RequestIDs) {
+			break
+		}
+		requestID := res.RequestIDs[i]
+		recordedAt := base.Add(time.Duration(c.n) * time.Minute)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO call_records
+			(request_id, org_id, project_id, api_key_id, endpoint, stream, model, http_status, error_code, error_message, latency_ms, ttft_ms, metered, usage_note, recorded_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			ON CONFLICT (request_id, recorded_at) DO NOTHING`,
+			requestID, res.OrgID, res.Project.ID, res.APIKey.ID, c.endpoint, c.stream, c.model, c.status,
+			c.errorCode, c.errorMsg, c.latencyMs, c.ttftMs, c.metered, c.usageNote, recordedAt); err != nil {
+			return fmt.Errorf("seed: insert call record: %w", err)
+		}
+		if c.inputTokens == 0 && c.outputTokens == 0 {
+			continue
+		}
+		total := c.inputTokens + c.outputTokens
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_events
+			(request_id, org_id, project_id, api_key_id, model_id, model_name, input_tokens, output_tokens, cache_read_tokens, total_tokens, estimated, status, event_time)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, false, 'success', $10)
+			ON CONFLICT (request_id, event_time) DO NOTHING`,
+			requestID, res.OrgID, res.Project.ID, res.APIKey.ID, c.modelID, c.model, c.inputTokens, c.outputTokens, total, recordedAt); err != nil {
+			return fmt.Errorf("seed: insert usage event: %w", err)
+		}
+	}
+
+	// Hour and day aggregates for the two models.
+	aggregates := []struct {
+		granularity string
+		bucket      time.Time
+		modelID     string
+		requests    int64
+		input       int64
+		output      int64
+		total       int64
+	}{
+		{"hour", base, gptID, 3, 2500, 990, 3490},
+		{"hour", base, claudeID, 1, 2100, 800, 2900},
+		{"day", base, gptID, 3, 2500, 990, 3490},
+		{"day", base, claudeID, 1, 2100, 800, 2900},
+	}
+	for _, a := range aggregates {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, input_tokens, output_tokens, cache_read_tokens, total_tokens, interrupted_requests, estimated_events)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, 0, 0)
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id) DO NOTHING`,
+			a.granularity, a.bucket, res.OrgID, res.Project.ID, res.APIKey.ID, a.modelID,
+			a.requests, a.input, a.output, a.total); err != nil {
+			return fmt.Errorf("seed: insert usage aggregate: %w", err)
+		}
+	}
+	return nil
+}
+
+func firstLine(q string) string {
+	q = strings.TrimSpace(q)
+	if i := strings.IndexByte(q, '\n'); i >= 0 {
+		return q[:i]
+	}
+	return q
+}

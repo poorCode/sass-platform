@@ -206,6 +206,20 @@ type InvitationListResp struct {
 	NextCursor *string          `json:"next_cursor"`
 }
 
+type InvitationPreviewResp struct {
+	Status     string `json:"status"`
+	OrgName    string `json:"org_name"`
+	Inviter    string `json:"inviter"`
+	Role       string `json:"role"`
+	Email      string `json:"email"`
+	HasAccount bool   `json:"has_account"`
+	ExpiresAt  string `json:"expires_at"`
+}
+
+type InvitationTokenReq struct {
+	Token string `path:"token"`
+}
+
 type KeyEventsReq struct {
 	ID     string `path:"id"`
 	Limit  int    `form:"limit,optional"`
@@ -353,6 +367,14 @@ type QuotaResp struct {
 type ResetPasswordReq struct {
 	Token       string `json:"token" validate:"required"`
 	NewPassword string `json:"new_password" validate:"required"`
+}
+
+type ResetTokenReq struct {
+	Token string `path:"token"`
+}
+
+type ResetTokenResp struct {
+	Valid bool `json:"valid"`
 }
 
 type SessionResp struct {

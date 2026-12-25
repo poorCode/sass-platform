@@ -15,7 +15,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (43 API endpoints + 2 health probes)
+## Endpoints (46 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -30,6 +30,8 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | session | GET | `/console/api/session` | `session.SessionHandler` | current user + org + role + CSRF token + orgs |
 | session | POST | `/console/api/session/org` | `session.SwitchOrgHandler` | switch current org (active Membership; audited) |
 | auth | POST | `/console/api/client-errors` | `auth.ClientErrorsHandler` | unauthenticated, rate-limited, whitelisted fields, not stored |
+| auth | GET | `/console/api/auth/invitations/:token` | `auth.GetInvitationPreviewHandler` | unauthenticated invite token preview (status/org/inviter/role/has_account) |
+| auth | GET | `/console/api/auth/reset-password/:token` | `auth.ValidateResetTokenHandler` | unauthenticated reset token validation `{valid}` (no token-state distinction) |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
 | org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor) |
@@ -60,6 +62,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | usage | GET | `/console/api/usage/summary` | `usage.GetUsageSummaryHandler` | overview KPIs + series |
 | usage | POST | `/console/api/usage/exports` | `usage.CreateUsageExportHandler` | async CSV export job |
 | usage | GET | `/console/api/usage/exports/:id` | `usage.GetUsageExportHandler` | export job status + download URL |
+| usage | GET | `/console/api/usage/exports/:id/download` | `usage.DownloadUsageExportHandler` | stream completed CSV export |
 | callrecords | GET | `/console/api/call-records` | `callrecords.ListCallRecordsHandler` | call records (filters, cursor, default 24h) |
 | callrecords | GET | `/console/api/call-records/:request_id` | `callrecords.GetCallRecordHandler` | call record detail (+ UsageEvent link) |
 | models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price (no `router_model_id`) |
@@ -67,8 +70,8 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
 > is implemented in IMP-05..IMP-08 (IMP-05 auth/session, IMP-06 org/members/
-> invitations, IMP-07 projects/API keys + Idempotency-Key). The remaining
-> groups (quota, usage, callrecords, models, audit) are stubs until IMP-08.
+> invitations, IMP-07 projects/API keys + Idempotency-Key, IMP-08 quota /
+> usage + exports / call records / models / audit / client-errors).
 
 ## Projects and API keys (IMP-07)
 
@@ -122,6 +125,9 @@ Redis:
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
+Usage:
+  # Directory for async CSV export files (IMP-08; default $TMPDIR/sass-platform-usage-exports).
+  ExportDir: "${USAGE_EXPORT_DIR}"
 DevServer:
   Port: 6060
   EnableMetrics: true
@@ -162,8 +168,67 @@ IMP-06 implements the org / members / invitations group (`internal/org`
 service, `internal/rbac` matrix, `internal/logic/org`, `internal/handler/org`):
 `GET/PATCH /org`, `GET /members`, `PATCH/DELETE /members/:id`,
 `POST /members/leave`, `GET/POST /invitations`,
-`POST /invitations/:id/resend` (≤3), `DELETE /invitations/:id`. The other
-groups remain generated stubs until IMP-07..08.
+`POST /invitations/:id/resend` (≤3), `DELETE /invitations/:id`.
+
+IMP-08 implements quota, usage, call records, model catalog read, audit
+events and client-errors (`internal/quota`, `internal/usage`,
+`internal/callrecords`, `internal/catalog`, `internal/audit`,
+`internal/clienterrors`, `internal/timeparams`):
+
+- `GET /projects/:id/quota`: effective quota (the project's `quotas` row or
+  the platform default 600 RPM / 200k TPM / 50 concurrency / 10M monthly
+  tokens) + `peak_30d` = max daily requests/tokens over the last 30 UTC days
+  from `usage_aggregates` (day granularity). Read-only; cross-org 404.
+- `GET /usage`: `granularity=hour|day` (default `day`), `dimension=project|key|model`
+  (default `project`), filters `project`/`key`/`model` (id or public
+  `model_name`), `from`/`to` RFC 3339 UTC (default last 7 days, max 366 days);
+  buckets ascending by `bucket_start` (then dimension value). Errors →
+  `400 validation_failed` with `param`.
+- `GET /usage/summary`: `range=24h|7d|30d|90d` (default `24h`) → `requests`,
+  `total_tokens`, `error_rate`, `avg_latency_ms` and a `series` (hour buckets
+  for 24h/7d, day buckets for 30d/90d) computed from `call_records`
+  (`http_status >= 400 OR error_code IS NOT NULL` counts as an error).
+- `POST /usage/exports`: creates an async UsageEvent-level CSV export over
+  `from`/`to` (required, UTC, ≤366 days; optional `granularity`, `project`,
+  `key`, `model`), row cap 1,000,000 (exceeded → `400 validation_failed` param
+  `to`), returns **201** `ExportJobResp` with status `pending`, accepts
+  `Idempotency-Key` (replays the same job id). A background worker writes the
+  CSV into `Usage.ExportDir` (default `$TMPDIR/sass-platform-usage-exports`)
+  and updates the `usage_exports` row; failures mark the job `failed` with an
+  error message; pending jobs are re-scheduled on startup.
+- `GET /usage/exports/:id`: status (`pending|running|completed|failed`; a
+  completed job past `expires_at` reports `expired` with no download URL) +
+  `download_url` + `row_count` + `completed_at`; cross-org/unknown → 404.
+- `GET /usage/exports/:id/download`: authenticated session read (same `Read`
+  permission) streaming `text/csv` (`Content-Disposition: attachment`); not
+  ready → `409 conflict`; expired/cross-org/unknown → 404.
+- `GET /call-records`: filters `project`/`key`/`model`/`status`
+  (`2xx|4xx|5xx|error` or exact code)/`error_code`/`request_id`/`from`/`to`
+  (default last 24h), `limit` (default 50 max 100), opaque `cursor`, `sort`
+  whitelist `recorded_at` (default, newest first) or `latency_ms` (prefix `-`
+  for descending; any other field → `400 validation_failed` param `sort`).
+- `GET /call-records/:request_id`: the record detail (token snapshot,
+  `usage_note`, `upstream_error`) plus `usage_event_found` and the
+  `usage_event` locator (`request_id`, `found`, `status` from `usage_events`);
+  cross-org/unknown → 404.
+- `GET /models`: `active` + `deprecated` models (ordered by `model_name`,
+  cursor-paginated) with the price version effective now
+  (`effective_from <= now < effective_to`) and `billing_unit=per_1m_tokens`;
+  `router_model_id` is never exposed; `disabled`/`retired` are hidden.
+- `GET /audit-events`: Owner/Admin only (Developer/Viewer 403 `forbidden`);
+  filters `from`/`to`/`actor`/`action`/`target` (`type:id` or bare id), cursor
+  pagination (`created_at DESC, event_id DESC`); returns `before`/`after` as
+  stored (already whitelisted + email-masked at write time) and full `ip` /
+  `user_agent`.
+- `GET /members`: `last_login_at` is returned to Owner/Admin and omitted for
+  Developer/Viewer (T-AUD-09).
+- `POST /client-errors`: unauthenticated, no CSRF, JSON only; whitelists
+  `{route, message ≤1KB, stack ≤8KB, request_id?, user_agent ≤512}`, ignores
+  extra keys, `route` must be a relative path starting with `/` (absolute
+  URLs rejected), scrubs every logged field with `redact.Scrub`, never writes
+  to the database and never logs/stores the IP (IP only keys the Redis rate
+  limit: 30 reports/minute/IP → 429 `too_many_attempts` + `Retry-After`;
+  Redis failure fails open); returns `200 {"status":"ok"}`.
 
 ## Regenerate
 

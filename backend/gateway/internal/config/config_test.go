@@ -15,6 +15,7 @@ func TestLoadGatewayYAML(t *testing.T) {
 	t.Setenv("REDIS_ADDR", "127.0.0.1:6379")
 	t.Setenv("ROUTER_ENDPOINTS", `["http://router-1:9000","http://router-2:9000"]`)
 	t.Setenv("X_PLATFORM_SERVICE_TOKEN", "svc-secret")
+	t.Setenv("METERING_SPOOL_DIR", "/tmp/spool-test")
 
 	var c config.Config
 	path := filepath.Join("..", "..", "etc", "gateway.yaml")
@@ -46,6 +47,9 @@ func TestLoadGatewayYAML(t *testing.T) {
 	}
 	if c.Metering.Stream != "metering:events" || c.Metering.MaxLen != 100000 {
 		t.Fatalf("Metering = %+v", c.Metering)
+	}
+	if c.Metering.SpoolDir != "/tmp/spool-test" || c.Metering.PGRetries != 2 || c.Metering.ReplayInterval.String() != "30s" {
+		t.Fatalf("Metering fallback config = %+v", c.Metering)
 	}
 	if c.Catalog.RefreshInterval.String() != "30s" || c.Catalog.VersionPollInterval.String() != "1s" {
 		t.Fatalf("Catalog = %+v", c.Catalog)

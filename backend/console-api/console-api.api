@@ -90,6 +90,36 @@ type ResetPasswordReq {
 	NewPassword string `json:"new_password" validate:"required"`
 }
 
+// InvitationPreviewResp is the unauthenticated preview of an invitation token
+// for the /invite/[token] page (docs/architecture/console-ia.md §5.8):
+// org name, inviter, role, effective status and whether the invited email
+// already has an account.
+type InvitationPreviewResp {
+	Status     string `json:"status"`
+	OrgName    string `json:"org_name"`
+	Inviter    string `json:"inviter"`
+	Role       string `json:"role"`
+	Email      string `json:"email"`
+	HasAccount bool   `json:"has_account"`
+	ExpiresAt  string `json:"expires_at"`
+}
+
+type InvitationTokenReq {
+	Token string `path:"token"`
+}
+
+// ResetTokenResp is the unauthenticated validation result for a one-time
+// password reset token rendered by the /reset/[token] page
+// (docs/architecture/ops-console.md §4.4). Invalid, expired and used tokens
+// all report valid=false.
+type ResetTokenReq {
+	Token string `path:"token"`
+}
+
+type ResetTokenResp {
+	Valid bool `json:"valid"`
+}
+
 type SessionResp {
 	User       UserItem     `json:"user"`
 	CurrentOrg OrgItem      `json:"current_org"`
@@ -523,6 +553,12 @@ service console-api {
 
 	@handler ClientErrors
 	post /client-errors (ClientErrorReq) returns (StatusResp)
+
+	@handler GetInvitationPreview
+	get /auth/invitations/:token (InvitationTokenReq) returns (InvitationPreviewResp)
+
+	@handler ValidateResetToken
+	get /auth/reset-password/:token (ResetTokenReq) returns (ResetTokenResp)
 }
 
 // Session-required endpoints: AuthMiddleware validates the session cookie;
@@ -669,6 +705,9 @@ service console-api {
 
 	@handler GetUsageExport
 	get /usage/exports/:id (ExportIDReq) returns (ExportJobResp)
+
+	@handler DownloadUsageExport
+	get /usage/exports/:id/download (ExportIDReq)
 }
 
 @server (

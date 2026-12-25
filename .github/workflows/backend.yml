@@ -71,7 +71,12 @@ jobs:
             internal/apikey internal/idempotency console-api/internal/access \
             console-api/internal/projects console-api/internal/keys \
             internal/metering gateway/internal/auth gateway/internal/catalog gateway/internal/httpmw \
-            gateway/internal/proxy gateway/internal/server gateway/internal/tracing
+            gateway/internal/proxy gateway/internal/server gateway/internal/tracing \
+            usage/internal/consumer usage/internal/cost usage/internal/jobs usage/internal/probe \
+            usage/internal/rebuild usage/internal/retention usage/internal/server \
+            console-api/internal/timeparams console-api/internal/quota console-api/internal/catalog \
+            console-api/internal/audit console-api/internal/callrecords console-api/internal/usage \
+            console-api/internal/clienterrors
 
       - name: Stop test compose
         if: always()

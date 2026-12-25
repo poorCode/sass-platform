@@ -24,7 +24,9 @@ test:
 test-web:
 	cd web && pnpm test
 
-## test-web-e2e: install Playwright Chromium if missing, then run E2E (desktop + mobile)
+## test-web-e2e: install Playwright Chromium if missing, then run E2E (desktop + mobile).
+## The Playwright webServer starts the real console-api + seeded DB via
+## web/scripts/e2e-backend.mjs (starting the compose stack if it is not up).
 test-web-e2e:
 	cd web && pnpm exec playwright install chromium && pnpm test:e2e
 

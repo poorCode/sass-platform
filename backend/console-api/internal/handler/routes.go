@@ -50,6 +50,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Handler: auth.ForgotPasswordHandler(serverCtx),
 			},
 			{
+				Method:  http.MethodGet,
+				Path:    "/auth/invitations/:token",
+				Handler: auth.GetInvitationPreviewHandler(serverCtx),
+			},
+			{
 				Method:  http.MethodPost,
 				Path:    "/auth/login",
 				Handler: auth.LoginHandler(serverCtx),
@@ -58,6 +63,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Method:  http.MethodPost,
 				Path:    "/auth/reset-password",
 				Handler: auth.ResetPasswordHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/auth/reset-password/:token",
+				Handler: auth.ValidateResetTokenHandler(serverCtx),
 			},
 			{
 				Method:  http.MethodPost,
@@ -329,6 +339,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Method:  http.MethodGet,
 					Path:    "/usage/exports/:id",
 					Handler: usage.GetUsageExportHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/usage/exports/:id/download",
+					Handler: usage.DownloadUsageExportHandler(serverCtx),
 				},
 				{
 					Method:  http.MethodGet,

@@ -421,3 +421,61 @@ func TestDropExpired_PrunesDedupRegistryKeys(t *testing.T) {
 		t.Errorf("current dedup key pruned: usage_event_keys=%d, want 1", nowKeys)
 	}
 }
+
+// DropExpiredTables drops only the named tables' expired partitions and
+// leaves other tables (notably audit_events / ops_audit_events) intact.
+func TestDropExpiredTables_OnlyNamedTables(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	old := time.Date(2022, 3, 15, 0, 0, 0, 0, time.UTC)
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "audit_events", "ops_audit_events"} {
+		if _, err := partition.EnsureMonth(ctx, db, table, old); err != nil {
+			t.Fatalf("EnsureMonth(%s): %v", table, err)
+		}
+	}
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	dropped, err := partition.DropExpiredTables(ctx, db, now, "usage_events", "call_records", "usage_aggregates")
+	if err != nil {
+		t.Fatalf("DropExpiredTables: %v", err)
+	}
+	if len(dropped) != 3 {
+		t.Fatalf("dropped = %+v, want 3 usage tables", dropped)
+	}
+	if hasPartition(t, db, "usage_events", "usage_events_2022_03") || hasPartition(t, db, "call_records", "call_records_2022_03") ||
+		hasPartition(t, db, "usage_aggregates", "usage_aggregates_2022_03") {
+		t.Fatal("usage partitions not dropped")
+	}
+	// Audit partitions must be untouched.
+	if !hasPartition(t, db, "audit_events", "audit_events_2022_03") || !hasPartition(t, db, "ops_audit_events", "ops_audit_events_2022_03") {
+		t.Fatal("audit partitions were dropped by usage retention")
+	}
+	if _, err := partition.DropExpiredTables(ctx, db, now, "no_such_table"); err == nil {
+		t.Fatal("unknown table accepted")
+	}
+}
+
+// DropExpiredTables prunes the dedup registries of dropped metering
+// partitions (matching the same retention).
+func TestDropExpiredTables_PrunesDedupKeys(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	old := time.Date(2022, 3, 15, 0, 0, 0, 0, time.UTC)
+	if _, err := partition.EnsureMonth(ctx, db, "usage_events", old); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO usage_event_keys (request_id, event_time) VALUES ('req_old', $1), ('req_new', now())`, old); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	if _, err := partition.DropExpiredTables(ctx, db, now, "usage_events"); err != nil {
+		t.Fatal(err)
+	}
+	var oldCount, newCount int
+	_ = db.QueryRow(`SELECT count(*) FROM usage_event_keys WHERE request_id='req_old'`).Scan(&oldCount)
+	_ = db.QueryRow(`SELECT count(*) FROM usage_event_keys WHERE request_id='req_new'`).Scan(&newCount)
+	if oldCount != 0 || newCount != 1 {
+		t.Fatalf("dedup keys old=%d new=%d, want 0/1", oldCount, newCount)
+	}
+}

@@ -6,6 +6,8 @@ package callrecords
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/callrecords"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +28,20 @@ func NewListCallRecordsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *L
 	}
 }
 
+// ListCallRecords returns the current org's call records (filters, cursor,
+// sort whitelist, default last 24h).
 func (l *ListCallRecordsLogic) ListCallRecords(req *types.CallRecordsQuery) (resp *types.CallRecordListResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	page, err := l.svcCtx.CallRecords.ListRecords(l.ctx, sessionauth.SessionFromContext(l.ctx), callrecords.ListInput{
+		Project: req.Project, Key: req.Key, Model: req.Model, Status: req.Status,
+		ErrorCode: req.ErrorCode, RequestID: req.RequestID, From: req.From, To: req.To,
+		Limit: req.Limit, Cursor: req.Cursor, Sort: req.Sort,
+	})
+	if err != nil {
+		return nil, err
+	}
+	items := make([]types.CallRecordItem, len(page.Items))
+	for i := range page.Items {
+		items[i] = recordItemFromView(&page.Items[i])
+	}
+	return &types.CallRecordListResp{Items: items, NextCursor: page.NextCursor}, nil
 }

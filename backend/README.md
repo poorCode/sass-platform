@@ -4,8 +4,10 @@ Go module (Go 1.25.0 + `toolchain go1.26.12`, go-zero / goctl v1.11.0 — ADR-00
 
 ```
 backend/
-  console-api/    control-plane API (/console/api): 43-endpoint .api contract + goctl skeletons + API.md
+  console-api/    control-plane API (/console/api): 46-endpoint .api contract + goctl skeletons + API.md
+  gateway/        data-plane /v1 API gateway (stateless rest.Server, port 8080)
   ops-api/        internal ops API (/ops/api): 22-endpoint .api contract + goctl skeletons + API.md
+  usage/          G4 metering consumer + daily jobs deployable (no public ingress; /healthz,/readyz)
   cmd/
     errorcatalog/ regenerate/verify the error catalog from docs/api/v1-contract.md §5.2
     fakerouter/   thin binary exposing internal/testutil/fakerouter scenarios
@@ -22,6 +24,9 @@ backend/
     estimator/    local tiktoken BPE tokenizer (OpenAI families) + bytes/4 fallback, usage_note constants, Reserve formula
     httpmw/       CSRF double-check, JSON-only content type, security headers, request-ID middleware
     ids/          injectable prefixed-ULID generator (Real / deterministic NewSequence)
+    metering/     metering Event/UsageEvent/CallRecord shape, Redis enqueuer, fallback chain
+                  (XADD→PG→spool→replay), transactional PG writer, upstream_error sanitization,
+                  interrupted-usage rules, usage_aggregates query helper
     pagination/   cursor pagination (limit default 50 max 100, opaque base64url cursor, Page{items,next_cursor})
     partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
     redact/       redact.Scrub / Sensitive / ScrubMap / ScrubHeader (T-OBS-01)
@@ -98,7 +103,7 @@ Shared-library conventions (IMP-03):
 
 Contract workflow (IMP-04):
 
-- `console-api/console-api.api` (43 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
+- `console-api/console-api.api` (46 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
   route/type contracts; `backend/internal/contract` checks they match
   `docs/api/console-api.md` §2 and `docs/architecture/ops-console.md` §4.2 one-to-one, and
   loads the golden fixtures under `backend/testdata/golden/`. Contract changes update the
