@@ -6,6 +6,7 @@ package callrecords
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +27,19 @@ func NewGetCallRecordLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Get
 	}
 }
 
+// GetCallRecord returns one call record with its UsageEvent locator.
 func (l *GetCallRecordLogic) GetCallRecord(req *types.CallRecordDetailReq) (resp *types.CallRecordDetailResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	detail, err := l.svcCtx.CallRecords.GetRecord(l.ctx, sessionauth.SessionFromContext(l.ctx), req.RequestID)
+	if err != nil {
+		return nil, err
+	}
+	return &types.CallRecordDetailResp{
+		Record:          recordItemFromView(&detail.Record),
+		UsageEventFound: detail.UsageEventFound,
+		UsageEvent: types.UsageEventLocator{
+			RequestID: detail.UsageEvent.RequestID,
+			Found:     detail.UsageEvent.Found,
+			Status:    detail.UsageEvent.Status,
+		},
+	}, nil
 }
