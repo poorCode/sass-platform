@@ -709,3 +709,39 @@ func TestUsers_ResetTwiceAndRemovedMembership(t *testing.T) {
 		}
 	}
 }
+
+// Middle insert: a new version between two existing ones closes the earlier
+// row at the new effective_from and the new row at the later one.
+func TestPrices_MiddleInsertRelinksBothNeighbours(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	m, err := f.svc.CreateModel(ctx, f.actor, ops.CreateModelInput{
+		ModelName: "mid", Provider: "p", RouterModelID: "r", Modalities: []string{"text"}, ContextWindow: 1, MaxOutputTokens: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, from := range []string{"2026-01-01T00:00:00Z", "2026-06-01T00:00:00Z"} {
+		if _, err := f.svc.AddModelPrice(ctx, f.actor, ops.AddPriceInput{ModelID: m.ID, InputPrice: 1, OutputPrice: 1, EffectiveFrom: from}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mid, err := f.svc.AddModelPrice(ctx, f.actor, ops.AddPriceInput{ModelID: m.ID, InputPrice: 5, OutputPrice: 5, EffectiveFrom: "2026-03-01T00:00:00Z"})
+	if err != nil {
+		t.Fatalf("middle insert: %v", err)
+	}
+	if mid.EffectiveTo == nil || mid.EffectiveTo.UTC().Format(time.RFC3339) != "2026-06-01T00:00:00Z" {
+		t.Fatalf("middle effective_to = %v, want 2026-06-01", mid.EffectiveTo)
+	}
+	all, err := f.svc.ListModelPrices(ctx, ops.ListPricesInput{ModelID: m.ID})
+	if err != nil || len(all.Items) != 3 {
+		t.Fatalf("prices = %+v %v", all, err)
+	}
+	if all.Items[0].EffectiveTo == nil || all.Items[0].EffectiveTo.UTC().Format(time.RFC3339) != "2026-03-01T00:00:00Z" {
+		t.Fatalf("first effective_to = %v, want 2026-03-01", all.Items[0].EffectiveTo)
+	}
+	if all.Items[1].EffectiveTo == nil || all.Items[1].EffectiveTo.UTC().Format(time.RFC3339) != "2026-06-01T00:00:00Z" || all.Items[1].InputPrice != 5 {
+		t.Fatalf("middle row = %+v", all.Items[1])
+	}
+}
