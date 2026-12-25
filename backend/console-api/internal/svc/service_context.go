@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
@@ -34,6 +35,7 @@ type ServiceContext struct {
 	Catalog     *catalog.Service
 	Audit       *audit.Service
 	CallRecords *callrecords.Service
+	Usage       *usage.Service
 
 	// Middleware fields consumed by the goctl-generated routes.go
 	// (rest.WithMiddlewares([]{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware}, ...)).
@@ -70,6 +72,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Catalog:     catalogSvc,
 		Audit:       auditSvc,
 		CallRecords: callRecordsSvc,
+		Usage:       usage.NewService(db, clock.System{}, usage.Config{ExportDir: c.Usage.ExportDir}),
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle

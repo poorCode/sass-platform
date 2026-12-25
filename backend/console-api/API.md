@@ -15,7 +15,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (43 API endpoints + 2 health probes)
+## Endpoints (44 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -60,6 +60,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | usage | GET | `/console/api/usage/summary` | `usage.GetUsageSummaryHandler` | overview KPIs + series |
 | usage | POST | `/console/api/usage/exports` | `usage.CreateUsageExportHandler` | async CSV export job |
 | usage | GET | `/console/api/usage/exports/:id` | `usage.GetUsageExportHandler` | export job status + download URL |
+| usage | GET | `/console/api/usage/exports/:id/download` | `usage.DownloadUsageExportHandler` | stream completed CSV export |
 | callrecords | GET | `/console/api/call-records` | `callrecords.ListCallRecordsHandler` | call records (filters, cursor, default 24h) |
 | callrecords | GET | `/console/api/call-records/:request_id` | `callrecords.GetCallRecordHandler` | call record detail (+ UsageEvent link) |
 | models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price (no `router_model_id`) |

@@ -6,6 +6,7 @@ package usage
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 
@@ -26,8 +27,11 @@ func NewGetUsageExportLogic(ctx context.Context, svcCtx *svc.ServiceContext) *Ge
 	}
 }
 
+// GetUsageExport returns one export job's status and download link.
 func (l *GetUsageExportLogic) GetUsageExport(req *types.ExportIDReq) (resp *types.ExportJobResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	job, err := l.svcCtx.Usage.GetExport(l.ctx, sessionauth.SessionFromContext(l.ctx), req.ID)
+	if err != nil {
+		return nil, err
+	}
+	return exportJobRespFromView(job), nil
 }

@@ -332,6 +332,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				},
 				{
 					Method:  http.MethodGet,
+					Path:    "/usage/exports/:id/download",
+					Handler: usage.DownloadUsageExportHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
 					Path:    "/usage/summary",
 					Handler: usage.GetUsageSummaryHandler(serverCtx),
 				},

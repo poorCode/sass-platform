@@ -4,7 +4,7 @@ Go module (Go 1.25.0 + `toolchain go1.26.12`, go-zero / goctl v1.11.0 — ADR-00
 
 ```
 backend/
-  console-api/    control-plane API (/console/api): 43-endpoint .api contract + goctl skeletons + API.md
+  console-api/    control-plane API (/console/api): 44-endpoint .api contract + goctl skeletons + API.md
   ops-api/        internal ops API (/ops/api): 22-endpoint .api contract + goctl skeletons + API.md
   cmd/
     errorcatalog/ regenerate/verify the error catalog from docs/api/v1-contract.md §5.2
@@ -98,7 +98,7 @@ Shared-library conventions (IMP-03):
 
 Contract workflow (IMP-04):
 
-- `console-api/console-api.api` (43 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
+- `console-api/console-api.api` (44 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
   route/type contracts; `backend/internal/contract` checks they match
   `docs/api/console-api.md` §2 and `docs/architecture/ops-console.md` §4.2 one-to-one, and
   loads the golden fixtures under `backend/testdata/golden/`. Contract changes update the

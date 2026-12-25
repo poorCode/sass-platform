@@ -82,6 +82,7 @@
 | GET | `/usage/summary` | 概览 KPI（请求数、token 合计、错误率、近 N 天曲线） |
 | POST | `/usage/exports` | 异步 CSV 导出（UsageEvent 级明细，上限约 100 万行），返回导出任务 id |
 | GET | `/usage/exports/:id` | 导出任务状态 + 下载链接 |
+| GET | `/usage/exports/:id/download` | 下载已完成的 CSV 导出文件（需登录会话；跨 Org 404） |
 
 ### 2.7 调用记录
 

@@ -6,8 +6,10 @@ package usage
 import (
 	"context"
 
+	sessionauth "github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
+	usagesvc "github.com/poorCode/sass-platform/backend/console-api/internal/usage"
 
 	"github.com/zeromicro/go-zero/core/logx"
 )
@@ -26,8 +28,15 @@ func NewCreateUsageExportLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 	}
 }
 
+// CreateUsageExport creates an asynchronous CSV export job (Idempotency-Key
+// handled by the handler).
 func (l *CreateUsageExportLogic) CreateUsageExport(req *types.CreateExportReq) (resp *types.ExportJobResp, err error) {
-	// todo: add your logic here and delete this line
-
-	return
+	job, err := l.svcCtx.Usage.CreateExport(l.ctx, sessionauth.SessionFromContext(l.ctx), usagesvc.CreateExportInput{
+		Granularity: req.Granularity, Project: req.Project, Key: req.Key, Model: req.Model,
+		From: req.From, To: req.To,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return exportJobRespFromView(job), nil
 }
