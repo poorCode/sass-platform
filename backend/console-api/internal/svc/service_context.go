@@ -8,8 +8,10 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/keys"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/middleware"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
@@ -18,10 +20,12 @@ import (
 type ServiceContext struct {
 	Config config.Config
 
-	DB   *sql.DB
-	RDS  *redis.Redis
-	Auth *auth.Service
-	Org  *org.Service
+	DB       *sql.DB
+	RDS      *redis.Redis
+	Auth     *auth.Service
+	Org      *org.Service
+	Projects *projects.Service
+	Keys     *keys.Service
 
 	// Middleware fields consumed by the goctl-generated routes.go
 	// (rest.WithMiddlewares([]{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware}, ...)).
@@ -40,12 +44,16 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		ResetPasswordMaxPerIP: c.Auth.ResetPasswordMaxPerIP,
 	})
 	orgSvc := org.NewService(db, clock.System{}, org.Config{SiteOrigin: c.Auth.SiteOrigin})
+	projectsSvc := projects.NewService(db, rds, clock.System{})
+	keysSvc := keys.NewService(db, rds, clock.System{})
 	ctx := &ServiceContext{
-		Config: c,
-		DB:     db,
-		RDS:    rds,
-		Auth:   authSvc,
-		Org:    orgSvc,
+		Config:   c,
+		DB:       db,
+		RDS:      rds,
+		Auth:     authSvc,
+		Org:      orgSvc,
+		Projects: projectsSvc,
+		Keys:     keysSvc,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
