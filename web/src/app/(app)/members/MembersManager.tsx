@@ -1,0 +1,898 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { Button, Card, Label, ListBox, Select, Table } from "@heroui/react";
+import {
+  AlertDialog,
+  EmptyState,
+  FormField,
+  InitialsAvatar,
+  Modal,
+  Spinner,
+  TitledCard,
+  showSuccessToast,
+} from "@/components/ui";
+import {
+  ConsoleErrorCard,
+  OneTimeSecretModal,
+  StatusChip,
+  useConsoleAction,
+  type OneTimeSecret,
+} from "@/components/console";
+import { describeActionError, useSession } from "@/components/session/SessionProvider";
+import { requestJson } from "@/lib/api";
+import { formatRole, formatTime } from "@/lib/format";
+import {
+  avatarToneForEmail,
+  canManageInvitations,
+  canManageOrg,
+  canManageOwner,
+  canSeeLastLogin,
+  consoleActionError,
+  invitationStatusLabel,
+  isUnauthorized,
+  memberRoleOptions,
+  memberStatusLabel,
+  validateInviteForm,
+  validateOrgName,
+} from "@/lib/consoleModel";
+import type { SessionResponse } from "@/lib/sessionModel";
+import type {
+  InvitationCreatedResp,
+  InvitationItem,
+  MemberItem,
+  OrgItem,
+} from "@/lib/consoleTypes";
+
+type ConsoleRole = "owner" | "admin" | "developer" | "viewer";
+
+const ROLE_OPTIONS: { value: ConsoleRole; label: string }[] = [
+  { value: "owner", label: "所有者" },
+  { value: "admin", label: "管理员" },
+  { value: "developer", label: "开发者" },
+  { value: "viewer", label: "查看者" },
+];
+
+function roleLabel(role: string): string {
+  return ROLE_OPTIONS.find((o) => o.value === role)?.label ?? formatRole(role);
+}
+
+/**
+ * 成员与组织 client surface (console-ia §5.6): Organization card (rename,
+ * switch org, leave org), members table (role Select — Owner role Owner-only,
+ * remove with current password, last_login_at only when the role sees it) and
+ * invitations table (create → one-time link + token, resend, revoke).
+ */
+export function MembersManager({
+  session,
+  org,
+  members,
+  invitations,
+}: {
+  session: SessionResponse;
+  org: OrgItem | null;
+  members: MemberItem[];
+  invitations: InvitationItem[];
+}) {
+  const role = session.role;
+  const canManage = canManageInvitations(role);
+  const canSeeLogin = canSeeLastLogin(role);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [secret, setSecret] = useState<OneTimeSecret | null>(null);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <OrganizationCard session={session} org={org} />
+
+      <TitledCard
+        title={`成员${members.length > 0 ? `（${members.length}）` : ""}`}
+        headerAction={
+          canManage ? (
+            <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
+              邀请成员
+            </Button>
+          ) : null
+        }
+      >
+        {members.length === 0 ? (
+          <Card.Content>
+            <EmptyState
+              title="还没有成员"
+              description="邀请第一位成员加入组织。"
+              action={
+                canManage ? (
+                  <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
+                    邀请成员
+                  </Button>
+                ) : undefined
+              }
+            />
+          </Card.Content>
+        ) : (
+          <Card.Content className="px-0 pb-0">
+            <Table role="group" aria-label="成员列表 table">
+              <Table.ScrollContainer role="group" aria-label="成员列表 table scroller">
+                <Table.Content aria-label="成员列表" className="min-w-[820px]">
+                  <Table.Header>
+                    <Table.Column isRowHeader>成员</Table.Column>
+                    <Table.Column>角色</Table.Column>
+                    <Table.Column>状态</Table.Column>
+                    <Table.Column>加入时间</Table.Column>
+                    {canSeeLogin ? <Table.Column>最后登录</Table.Column> : null}
+                    <Table.Column className="text-end">操作</Table.Column>
+                  </Table.Header>
+                  <Table.Body>
+                    {members.map((member) => (
+                      <MemberRow
+                        key={member.id}
+                        member={member}
+                        session={session}
+                        canSeeLogin={canSeeLogin}
+                        canManage={canManage}
+                        canManageOwner={canManageOwner(role)}
+                      />
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
+          </Card.Content>
+        )}
+      </TitledCard>
+
+      <InvitationsCard
+        canManage={canManage}
+        canManageOwner={canManageOwner(role)}
+        invitations={invitations}
+        onResend={(resp) => {
+          setSecret({
+            title: "邀请已重新发送",
+            label: "新邀请链接",
+            secret: resp.invite_link,
+            extra: [{ label: "一次性令牌", value: resp.token, copyLabel: "复制一次性令牌" }],
+            note: `旧链接已失效。请自行将新链接发送给 ${resp.invitation.email}（平台不会发送邮件）。仅显示这一次。`,
+          });
+          showSuccessToast("邀请已重新生成");
+        }}
+      />
+
+      {inviteOpen ? (
+        <InviteDialog
+          callerRole={role}
+          onOpenChange={setInviteOpen}
+          onCreated={(resp) => {
+            setInviteOpen(false);
+            setSecret({
+              title: "邀请已创建",
+              label: "邀请链接",
+              secret: resp.invite_link,
+              extra: [{ label: "一次性令牌", value: resp.token, copyLabel: "复制一次性令牌" }],
+              note: `请自行将邀请链接发送给 ${resp.invitation.email}（平台不会发送邮件）。链接仅显示这一次。`,
+            });
+            showSuccessToast("邀请已创建");
+          }}
+        />
+      ) : null}
+
+      <OneTimeSecretModal secret={secret} onClose={() => setSecret(null)} />
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Organization card: rename, switch org, leave org
+// ---------------------------------------------------------------------------
+
+function OrganizationCard({ session, org }: { session: SessionResponse; org: OrgItem | null }) {
+  const { csrfToken, switchOrg } = useSession();
+  const router = useRouter();
+  const [name, setName] = useState(org?.name ?? session.current_org.name);
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  const canManage = canManageOrg(session.role);
+  const otherOrgs = session.orgs.filter((o) => o.id !== session.current_org.id);
+
+  const saveName = async () => {
+    if (saving) return;
+    const validation = validateOrgName(name);
+    if (validation) {
+      setFieldError(validation);
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await requestJson<OrgItem>("/org", { method: "PATCH", csrfToken, body: { name: name.trim() } });
+      showSuccessToast("组织名称已保存");
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      const info = consoleActionError(err);
+      setError(info);
+      if ((err as { param?: string | null }).param === "name") setFieldError(info.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const switchTo = async (orgId: string) => {
+    if (switching) return;
+    setSwitching(orgId);
+    setSwitchError(null);
+    try {
+      await switchOrg(orgId);
+      showSuccessToast("已切换组织");
+    } catch (err) {
+      setSwitchError(describeActionError(err));
+    } finally {
+      setSwitching(null);
+    }
+  };
+
+  const leaveAction = useConsoleAction();
+
+  const doLeave = async () => {
+    const ok = await leaveAction.run(async () => {
+      await requestJson("/members/leave", { method: "POST", csrfToken });
+      showSuccessToast("已退出组织");
+      setLeaveOpen(false);
+      router.replace("/");
+      router.refresh();
+    });
+    if (!ok) throw new Error("leave failed");
+  };
+
+  return (
+    <TitledCard title="组织">
+      <Card.Content className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <FormField
+            label="组织名称"
+            name="org-name"
+            value={name}
+            onValueChange={(value) => {
+              setName(value);
+              setFieldError(null);
+            }}
+            error={fieldError}
+            isDisabled={!canManage || saving}
+            className="min-w-[220px] flex-1"
+          />
+          {canManage ? (
+            <Button size="sm" isDisabled={saving} onPress={() => void saveName()}>
+              {saving ? (
+                <>
+                  <Spinner size="sm" label="保存中" />
+                  保存中…
+                </>
+              ) : (
+                "保存名称"
+              )}
+            </Button>
+          ) : null}
+        </div>
+        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+
+        {otherOrgs.length > 0 ? (
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-medium text-foreground">切换组织</span>
+            <div className="flex flex-wrap gap-2">
+              {otherOrgs.map((other) => (
+                <Button
+                  key={other.id}
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={switching !== null}
+                  onPress={() => void switchTo(other.id)}
+                >
+                  {switching === other.id ? (
+                    <>
+                      <Spinner size="sm" label="切换中" />
+                      切换中…
+                    </>
+                  ) : (
+                    `切换到 ${other.name}（${formatRole(other.role)}）`
+                  )}
+                </Button>
+              ))}
+            </div>
+            {switchError ? <p className="text-xs text-danger">{switchError}</p> : null}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-3">
+          <p className="text-xs leading-5 text-muted">
+            退出当前组织后需要其他成员重新邀请才能加入；最后一名所有者不能退出。
+          </p>
+          <Button
+            size="sm"
+            variant="danger-soft"
+            onPress={() => setLeaveOpen(true)}
+            isDisabled={leaveAction.pending}
+          >
+            退出组织
+          </Button>
+        </div>
+        {leaveAction.error ? (
+          <ConsoleErrorCard message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
+        ) : null}
+      </Card.Content>
+
+      <AlertDialog
+        isOpen={leaveOpen}
+        onOpenChange={setLeaveOpen}
+        title={`确认退出组织「${org?.name ?? session.current_org.name}」？`}
+        confirmLabel="确认退出"
+        confirmVariant="danger"
+        status="danger"
+        onConfirm={doLeave}
+      >
+        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+          <p>退出后将失去该组织的全部访问权限；如果你是最后一名所有者，该操作会被拒绝。</p>
+          {leaveAction.error ? (
+            <ConsoleErrorCard message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
+          ) : null}
+        </div>
+      </AlertDialog>
+    </TitledCard>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Members table row
+// ---------------------------------------------------------------------------
+
+function MemberRow({
+  member,
+  session,
+  canSeeLogin,
+  canManage,
+  canManageOwner,
+}: {
+  member: MemberItem;
+  session: SessionResponse;
+  canSeeLogin: boolean;
+  canManage: boolean;
+  canManageOwner: boolean;
+}) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
+  const action = useConsoleAction();
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [demoteOpen, setDemoteOpen] = useState(false);
+  const [pendingRole, setPendingRole] = useState<string | null>(null);
+  const isSelf = member.user_id === session.user.id;
+  const options = memberRoleOptions(session.role).filter(
+    (r) => r !== "owner" || canManageOwner,
+  );
+  // Non-owner role changes are Owner/Admin; granting/revoking Owner is Owner-only.
+  const selectable = options.length > 0 && (member.role !== "owner" || canManageOwner);
+
+  const changeRole = async (nextRole: string) => {
+    setPendingRole(null);
+    await action.run(async () => {
+      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
+        method: "PATCH",
+        csrfToken,
+        body: { role: nextRole },
+      });
+      showSuccessToast("成员角色已更新");
+      router.refresh();
+    });
+  };
+
+  return (
+    <Table.Row id={member.id}>
+      <Table.Cell>
+        <span className="flex items-center gap-2">
+          <InitialsAvatar initials={member.email.slice(0, 1).toUpperCase()} tone={avatarToneForEmail(member.email)} />
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-medium text-foreground">
+              {member.email}
+              {isSelf ? <span className="ml-1 text-xs text-muted">（我）</span> : null}
+            </span>
+          </span>
+        </span>
+      </Table.Cell>
+      <Table.Cell>
+        {selectable && !isSelf ? (
+          <Select
+            className="w-[120px]"
+            aria-label={`角色：${member.email}`}
+            selectedKey={member.role}
+            isDisabled={action.pending || pendingRole !== null}
+            onSelectionChange={(key) => {
+              if (key === null) return;
+              const next = String(key);
+              if (next === member.role) return;
+              if (member.role === "owner" || next === "owner") {
+                // Owner-role changes require the current password.
+                setPendingRole(next);
+                setDemoteOpen(true);
+              } else {
+                void changeRole(next);
+              }
+            }}
+          >
+            <Label className="sr-only">角色</Label>
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox aria-label="角色选项">
+                {ROLE_OPTIONS.filter((o) => options.includes(o.value)).map((option) => (
+                  <ListBox.Item key={option.value} id={option.value} textValue={option.label}>
+                    {option.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        ) : (
+          <span className="text-sm">{formatRole(member.role)}</span>
+        )}
+      </Table.Cell>
+      <Table.Cell>
+        <StatusChip label={memberStatusLabel(member.status)} tone={member.status === "active" ? "success" : "default"} />
+      </Table.Cell>
+      <Table.Cell className="text-sm text-muted">{formatTime(member.joined_at)}</Table.Cell>
+      {canSeeLogin ? (
+        <Table.Cell className="text-sm text-muted">
+          {member.last_login_at ? formatTime(member.last_login_at) : "从未登录"}
+        </Table.Cell>
+      ) : null}
+      <Table.Cell>
+        <div className="flex items-center justify-end gap-1">
+          {canManage && !isSelf ? (
+            <Button size="sm" variant="danger-soft" onPress={() => setRemoveOpen(true)}>
+              移除
+            </Button>
+          ) : (
+            <span className="text-xs text-muted">{isSelf ? "当前账号" : "只读"}</span>
+          )}
+        </div>
+        {action.error && !removeOpen && !demoteOpen ? (
+          <div className="mt-2">
+            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+          </div>
+        ) : null}
+      </Table.Cell>
+
+      {removeOpen ? (
+        <ConfirmWithPasswordDialog
+          title={`移除成员 ${member.email}？`}
+          description="移除后该成员将立即失去当前组织的访问权限；请输入当前密码确认。"
+          confirmLabel="确认移除"
+          onOpenChange={setRemoveOpen}
+          onSubmit={async (password) => {
+            await requestJson(`/members/${encodeURIComponent(member.id)}`, {
+              method: "DELETE",
+              csrfToken,
+              body: { password },
+            });
+            showSuccessToast("成员已移除");
+            setRemoveOpen(false);
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {demoteOpen && pendingRole ? (
+        <ConfirmWithPasswordDialog
+          title={pendingRole === "owner" ? `将 ${member.email} 设为所有者？` : `变更所有者角色：${member.email}`}
+          description={
+            pendingRole === "owner"
+              ? "所有者拥有组织全部权限（含授予/撤销所有者）；请输入当前密码确认。"
+              : `将该所有者降级为「${roleLabel(pendingRole)}」；请输入当前密码确认。`
+          }
+          confirmLabel="确认变更"
+          onOpenChange={(open) => {
+            setDemoteOpen(open);
+            if (!open) setPendingRole(null);
+          }}
+          onSubmit={async (password) => {
+            await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
+              method: "PATCH",
+              csrfToken,
+              body: { role: pendingRole, password },
+            });
+            showSuccessToast("成员角色已更新");
+            setDemoteOpen(false);
+            setPendingRole(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
+    </Table.Row>
+  );
+}
+
+function ConfirmWithPasswordDialog({
+  title,
+  description,
+  confirmLabel,
+  onOpenChange,
+  onSubmit,
+}: {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onOpenChange: (open: boolean) => void;
+  onSubmit: (password: string) => Promise<void>;
+}) {
+  const [password, setPassword] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    if (submitting) return;
+    if (!password) {
+      setFieldError("请输入当前密码");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await onSubmit(password);
+    } catch (err) {
+      if (isUnauthorized(err) && (err as { code?: string }).code !== "invalid_credentials") {
+        onOpenChange(false);
+        return;
+      }
+      const info = consoleActionError(err);
+      setError(info);
+      if ((err as { param?: string | null }).param === "password" || info.message === "邮箱或密码错误") {
+        setFieldError(info.message);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen
+      onOpenChange={onOpenChange}
+      title={title}
+      description={description}
+      footer={
+        <>
+          <Button slot="close" variant="tertiary" isDisabled={submitting}>
+            取消
+          </Button>
+          <Button variant="danger" isDisabled={submitting} onPress={() => void submit()}>
+            {submitting ? (
+              <>
+                <Spinner size="sm" label="提交中" />
+                提交中…
+              </>
+            ) : (
+              confirmLabel
+            )}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <FormField
+          label="当前密码"
+          name="confirm-password"
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          onValueChange={(value) => {
+            setPassword(value);
+            setFieldError(null);
+          }}
+          error={fieldError}
+          isRequired
+          isDisabled={submitting}
+        />
+        {error && !fieldError ? (
+          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Invitations card and invite dialog
+// ---------------------------------------------------------------------------
+
+function InvitationsCard({
+  canManage,
+  canManageOwner,
+  invitations,
+  onResend,
+}: {
+  canManage: boolean;
+  canManageOwner: boolean;
+  invitations: InvitationItem[];
+  onResend: (resp: InvitationCreatedResp) => void;
+}) {
+  return (
+    <TitledCard title={`邀请${invitations.length > 0 ? `（${invitations.length}）` : ""}`}>
+      {invitations.length === 0 ? (
+        <Card.Content>
+          <EmptyState
+            title="还没有邀请记录"
+            description="创建邀请后会生成一次性邀请链接，请自行发送给对方（平台不会发送邮件）。"
+          />
+        </Card.Content>
+      ) : (
+        <Card.Content className="px-0 pb-0">
+          <Table role="group" aria-label="邀请列表 table">
+            <Table.ScrollContainer role="group" aria-label="邀请列表 table scroller">
+              <Table.Content aria-label="邀请列表" className="min-w-[720px]">
+                <Table.Header>
+                  <Table.Column isRowHeader>邮箱</Table.Column>
+                  <Table.Column>角色</Table.Column>
+                  <Table.Column>状态</Table.Column>
+                  <Table.Column>过期时间</Table.Column>
+                  {canManage ? <Table.Column className="text-end">操作</Table.Column> : null}
+                </Table.Header>
+                <Table.Body>
+                  {invitations.map((inv) => (
+                    <InvitationRow
+                      key={inv.id}
+                      invitation={inv}
+                      canManage={canManage}
+                      canManageOwner={canManageOwner}
+                      onResend={onResend}
+                    />
+                  ))}
+                </Table.Body>
+              </Table.Content>
+            </Table.ScrollContainer>
+          </Table>
+        </Card.Content>
+      )}
+    </TitledCard>
+  );
+}
+
+function InvitationRow({
+  invitation,
+  canManage,
+  canManageOwner,
+  onResend,
+}: {
+  invitation: InvitationItem;
+  canManage: boolean;
+  canManageOwner: boolean;
+  onResend: (resp: InvitationCreatedResp) => void;
+}) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
+  const action = useConsoleAction();
+  const [revokeOpen, setRevokeOpen] = useState(false);
+  const pending = invitation.status === "pending";
+  const ownerInvite = invitation.role === "owner";
+  const canAct = canManage && pending && (!ownerInvite || canManageOwner);
+
+  const resend = async () => {
+    await action.run(async () => {
+      const resp = await requestJson<InvitationCreatedResp>(
+        `/invitations/${encodeURIComponent(invitation.id)}/resend`,
+        { method: "POST", csrfToken },
+      );
+      onResend(resp);
+      router.refresh();
+    });
+  };
+
+  const revoke = async () => {
+    const ok = await action.run(async () => {
+      await requestJson(`/invitations/${encodeURIComponent(invitation.id)}`, {
+        method: "DELETE",
+        csrfToken,
+      });
+      showSuccessToast("邀请已撤销");
+      setRevokeOpen(false);
+      router.refresh();
+    });
+    if (!ok) throw new Error("revoke failed");
+  };
+
+  return (
+    <Table.Row id={invitation.id}>
+      <Table.Cell className="text-sm">{invitation.email}</Table.Cell>
+      <Table.Cell className="text-sm">{formatRole(invitation.role)}</Table.Cell>
+      <Table.Cell>
+        <StatusChip
+          label={invitationStatusLabel(invitation.status)}
+          tone={
+            invitation.status === "pending"
+              ? "accent"
+              : invitation.status === "accepted"
+                ? "success"
+                : "default"
+          }
+        />
+      </Table.Cell>
+      <Table.Cell className="text-sm text-muted">{formatTime(invitation.expires_at)}</Table.Cell>
+      {canManage ? (
+        <Table.Cell>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {canAct ? (
+              <>
+                <Button size="sm" variant="tertiary" isDisabled={action.pending} onPress={() => void resend()}>
+                  重发
+                </Button>
+                <Button size="sm" variant="danger-soft" onPress={() => setRevokeOpen(true)}>
+                  撤销
+                </Button>
+              </>
+            ) : (
+              <span className="text-xs text-muted">—</span>
+            )}
+          </div>
+          {action.error && !revokeOpen ? (
+            <div className="mt-2">
+              <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+            </div>
+          ) : null}
+        </Table.Cell>
+      ) : null}
+
+      <AlertDialog
+        isOpen={revokeOpen}
+        onOpenChange={setRevokeOpen}
+        title={`确认撤销对 ${invitation.email} 的邀请？`}
+        confirmLabel="确认撤销"
+        confirmVariant="danger"
+        status="danger"
+        onConfirm={revoke}
+      >
+        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+          <p>撤销后该邀请链接立即失效，如需再次邀请请重新创建。</p>
+          {action.error ? (
+            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+          ) : null}
+        </div>
+      </AlertDialog>
+    </Table.Row>
+  );
+}
+
+function InviteDialog({
+  callerRole,
+  onOpenChange,
+  onCreated,
+}: {
+  callerRole: string;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (resp: InvitationCreatedResp) => void;
+}) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<string>("developer");
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string; role?: string }>({});
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const canGrantOwner = canManageOwner(callerRole);
+  const roleOptions = ROLE_OPTIONS.filter((o) => o.value !== "owner" || canGrantOwner);
+
+  const submit = async () => {
+    if (submitting) return;
+    const errors = validateInviteForm({ email, role });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setError({ message: "请修正表单中标红的字段", requestId: null });
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const resp = await requestJson<InvitationCreatedResp>("/invitations", {
+        method: "POST",
+        csrfToken,
+        body: { email: email.trim(), role },
+      });
+      onCreated(resp);
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        onOpenChange(false);
+        return;
+      }
+      const info = consoleActionError(err);
+      setError(info);
+      if ((err as { param?: string | null }).param === "email") setFieldErrors({ email: info.message });
+      if ((err as { param?: string | null }).param === "role") setFieldErrors({ role: info.message });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen
+      onOpenChange={onOpenChange}
+      title="邀请成员"
+      description="创建邀请后会生成一次性邀请链接与令牌，需自行发送给对方（平台不会发送邮件）。"
+      footer={
+        <>
+          <Button slot="close" variant="tertiary" isDisabled={submitting}>
+            取消
+          </Button>
+          <Button isDisabled={submitting} onPress={() => void submit()}>
+            {submitting ? (
+              <>
+                <Spinner size="sm" label="创建中" />
+                创建中…
+              </>
+            ) : (
+              "创建邀请"
+            )}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <FormField
+          label="邮箱"
+          name="invite-email"
+          type="email"
+          placeholder="member@example.com"
+          value={email}
+          onValueChange={(value) => {
+            setEmail(value);
+            setFieldErrors((prev) => ({ ...prev, email: undefined }));
+          }}
+          error={fieldErrors.email}
+          isRequired
+          isDisabled={submitting}
+        />
+        <Select
+          className="w-full"
+          aria-label="角色"
+          selectedKey={role}
+          isDisabled={submitting}
+          onSelectionChange={(key) => {
+            if (key === null) return;
+            setRole(String(key));
+            setFieldErrors((prev) => ({ ...prev, role: undefined }));
+          }}
+        >
+          <Label>角色</Label>
+          <Select.Trigger>
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover>
+            <ListBox aria-label="角色选项">
+              {roleOptions.map((option) => (
+                <ListBox.Item key={option.value} id={option.value} textValue={option.label}>
+                  {option.label}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
+        {fieldErrors.role ? (
+          <p role="alert" className="text-xs text-danger">
+            {fieldErrors.role}
+          </p>
+        ) : null}
+        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+      </div>
+    </Modal>
+  );
+}

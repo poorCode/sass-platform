@@ -467,5 +467,22 @@ export function consoleActionError(error: unknown): ConsoleActionError {
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Member avatar tone (stable per email; the template never loads remote images)
+// ---------------------------------------------------------------------------
+
+const AVATAR_TONES = ["blue-light", "sky", "emerald", "rose", "indigo", "green-dark"] as const;
+export type AvatarTone = (typeof AVATAR_TONES)[number];
+
+/** Deterministic initials-avatar tone family for an email address. */
+export function avatarToneForEmail(email: string): AvatarTone {
+  let hash = 0;
+  for (let i = 0; i < email.length; i++) {
+    hash = (hash * 31 + email.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
 /** Re-export of the IMP-17 troubleshooting copy builder (single source). */
 export { troubleshootingCopy as buildTroubleshootingText } from "./errorCatalog";
