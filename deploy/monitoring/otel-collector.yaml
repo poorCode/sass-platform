@@ -7,10 +7,9 @@
 receivers:
   otlp:
     protocols:
+      # gRPC only: the services use the otlpgrpc exporter (OTEL_EXPORTER_OTLP_ENDPOINT).
       grpc:
         endpoint: 0.0.0.0:4317
-      # HTTP is not used by the services (otlpgrpc exporter only); kept off.
-      http: null
 
 processors:
   # Bound memory and batch spans before export.

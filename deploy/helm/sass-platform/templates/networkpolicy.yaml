@@ -92,12 +92,14 @@ spec:
       ports:
         - protocol: TCP
           port: {{ $np.egress.otelPort }}
+    {{- if ne $c.name "web" }}
     # PG / Redis / Router endpoints (managed instances or in-cluster data
     # tier). Restrict allowedCIDRs per environment in values-<env>.yaml.
     {{- range $cidr := $np.egress.allowedCIDRs }}
     - to:
         - ipBlock:
             cidr: {{ $cidr }}
+    {{- end }}
     {{- end }}
     {{- if and (eq $c.name "gateway") $.Values.canary.enabled }}
     # stable gateway → gateway-canary Service in the same namespace (deployment.md §6.2).

@@ -31,5 +31,3 @@ storage:
       path: /var/tempo/blocks
 
 # Minimal query frontend + metrics-generator are not needed for v1.
-usage_report:
-  reporting_enabled: false
