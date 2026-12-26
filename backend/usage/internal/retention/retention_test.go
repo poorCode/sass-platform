@@ -80,15 +80,19 @@ func TestCleanup_PIIBoundaries(t *testing.T) {
 		('prt_use_new', 'usr_live', 'prth4', 'system', $3, $2)`,
 		now.AddDate(0, 0, -8), now.AddDate(0, 0, -6), now.AddDate(0, 0, -1))
 	// invitations: terminal accepted/revoked/expired 91d ago (delete), 89d ago
-	// (keep), pending (keep regardless of age).
+	// (keep); pending whose expires_at was 91d ago (delete: expired pending
+	// rows are purged once expires_at + 90d passed), pending expiring in the
+	// future (keep), pending that expired 89d ago (keep).
 	mustExec(t, db, `INSERT INTO invitations (inv_id, org_id, email, role, token_hash, invited_by, status, expires_at, accepted_at, updated_at) VALUES
 		('inv_acc_old', 'org_r', 'a@example.com', 'developer', 'ih1', 'usr_live', 'accepted', $1, $2, $2),
 		('inv_rev_old', 'org_r', 'b@example.com', 'developer', 'ih2', 'usr_live', 'revoked', $1, NULL, $2),
 		('inv_exp_old', 'org_r', 'c@example.com', 'developer', 'ih3', 'usr_live', 'expired', $2, NULL, $2),
 		('inv_acc_new', 'org_r', 'd@example.com', 'developer', 'ih4', 'usr_live', 'accepted', $3, $4, $4),
-		('inv_pending', 'org_r', 'e@example.com', 'developer', 'ih5', 'usr_live', 'pending', $2, NULL, $2)`,
+		('inv_pending', 'org_r', 'e@example.com', 'developer', 'ih5', 'usr_live', 'pending', $7, NULL, $2),
+		('inv_pend_exp_old', 'org_r', 'f@example.com', 'developer', 'ih6', 'usr_live', 'pending', $5, NULL, $6),
+		('inv_pend_exp_new', 'org_r', 'g@example.com', 'developer', 'ih7', 'usr_live', 'pending', $4, NULL, $6)`,
 		now.AddDate(0, 0, -100), now.AddDate(0, 0, -91),
-		now.AddDate(0, 0, -10), now.AddDate(0, 0, -89))
+		now.AddDate(0, 0, -10), now.AddDate(0, 0, -89), now.AddDate(0, 0, -95), now.AddDate(0, 0, -200), now.AddDate(0, 0, 10))
 
 	rep, err := retention.Cleanup(ctx, db, now)
 	if err != nil {
@@ -103,8 +107,8 @@ func TestCleanup_PIIBoundaries(t *testing.T) {
 	if rep.PasswordResetTokens != 2 {
 		t.Errorf("PasswordResetTokens deleted = %d, want 2", rep.PasswordResetTokens)
 	}
-	if rep.Invitations != 3 {
-		t.Errorf("Invitations deleted = %d, want 3", rep.Invitations)
+	if rep.Invitations != 4 {
+		t.Errorf("Invitations deleted = %d, want 4", rep.Invitations)
 	}
 	if rep.Users != 1 {
 		t.Errorf("Users deleted = %d, want 1", rep.Users)
@@ -119,8 +123,11 @@ func TestCleanup_PIIBoundaries(t *testing.T) {
 	if n := count(t, db, `SELECT count(*) FROM password_reset_tokens`); n != 2 {
 		t.Errorf("kept reset tokens = %d, want 2", n)
 	}
-	if n := count(t, db, `SELECT count(*) FROM invitations WHERE inv_id IN ('inv_acc_new','inv_pending')`); n != 2 {
-		t.Errorf("kept invitations = %d, want 2", n)
+	if n := count(t, db, `SELECT count(*) FROM invitations WHERE inv_id IN ('inv_acc_new','inv_pending','inv_pend_exp_new')`); n != 3 {
+		t.Errorf("kept invitations = %d, want 3", n)
+	}
+	if n := count(t, db, `SELECT count(*) FROM invitations WHERE inv_id = 'inv_pend_exp_old'`); n != 0 {
+		t.Errorf("expired pending invitation was not purged")
 	}
 	if n := count(t, db, `SELECT count(*) FROM users WHERE user_id IN ('usr_new','usr_live')`); n != 2 {
 		t.Errorf("kept users = %d, want 2", n)

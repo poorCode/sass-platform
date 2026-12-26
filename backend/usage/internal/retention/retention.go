@@ -7,7 +7,8 @@
 //     end via internal/partition; the dedup registries are pruned alongside);
 //   - sessions / ops_sessions: expired or revoked + 30 days;
 //   - password_reset_tokens: expired or used + 7 days;
-//   - invitations: terminal (accepted/revoked/expired) + 90 days;
+//   - invitations: terminal (accepted/revoked/expired) + 90 days, or
+//     pending and expired + 90 days;
 //   - users: soft-deleted + 30 days (hard delete; cascades their sessions,
 //     reset tokens, memberships, identities).
 //
@@ -99,10 +100,15 @@ func Cleanup(ctx context.Context, db *sql.DB, now time.Time) (Report, error) {
 		now.Add(-PasswordResetTokenRetention)); err != nil {
 		return rep, fmt.Errorf("retention: clean password_reset_tokens: %w", err)
 	}
+	// Invitations: terminal rows 90 days after their terminal timestamp, and
+	// pending rows that already expired 90 days ago (nothing flips a pending
+	// row to status='expired', so without this clause an expired invitation
+	// would stay forever; audit-and-privacy.md §5 "已接受/撤销/过期后 90 天").
 	if rep.Invitations, err = deleteCount(ctx, db, `
 		DELETE FROM invitations
-		WHERE status IN ('accepted', 'revoked', 'expired')
-		  AND COALESCE(accepted_at, updated_at) < $1`,
+		WHERE (status IN ('accepted', 'revoked', 'expired')
+		       AND COALESCE(accepted_at, updated_at) < $1)
+		   OR (status = 'pending' AND expires_at < $1)`,
 		now.Add(-InvitationRetention)); err != nil {
 		return rep, fmt.Errorf("retention: clean invitations: %w", err)
 	}
