@@ -1,6 +1,6 @@
-# 跨服务故障定位与排查 Runbook（轮廓）
+# 跨服务故障定位与排查 Runbook
 
-#12 的产出。每条告警对应本文件的小节；实现阶段补细节（命令、仪表盘链接）。
+#12 的产出；IMP-19 补齐命令细节（§3）。每条告警对应本文件的小节（§1 场景表 / §3 命令细节 / §4 告警锚点）。
 
 ## 0. 定位入口
 
@@ -38,3 +38,210 @@
 - 任何「放行」类降级（限流 fail-open、目录缓存沿用）恢复后都要**对账**（月度额度、当日汇总重建）。
 - 找不到 request_id 时确认是否请求在鉴权前就被拒（`x-request-id` 在鉴权前生成，应仍可查 CallRecord；若未落库则查日志）。
 - 每条告警附本文件对应小节链接（Alertmanager annotations）。
+
+## 3. 命令细节
+
+以下命令以 Helm release 名 `sass-platform`、命名空间 `<ns>`（如 `sass-platform-staging` / `sass-platform-prod`）、
+镜像仓库与 GitHub Environment `staging` / `prod` 为约定。演练记录见 `docs/operations/launch-drill-report.md`。
+`opsctl` 与 `migrate` 的全局 `-dsn` / `-redis` 标志取自 `backend/cmd/opsctl` 与 `backend/cmd/migrate` 的用法说明
+（DSN 默认 `DATABASE_URL`）。
+
+### 3.1 发布回滚 / canary 清空
+
+```sh
+# 1) 查看发布历史，确定上一可用 revision 与镜像 SHA
+helm history sass-platform -n <ns>
+kubectl -n <ns> get deploy gateway gateway-canary console-api ops-api usage -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[0].image}{"\n"}{end}'
+
+# 2) 清空灰度：从 Redis Set canary:projects 移除该 Project（或整集清空）
+opsctl canary list -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
+opsctl canary remove <project_id> -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
+# 兜底（opsctl 不可达时）：redis-cli -h "$REDIS_ADDR" DEL canary:projects
+
+# 3) 回退 gateway-canary（灰度镜像异常时）
+kubectl -n <ns> rollout undo deploy/gateway-canary
+
+# 4) 整体回滚到上一 revision（Helm 会重新执行 pre-upgrade 的 migrate hook，见 §3.5）
+helm rollback sass-platform <revision> -n <ns>
+kubectl -n <ns> rollout status deploy/gateway
+kubectl -n <ns> rollout status deploy/gateway-canary
+
+# 5) 或重跑上一 SHA 的 deploy（不重新构建，同一 SHA 晋升/回退）
+gh workflow run release.yml -f environment=prod -f sha=<prev_sha>
+gh run watch
+```
+
+回滚后确认 `/readyz` 返回 200、5xx 率与 p95 回落，并核对 `call_records` / `usage_events` 在切换窗口内无异常缺口（`docs/operations/deployment.md` §6）。
+
+### 3.2 证书续期
+
+```sh
+# 1) 查看 Gateway 引用的证书 Secret 与有效期
+kubectl -n <ns> get certificate,secret -l app.kubernetes.io/part-of=sass-platform
+kubectl -n <ns> describe certificate <cert-name>
+
+# 2) cert-manager 自动续期失败时手动触发续期
+cmctl renew <cert-name> -n <ns>
+cmctl status certificate <cert-name> -n <ns>
+
+# 3) 手动证书（无 cert-manager）：更新 deploy/secrets/<env>.enc.yaml 中的 TLS 条目
+sops --encrypt --in-place deploy/secrets/<env>.enc.yaml   # 编辑后重新加密，或 sops deploy/secrets/<env>.enc.yaml 直接编辑
+git checkout -b chore/tls-renewal && git add deploy/secrets/<env>.enc.yaml && git commit -m "chore(deploy): renew TLS certificate"
+# 开 PR → 合并后 staging 自动部署；prod 用 workflow_dispatch（environment=prod）晋升
+
+# 4) 触发 Higress Gateway 重新加载证书（Secret 更新后）
+kubectl -n <ns> rollout restart deploy/sass-platform-gw
+kubectl -n <ns> rollout status deploy/sass-platform-gw
+
+# 5) 验证新证书（本地与公网各验一次）
+openssl s_client -connect api.<domain>:443 -servername api.<domain> < /dev/null 2>/dev/null | openssl x509 -noout -subject -dates
+```
+
+手动证书需在到期前 30 天更新（`docs/operations/deployment.md` §3.3、§2.2）。
+
+### 3.3 密钥轮换
+
+密钥（`X-Platform-Service-Token`、PG/Redis 密码、API 签名相关 secret）统一存于 `deploy/secrets/<env>.enc.yaml`（SOPS + age；模板清单见 `deploy/secrets/README.md`）。
+
+```sh
+# 1) 编辑并重新加密（sops 会按 .sops.yaml 选择 age 公钥；不要提交明文）
+sops deploy/secrets/<env>.enc.yaml
+# 或对新文件：sops --encrypt --in-place deploy/secrets/<env>.enc.yaml
+git diff --stat deploy/secrets/<env>.enc.yaml
+
+# 2) 提交 PR → 合并 → staging 自动部署；prod 走 workflow_dispatch（environment=prod，需要审批）
+gh workflow run release.yml -f environment=prod -f sha=<merged_sha>
+
+# 3) 观察滚动重启与就绪
+kubectl -n <ns> rollout status deploy/gateway
+kubectl -n <ns> rollout status deploy/console-api
+curl -fsS https://api.<domain>/readyz
+
+# 4) 核对 Secret 已注入新值（仅看 key，不打印值）
+kubectl -n <ns> get secret sass-platform-secrets -o jsonpath='{.data}' | tr ',' '\n' | cut -d: -f1
+```
+
+**`X-Platform-Service-Token` 双值并存窗口**（`docs/operations/deployment.md` §3.3）：
+1. 与 Router 团队约定切换窗口；Router 侧同时接受**旧值和新值**（双头/双值配置）。
+2. 平台侧先在 `deploy/secrets/<env>.enc.yaml` 写入新值并部署（gateway 的 `gateway` 配置环境 `X_PLATFORM_SERVICE_TOKEN` 取新值）。
+3. 观察 24 小时（网关 401/403 与 Router 5xx 无异常）后，通知 Router 团队移除旧值。
+4. 若窗口内出现鉴权失败，先回滚平台值到旧值（重跑上一 SHA 或恢复 SOPS 提交），再排查。
+
+PG/Redis 密码轮换同样走「新值可被双方接受 → 切换 → 旧值下线」：先在数据库/Redis 保留旧密码有效，再滚动重启消费方（`kubectl -n <ns> rollout restart deploy/<svc>`），确认连接恢复后废弃旧密码。
+
+### 3.4 spool Pod 重启边界（`XADD` 失败 / spool 文件增长）
+
+gateway 的计量 spool 位于 **per-pod `emptyDir`**（`METERING_SPOOL_DIR`；`docs/operations/deployment.md` §5、§11 / ADR-0011）。
+**边界**：Pod 被重启/驱逐/滚动更新时，`emptyDir` 中尚未重放的 spool 文件会被丢弃；该路径仅在 `XADD` 与直写 PG 同时失败时触发并同步告警（风险在 v1 接受；后续改 StatefulSet + PVC）。
+
+```sh
+# 1) 确认 Pod 是否重启/驱逐（RESTARTS、AGE、node 与上一次退出原因）
+kubectl -n <ns> get pods -l app.kubernetes.io/name=gateway -o wide
+kubectl -n <ns> describe pod <gateway-pod> | sed -n '/Events:/,$p'
+
+# 2) 查看 spool 相关日志与目录残留（当前 Pod 的 emptyDir）
+kubectl -n <ns> logs deploy/gateway | grep -i spool
+kubectl -n <ns> exec deploy/gateway -- sh -c 'ls -la "$METERING_SPOOL_DIR"'
+
+# 3) 对账：以 call_records / usage_events 与日志按 request_id 补齐
+#    （只补缺失的 request_id；不要重复计数，UsageEvent 按 request_id 幂等）
+```
+
+处理原则：先确认 Pod 重启原因（发布滚动、OOM、节点驱逐、HPA 缩容）；丢失窗口内按 `request_id` 从日志与 `call_records` 补齐或标记差异；记录到发布/演练报告。
+
+### 3.5 迁移失败（Helm pre-upgrade hook `migrate`）
+
+`migrate` Job 带 `helm.sh/hook: pre-upgrade`（见 `deploy/helm/sass-platform/templates/jobs.yaml`），在 helm 升级前执行；失败则 Helm 中止升级。迁移本身受 advisory lock 串行化且每条迁移幂等（`backend/cmd/migrate`）。
+
+```sh
+# 1) 查看失败 Job 的日志与状态（Hook 失败后 Job 可能被保留/清理，按 Helm 配置排查）
+kubectl -n <ns> get job -l app.kubernetes.io/component=migrate
+kubectl -n <ns> logs job/migrate
+kubectl -n <ns> logs job/migrate --previous
+kubectl -n <ns> get job migrate -o yaml
+
+# 2) 确认 advisory lock 未被卡住（锁持有者会话）
+kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c \
+  "SELECT locktype, objid, pid, granted FROM pg_locks WHERE locktype = 'advisory';"
+# 若需释放僵死会话：在 PG 主机 SELECT pg_terminate_backend(<pid>);（先确认非在跑的 migrate）
+
+# 3) 查看已应用的迁移记录
+kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c "SELECT * FROM schema_migrations ORDER BY 1;"
+```
+
+**处理顺序**：
+- **不要回滚数据库**：已应用的 DDL 前向保留。Helm 升级已中止，镜像与 DB 未继续变更；修复失败语句并以新迁移向前修复（新增 `NNNNNN_*.up.sql`，重新构建发布）。
+- 若需要回到旧镜像：在向前兼容窗口内执行 `helm rollback sass-platform <prev_revision> -n <ns>`（旧代码兼容新 schema 的窗口；破坏性变更需先与开发确认）。
+- 手动重跑迁移（本地/排障）：`go run ./cmd/migrate migrate -dsn "$DATABASE_URL"`；
+  初始目录种子：`go run ./cmd/migrate seed-catalog -f ../configs/models.yaml -dsn "$DATABASE_URL"`；
+  分区维护：`go run ./cmd/migrate partition -dsn "$DATABASE_URL"`。
+- 集群内手动重跑 Job：`kubectl -n <ns> delete job migrate && helm upgrade --wait sass-platform deploy/helm/sass-platform -n <ns>`。
+
+### 3.6 审计分区缺失 / 写入失败
+
+`audit_events` 与 `ops_audit_events` 按月 RANGE 分区（`backend/migrations/000006_audit.up.sql`）；分区管理任务由 `migrate partition` 提供（每月预建当月与下月，清理过期分区）。
+
+```sh
+# 1) 列出已有分区，确认当月/下月是否缺失
+kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c \
+  "SELECT relname FROM pg_class WHERE relname LIKE 'audit_events_%' OR relname LIKE 'ops_audit_events_%' ORDER BY 1;"
+
+# 2) 首选：重跑分区维护（幂等）
+kubectl -n <ns> exec deploy/usage -- /app/migrate partition -dsn "$DATABASE_URL"
+# 本地/排障：go run ./cmd/migrate partition -dsn "$DATABASE_URL"
+
+# 3) 兜底：手工 SQL 创建缺失月份分区（以 2026-01 为例；对 audit_events 与 ops_audit_events 各执行一次）
+#    CREATE TABLE IF NOT EXISTS audit_events_2026_01 PARTITION OF audit_events
+#      FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+#    CREATE TABLE IF NOT EXISTS ops_audit_events_2026_01 PARTITION OF ops_audit_events
+#      FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+#    GRANT SELECT, INSERT ON audit_events_2026_01, ops_audit_events_2026_01 TO sass_app;
+```
+
+分区补齐后确认审计写入恢复（无 5xx、无 `no partition of relation ... found` 错误），检查缺失窗口内是否有业务不一致，并补跑清理/建分区任务。
+
+### 3.7 数据主体删除步骤（手工流程，v1 无自助）
+
+依据 `docs/operations/audit-and-privacy.md` §6.2：v1 不做自助删除，由平台运维按本流程处理并记录。
+
+```sh
+# 1) 确认请求者身份与范围（用户 / Org / Project）；定位用户
+#    控制台/ops 侧：GET /ops/api/users?email=<email>（见 ops-api）
+opsctl ops-admin list                                   # 确认操作者账号
+#    查用户行（user_id 形如 usr_...）
+kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c \
+  "SELECT user_id, email, status FROM users WHERE email = '<email>';"
+
+# 2) 停用用户（撤销会话与登录）并记录审计
+#    /ops/users 控制台操作，或 POST /ops/api/users/:id/disable，或：
+opsctl ops-admin disable <email|opu_id>                 # 仅当目标为 ops 账号
+#    普通租户用户在控制台 /ops/users 停用（ops-api: post /users/:id/disable）
+
+# 3) 从 Org 移除成员 / 退出（#8 生命周期）：控制台 /members 或运维接口
+#    确认目标用户不再是任何 Org 的活跃成员，API Key 失效
+
+# 4) 用户行软删（30 天后由保留任务硬删；见 usage/internal/retention）
+#    通过控制台/ops 流程或直接 SQL（确认 schema 有 deleted_at 列后执行）：
+#    UPDATE users SET deleted_at = now() WHERE user_id = 'usr_...';
+
+# 5) 写处理记录（ops_audit_events，追加写，仅 user_id 与 status，不写邮箱等 PII）
+#    action='privacy.deletion_request', actor=opu_..., before/after 仅 {"user_id":"usr_...","status":"..."}
+```
+
+**不删除的内容**：`UsageEvent`、`UsageAggregate`、`CallRecord` 与审计事件作为计量与安全审计事实数据按保留期保留（24 个月 / 90 天，`audit-and-privacy.md` §6.1），不随租户或数据主体删除而删除；回复业务/法务并在 `ops_audit_events` 留痕。
+
+### 3.8 告警锚点
+
+告警规则见 `deploy/monitoring/prometheus-rules.yaml`（每条带 `runbook_url` 指向本文件对应小节）；核对清单：
+
+| 告警 | 场景（§1） | 命令（§3） |
+|---|---|---|
+| `GatewayHigh5xxRate` / `GatewayHighP95Latency` / `GatewayHighTTFTP95` | Router 全挂 / 上游超时 / 发布回滚 | §3.1 |
+| `RouterCircuitBreakerOpen` | Router 全挂 / 熔断 | §1 |
+| `GatewayRateLimitSpike` | 限流 Redis 不可用 / 限流行为 | §1 |
+| `MeteringConsumerLag` / `MeteringDeadLetterNonEmpty` | 计量消费者积压 / 死信 stream | §1 |
+| `MeteringXADDFailures` / `MeteringSpoolFiles` | `XADD` 失败 / spool 文件增长 | §3.4 |
+| `MeteringReconciliationDiff` | 配额对账差异 | §1 |
+| `ConsoleLoginFailureSpike` | 控制面鉴权异常 | §1 |
+| `DependencyUnavailable` | PG / Redis 不可用 | §1 |
+| `WorkloadPodNotReady` / `HPAMaxReplicasReached` | 发布、扩容与 Pod 就绪 | §3.1、§3.5 |
