@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -248,6 +249,9 @@ var (
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	if opts.DatabaseURL == "" {
 		return nil, errors.New("seed: database URL is required")
+	}
+	if err := CheckEnvironment(opts.DatabaseURL, os.Getenv); err != nil {
+		return nil, err
 	}
 	if opts.Password == "" {
 		opts.Password = DefaultPassword
@@ -492,6 +496,50 @@ func deterministicAPIKey(label string) string {
 		out[i] = base62Chars[(int(out[i])+int(sum2[i%len(sum2)]))%len(base62Chars)]
 	}
 	return "sk-" + string(out)
+}
+
+// SeedAllowEnv is the explicit override that permits seeding a non-local
+// database (e.g. a shared staging test instance) or an environment named
+// production/prod.
+const SeedAllowEnv = "SEED_ALLOW"
+
+// CheckEnvironment guards the test-only seed command against accidental use
+// against production data (docs/operations/testing-strategy.md §6: "仅开发/
+// 测试环境、通过显式子命令/环境开关启用，永不进入生产默认行为"):
+//
+//   - APP_ENV or ENV set to production/prod is always refused (even with
+//     SEED_ALLOW, the seeder must never run against production);
+//   - a DSN whose host is not loopback (localhost, 127.0.0.1, ::1) is refused
+//     unless SEED_ALLOW=1 is set explicitly.
+//
+// getenv is injectable for tests (nil uses os.Getenv).
+func CheckEnvironment(dsn string, getenv func(string) string) error {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	for _, name := range []string{"APP_ENV", "ENV"} {
+		v := strings.ToLower(strings.TrimSpace(getenv(name)))
+		if v == "production" || v == "prod" {
+			return fmt.Errorf("seed: refusing to run with %s=%q: seed is a development/test-only command", name, v)
+		}
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return fmt.Errorf("seed: parse database URL: %w", err)
+	}
+	if !isLoopbackHost(u.Hostname()) && getenv(SeedAllowEnv) != "1" {
+		return fmt.Errorf("seed: refusing non-local database host %q: seed is a development/test-only command (set %s=1 to override)", u.Hostname(), SeedAllowEnv)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.Trim(host, "[]"))
+	if h == "localhost" || h == "::1" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // EnsureDatabase creates the PostgreSQL database named in dsn when it does not

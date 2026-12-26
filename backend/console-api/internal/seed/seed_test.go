@@ -389,3 +389,62 @@ func TestRun_UnreadableCatalogPathFails(t *testing.T) {
 		t.Fatal("Run with missing catalog path succeeded")
 	}
 }
+
+// Review A16: the test-only seed command refuses production-like environments
+// and non-local databases (unless SEED_ALLOW=1 overrides the host check).
+func TestCheckEnvironment_RefusesProductionAndRemoteHosts(t *testing.T) {
+	env := func(kv map[string]string) func(string) string {
+		return func(k string) string { return kv[k] }
+	}
+	// Local DSNs allowed by default (localhost, 127.0.0.1, ::1).
+	for _, dsn := range []string{
+		"postgres://sass:sass@127.0.0.1:15432/sass_platform_e2e_4100?sslmode=disable",
+		"postgres://sass:sass@localhost:5432/db?sslmode=disable",
+		"postgres://sass:sass@[::1]:5432/db?sslmode=disable",
+	} {
+		if err := seed.CheckEnvironment(dsn, env(nil)); err != nil {
+			t.Errorf("CheckEnvironment(%q, local) = %v, want nil", dsn, err)
+		}
+	}
+	// Non-local host refused unless SEED_ALLOW=1.
+	remote := "postgres://sass:sass@db.internal:5432/sass_platform?sslmode=disable"
+	if err := seed.CheckEnvironment(remote, env(nil)); err == nil {
+		t.Error("CheckEnvironment(remote host) = nil, want refusal")
+	}
+	if err := seed.CheckEnvironment(remote, env(map[string]string{seed.SeedAllowEnv: "1"})); err != nil {
+		t.Errorf("CheckEnvironment(remote host, SEED_ALLOW=1) = %v, want nil", err)
+	}
+	// APP_ENV/ENV production always refused, even on localhost and with SEED_ALLOW.
+	for _, kv := range []map[string]string{
+		{"APP_ENV": "production"},
+		{"APP_ENV": "PROD"},
+		{"ENV": "prod"},
+		{"APP_ENV": "production", seed.SeedAllowEnv: "1"},
+	} {
+		if err := seed.CheckEnvironment("postgres://sass:sass@127.0.0.1:15432/x", env(kv)); err == nil {
+			t.Errorf("CheckEnvironment with %v = nil, want refusal", kv)
+		}
+	}
+	// Non-production env names are fine.
+	for _, kv := range []map[string]string{{"APP_ENV": "test"}, {"ENV": "staging"}} {
+		if err := seed.CheckEnvironment("postgres://sass:sass@127.0.0.1:15432/x", env(kv)); err != nil {
+			t.Errorf("CheckEnvironment with %v = %v, want nil", kv, err)
+		}
+	}
+}
+
+// Run refuses a production-like environment (and a remote host without
+// SEED_ALLOW=1) before touching the database.
+func TestRun_RefusesProductionEnvironment(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("SEED_ALLOW", "")
+	_, err := seed.Run(context.Background(), seed.Options{DatabaseURL: "postgres://sass:sass@127.0.0.1:1/unused"})
+	if err == nil || !strings.Contains(err.Error(), "production") {
+		t.Fatalf("Run with APP_ENV=production = %v, want refusal", err)
+	}
+	t.Setenv("APP_ENV", "")
+	_, err = seed.Run(context.Background(), seed.Options{DatabaseURL: "postgres://sass:sass@db.internal:5432/x"})
+	if err == nil || !strings.Contains(err.Error(), "non-local") {
+		t.Fatalf("Run with remote DSN = %v, want refusal", err)
+	}
+}

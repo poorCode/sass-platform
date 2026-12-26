@@ -50,6 +50,13 @@ password-reset specs. Mutable one-time-token flows (invite accept, reset
 password) are seeded with one token per (viewport, retry) slot
 (`TokenSlots = 18`); re-running with the same suffix is idempotent.
 
+Environment guard (`SEED_ALLOW`): the seed command refuses to run when
+`APP_ENV`/`ENV` is `production`/`prod` (always), and refuses a DSN whose host
+is not loopback (`localhost`, `127.0.0.1`, `::1`) unless `SEED_ALLOW=1` is
+set explicitly. The binary is packaged in the `console-api` image (next to the
+Helm `migrate`/`seed-catalog` Jobs), so the guard is the safety net against an
+accidental `console-api seed` against production data.
+
 Layout:
 
 ```
