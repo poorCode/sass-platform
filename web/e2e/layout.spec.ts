@@ -48,6 +48,9 @@ test.describe("Page Container geometry (desktop 1440×900)", () => {
     await loginAsOwner(page);
     for (const path of ["/", "/keys", "/docs"]) {
       await page.goto(path);
+      // The (app) route loading skeleton (loading.tsx) streams in first; wait
+      // for it to be replaced by the page content.
+      await expect(page.getByRole("main").getByRole("status", { name: "加载中" })).toHaveCount(0);
       const mainText = await page.getByRole("main").innerText();
       expect(mainText.trim()).not.toBe("");
       await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveCount(0);

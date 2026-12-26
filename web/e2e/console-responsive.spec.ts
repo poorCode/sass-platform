@@ -104,6 +104,9 @@ test.describe("console responsive and presentation", () => {
     await gotoAuthenticated(page, "/");
     for (const path of ["/", "/usage"]) {
       await page.goto(path);
+      // Wait for the (app) loading skeleton to be replaced by the page content
+      // before reading the KPI/chart grid computed styles.
+      await expect(page.getByRole("main").getByRole("status", { name: "加载中" })).toHaveCount(0);
       const kpi = page.getByTestId(path === "/" ? "overview-kpi-grid" : "usage-kpi-grid");
       const chart = page.getByTestId(path === "/" ? "overview-chart-grid" : "usage-chart-grid");
       const kpiCols = await kpi.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
