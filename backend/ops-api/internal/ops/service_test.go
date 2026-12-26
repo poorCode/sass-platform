@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
@@ -743,5 +744,63 @@ func TestPrices_MiddleInsertRelinksBothNeighbours(t *testing.T) {
 	}
 	if all.Items[1].EffectiveTo == nil || all.Items[1].EffectiveTo.UTC().Format(time.RFC3339) != "2026-06-01T00:00:00Z" || all.Items[1].InputPrice != 5 {
 		t.Fatalf("middle row = %+v", all.Items[1])
+	}
+}
+
+// Review A10: suspending/resuming an org invalidates the gateway auth cache
+// for every API key of the org's projects, so organization_suspended (403)
+// takes effect immediately rather than after the 60s positive TTL.
+func TestOrgs_SuspendResumeInvalidatesGatewayAuthCache(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	out, err := f.svc.CreateOrg(ctx, f.actor, ops.CreateOrgInput{Name: "CacheCo", OwnerEmail: "owner@example.com"})
+	if err != nil {
+		t.Fatalf("CreateOrg: %v", err)
+	}
+	orgID := out.Org.ID
+	projectID := "prj_cache_" + orgID
+	if _, err := f.db.Exec(`INSERT INTO projects (id, org_id, name, status) VALUES ($1, $2, 'cache', 'active')`, projectID, orgID); err != nil {
+		t.Fatal(err)
+	}
+	// Three keys (active / disabled / revoked): all cached entries are flushed.
+	hashes := []string{"hash_a_" + orgID, "hash_b_" + orgID, "hash_c_" + orgID}
+	if _, err := f.db.Exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by) VALUES
+		('key_a_' || $4, $1, $2, 'a', $3, 'aaaa', 'active', 'usr_x')`, orgID, projectID, hashes[0], orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by) VALUES
+		('key_b_' || $4, $1, $2, 'b', $3, 'bbbb', 'disabled', 'usr_x')`, orgID, projectID, hashes[1], orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by) VALUES
+		('key_c_' || $4, $1, $2, 'c', $3, 'cccc', 'revoked', 'usr_x')`, orgID, projectID, hashes[2], orgID); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hashes {
+		if err := f.rds.SetexCtx(ctx, apikey.AuthCacheKey(h), `{"ok":true}`, 3600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.svc.SuspendOrg(ctx, f.actor, orgID); err != nil {
+		t.Fatalf("SuspendOrg: %v", err)
+	}
+	for _, h := range hashes {
+		if ok, _ := f.rds.ExistsCtx(ctx, apikey.AuthCacheKey(h)); ok {
+			t.Errorf("auth cache entry for %s survived suspend", h)
+		}
+	}
+	// Resume flushes entries re-populated while the org was suspended.
+	for _, h := range hashes {
+		if err := f.rds.SetexCtx(ctx, apikey.AuthCacheKey(h), `{"ok":false}`, 3600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.svc.ResumeOrg(ctx, f.actor, orgID); err != nil {
+		t.Fatalf("ResumeOrg: %v", err)
+	}
+	for _, h := range hashes {
+		if ok, _ := f.rds.ExistsCtx(ctx, apikey.AuthCacheKey(h)); ok {
+			t.Errorf("auth cache entry for %s survived resume", h)
+		}
 	}
 }
