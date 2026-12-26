@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectOption } from "./helpers";
 
 /**
  * T-WEB-04 (read-only pages): overview KPIs + usage curve + recent anomalies
@@ -135,8 +135,7 @@ test.describe("usage page", () => {
     await page.getByRole("tab", { name: "近 7 天" }).click();
     await expect(page).not.toHaveURL(/range=30d/);
     const granularity = page.getByLabel("粒度");
-    await granularity.click();
-    await page.getByRole("option", { name: "小时" }).click();
+    await selectOption(granularity, page.getByRole("option", { name: "小时" }));
     await expect(page).toHaveURL(/granularity=hour/);
 
     // Custom range applies from/to.
@@ -147,8 +146,7 @@ test.describe("usage page", () => {
 
     // Key filter writes ?key=.
     await page.getByRole("tab", { name: "近 7 天" }).click();
-    await page.getByLabel("API Key").click();
-    await page.getByRole("option", { name: "E2E 主 Key" }).click();
+    await selectOption(page.getByLabel("API Key"), page.getByRole("option", { name: "E2E 主 Key" }));
     await expect(page).toHaveURL(/key=/);
   });
 
@@ -188,8 +186,10 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.error_detail_request_id);
 
     // Status filter writes ?status=4xx and narrows to the 400 call.
-    await page.locator("[aria-label='状态码类']").click();
-    await page.getByRole("option", { name: "4xx 客户端错误" }).click();
+    await selectOption(
+      page.locator("[aria-label='状态码类']"),
+      page.getByRole("option", { name: "4xx 客户端错误" }),
+    );
     await expect(page).toHaveURL(/status=4xx/);
     await expect(table).toContainText(seed.error_detail_request_id);
     await expect(table).not.toContainText(seed.detail_request_id);

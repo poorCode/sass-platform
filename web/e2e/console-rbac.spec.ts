@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { loadSeed, login, loginAsOpsAdmin, oneTimeSlot } from "./helpers";
+import { loadSeed, login, loginAsOpsAdmin, oneTimeSlot, openSelect } from "./helpers";
 
 /**
  * T-WEB-05: RBAC button visibility per role (console-api.md §3, console-ia
@@ -110,7 +110,10 @@ test.describe("admin role", () => {
     await expect(ownerRow.locator("[data-slot='select-trigger']")).toHaveCount(0);
     // Non-owner rows expose a Select without the 所有者 option.
     const viewerRow = membersTable.getByRole("row").filter({ hasText: seed.viewer.email });
-    await viewerRow.locator("[data-slot='select-trigger']").click();
+    await openSelect(
+      viewerRow.locator("[data-slot='select-trigger']"),
+      page.getByRole("option", { name: "开发者" }),
+    );
     await expect(page.getByRole("option", { name: "开发者" })).toBeVisible();
     await expect(page.getByRole("option", { name: "所有者" })).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -128,7 +131,10 @@ test.describe("owner role", () => {
     await page.goto("/members");
     const membersTable = page.getByRole("grid", { name: "成员列表" });
     const viewerRow = membersTable.getByRole("row").filter({ hasText: seed.viewer.email });
-    await viewerRow.locator("[data-slot='select-trigger']").click();
+    await openSelect(
+      viewerRow.locator("[data-slot='select-trigger']"),
+      page.getByRole("option", { name: "所有者" }),
+    );
     await expect(page.getByRole("option", { name: "所有者" })).toBeVisible();
     await page.keyboard.press("Escape");
   });

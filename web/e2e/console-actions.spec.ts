@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { loadSeed, login, oneTimeSlot } from "./helpers";
+import { loadSeed, login, oneTimeSlot, selectOption } from "./helpers";
 
 /**
  * T-WEB-04 (write interactions): isolated per-(viewport, retry) console
@@ -102,16 +102,22 @@ test.describe.serial("console key management", () => {
     await expect(rowsByName.filter({ hasText: "已吊销" })).toHaveCount(2, { timeout: 10_000 });
 
     // Status filter narrows the table to revoked keys.
-    await page.locator("[aria-label='状态筛选']").click();
-    await page.getByRole("option", { name: "已吊销" }).click();
+    await selectOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("option", { name: "已吊销" }),
+    );
     await expect(page).toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
     await expect(table).not.toContainText(org.api_key.name);
 
     // Owner/Admin see the key's audit trail (events dialog).
     await page.getByRole("button", { name: "清除筛选" }).click();
-    await page.locator("[aria-label='状态筛选']").click();
-    await page.getByRole("option", { name: "全部状态" }).click();
+    await expect(page).not.toHaveURL(/status=revoked/);
+    await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
+    await selectOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("option", { name: "全部状态" }),
+    );
     // Both rows sharing the name are revoked now; either carries audit events.
     const eventRow = table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first();
     await eventRow.getByRole("button", { name: "事件" }).click();
@@ -215,8 +221,10 @@ test.describe.serial("console members and organization", () => {
 
     // Change the viewer → developer (non-owner role change needs no password).
     const memberRow = membersTable.getByRole("row").filter({ hasText: org.member.email });
-    await memberRow.locator("[data-slot='select-trigger']").click();
-    await page.getByRole("option", { name: "开发者" }).click();
+    await selectOption(
+      memberRow.locator("[data-slot='select-trigger']"),
+      page.getByRole("option", { name: "开发者" }),
+    );
     await expect(membersTable.getByRole("row").filter({ hasText: org.member.email })).toContainText("开发者");
 
     // Invite: email + role → one-time invite link + token (no email sent).

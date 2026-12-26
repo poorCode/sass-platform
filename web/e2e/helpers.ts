@@ -182,6 +182,40 @@ export async function loginAsOwner(page: Page) {
 }
 
 /**
+ * Opens a HeroUI Select by clicking its trigger and waiting for `option` to
+ * become visible. A page that just navigated may not have hydrated yet: the
+ * first click can land before React's handlers are attached and be swallowed,
+ * leaving the popover closed. Retry the click until the option is visible.
+ * Use `selectOption` when the test should also pick the option.
+ */
+export async function openSelect(trigger: Locator, option: Locator) {
+  await expect(async () => {
+    if (!(await option.first().isVisible().catch(() => false))) {
+      await trigger.click({ timeout: 1_000 });
+    }
+    await expect(option.first()).toBeVisible({ timeout: 700 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/**
+ * Picks an option from a HeroUI Select: opens the popover if needed, clicks
+ * the option and waits for it to close. Retried as a unit because two races
+ * can swallow the gesture on slow machines: a click landing before React has
+ * hydrated (the popover never opens) and a client-side navigation re-render
+ * detaching the popover right after it opened.
+ */
+export async function selectOption(trigger: Locator, option: Locator) {
+  await expect(async () => {
+    if (!(await option.first().isVisible().catch(() => false))) {
+      await trigger.click({ timeout: 1_000 });
+    }
+    await expect(option.first()).toBeVisible({ timeout: 700 });
+    await option.first().click({ timeout: 1_000 });
+    await expect(option.first()).toBeHidden({ timeout: 1_500 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/**
  * Logs in as the seeded Owner and navigates to `path` (each Playwright test
  * starts with a fresh context, so the session cookie must be established
  * through the login flow first).

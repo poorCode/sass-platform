@@ -1,6 +1,6 @@
 // T-WEB-03: shell guard / document title / active nav state / 404.
 import { test, expect } from "@playwright/test";
-import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner, selectOption } from "./helpers";
 import { ROUTES } from "./routes";
 
 test.describe("authenticated shell routes", () => {
@@ -63,8 +63,7 @@ test.describe("shared shell", () => {
     await page.goto("/keys");
     const selector = page.getByRole("banner").locator("[data-slot='select-trigger']");
     await expect(selector).toContainText(seed.project.name);
-    await selector.click();
-    await page.getByRole("option", { name: seed.second_project.name }).click();
+    await selectOption(selector, page.getByRole("option", { name: seed.second_project.name }));
     await expect(page).toHaveURL(new RegExp(`/keys\\?project=${seed.second_project.id}$`));
     await expect(selector).toContainText(seed.second_project.name);
 
