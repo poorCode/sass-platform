@@ -10,20 +10,26 @@ TEST_DATABASE_URL ?= postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?
 TEST_REDIS_ADDR ?= 127.0.0.1:16379
 export TEST_DATABASE_URL TEST_REDIS_ADDR
 
-.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down migrate build lint helm-lint
+.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down compose-clean migrate build lint helm-lint coverage-gate
 
 ## bootstrap: one-time fresh-checkout setup (initialise the .ai-context submodules)
 bootstrap:
 	git submodule update --init --depth 1
 
 ## test: backend unit + contract + integration tests (expects the test stack).
-## Runs the same go test command as CI but NOT the coverage gate
-## (scripts/ci/check-coverage.sh with the package list in
-## .github/workflows/backend.yml) and requires Helm v4.3.3 on PATH for
-## backend/deploy's helm lint/template manifest tests; see
-## docs/operations/testing-strategy.md §5 and `make helm-lint`.
+## Runs the same go test command as CI but NOT the coverage gate (`make
+## coverage-gate`, package list in scripts/ci/coverage-packages.txt) and
+## requires Helm v4.3.3 on PATH for backend/deploy's helm lint/template manifest
+## tests; see docs/operations/testing-strategy.md §5 and `make helm-lint`.
 test:
 	cd backend && go test -race ./...
+
+## coverage-gate: run the backend suite and enforce the >=80% line-coverage
+## threshold on the critical packages listed in scripts/ci/coverage-packages.txt
+## (the same list and script CI's `backend` job uses).
+coverage-gate:
+	cd backend && go test -race -coverprofile=coverage.out ./... && ../scripts/ci/check-coverage.sh coverage.out
+	@rm -f backend/coverage.out
 
 ## test-web: web unit tests (Vitest)
 test-web:
@@ -42,6 +48,15 @@ compose-up:
 ## compose-down: stop PG + Redis and drop their volumes
 compose-down:
 	docker compose -f $(COMPOSE_FILE) down -v
+
+## compose-clean: drop leftover test databases (sass_tmp_* from killed test
+## runs, sass_platform_e2e_* from E2E runs) without restarting the stack.
+## Keeps sass_platform_test_v1 and the postgres/template databases. Databases
+## in use are skipped by Postgres (no WITH FORCE here).
+compose-clean:
+	@docker compose -f $(COMPOSE_FILE) exec -T postgres \
+		psql -U sass -d postgres -tAc "SELECT format('DROP DATABASE IF EXISTS %I;', datname) FROM pg_database WHERE datname LIKE 'sass_tmp_%' OR datname LIKE 'sass_platform_e2e_%'" \
+		| docker compose -f $(COMPOSE_FILE) exec -T postgres psql -U sass -d postgres
 
 ## test-integration: start the test stack, run migrations, run tests, stop the stack
 test-integration: compose-up

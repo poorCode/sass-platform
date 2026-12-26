@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/seed"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/token"
@@ -446,5 +447,72 @@ func TestRun_RefusesProductionEnvironment(t *testing.T) {
 	_, err = seed.Run(context.Background(), seed.Options{DatabaseURL: "postgres://sass:sass@db.internal:5432/x"})
 	if err == nil || !strings.Contains(err.Error(), "non-local") {
 		t.Fatalf("Run with remote DSN = %v, want refusal", err)
+	}
+}
+
+// DropE2EDatabase drops only a per-run sass_platform_e2e_* database, refuses
+// other names, and tolerates a missing database. (The env-dependent refusals
+// live in TestDropE2EDatabase_RefusesProductionAndRemote because t.Setenv is
+// incompatible with t.Parallel.)
+func TestDropE2EDatabase_DropsOnlyE2EDatabases(t *testing.T) {
+	t.Parallel()
+	// A DSN pointing at a database that matches the E2E prefix: dropped.
+	base := dbtest.DatabaseURL()
+	u, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/" + seed.E2EDatabasePrefix + "unitdrop"
+	dsn := u.String()
+	if _, err := seed.EnsureDatabase(context.Background(), dsn); err != nil {
+		t.Fatalf("EnsureDatabase: %v", err)
+	}
+	if err := seed.DropE2EDatabase(context.Background(), dsn); err != nil {
+		t.Fatalf("DropE2EDatabase: %v", err)
+	}
+	// Second call: the database is gone; not an error.
+	if err := seed.DropE2EDatabase(context.Background(), dsn); err != nil {
+		t.Fatalf("DropE2EDatabase(missing): %v", err)
+	}
+	// Dropping it really removed it.
+	adminURL := *u
+	adminURL.Path = "/postgres"
+	admin, err := sql.Open("pgx", adminURL.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var exists bool
+	if err := admin.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)`, seed.E2EDatabasePrefix+"unitdrop").Scan(&exists); err != nil {
+		t.Fatal(err)
+	}
+	if exists {
+		t.Fatal("E2E database still exists after DropE2EDatabase")
+	}
+
+	// Refuses any name without the E2E prefix (e.g. the shared test database).
+	for _, name := range []string{"sass_platform_test_v1", "postgres", "sass_tmp_abc"} {
+		bad := *u
+		bad.Path = "/" + name
+		if err := seed.DropE2EDatabase(context.Background(), bad.String()); err == nil {
+			t.Errorf("DropE2EDatabase(%q) = nil, want refusal", name)
+		}
+	}
+}
+
+// DropE2EDatabase applies the same environment guards as CheckEnvironment:
+// a remote host is refused unless SEED_ALLOW=1, and a production environment
+// is always refused before it reaches the database.
+func TestDropE2EDatabase_RefusesProductionAndRemote(t *testing.T) {
+	remote := "postgres://sass:sass@db.internal:5432/" + seed.E2EDatabasePrefix + "x"
+	t.Setenv("APP_ENV", "")
+	t.Setenv("SEED_ALLOW", "")
+	if err := seed.DropE2EDatabase(context.Background(), remote); err == nil || !strings.Contains(err.Error(), "non-local") {
+		t.Fatalf("DropE2EDatabase(remote host) = %v, want refusal", err)
+	}
+	local := "postgres://sass:sass@127.0.0.1:15432/" + seed.E2EDatabasePrefix + "x"
+	t.Setenv("APP_ENV", "production")
+	if err := seed.DropE2EDatabase(context.Background(), local); err == nil || !strings.Contains(err.Error(), "production") {
+		t.Fatalf("DropE2EDatabase(APP_ENV=production) = %v, want refusal", err)
 	}
 }

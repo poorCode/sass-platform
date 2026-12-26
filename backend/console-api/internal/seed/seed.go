@@ -542,6 +542,46 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// E2EDatabasePrefix is the name prefix of the per-run E2E databases created
+// by `console-api seed` (web/scripts/e2e-backend.mjs). DropE2EDatabase only
+// touches databases matching it.
+const E2EDatabasePrefix = "sass_platform_e2e_"
+
+// DropE2EDatabase drops the per-run E2E database named in dsn (used by the
+// E2E harness on shutdown so repeated local runs do not fill the shared
+// Postgres). Same guards as Run's CheckEnvironment, plus the name must carry
+// the E2EDatabasePrefix — it can never drop sass_platform_test_v1 or any
+// other database. A missing database is not an error.
+func DropE2EDatabase(ctx context.Context, dsn string) error {
+	if err := CheckEnvironment(dsn, os.Getenv); err != nil {
+		return err
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return fmt.Errorf("drop-e2e-db: parse database URL: %w", err)
+	}
+	name := strings.TrimPrefix(u.Path, "/")
+	if !identRe.MatchString(name) || !strings.HasPrefix(name, E2EDatabasePrefix) {
+		return fmt.Errorf("drop-e2e-db: refusing to drop database %q (must match %s[a-z0-9_]+)", name, E2EDatabasePrefix)
+	}
+	adminURL := *u
+	adminURL.Path = "/postgres"
+	admin, err := sql.Open("pgx", adminURL.String())
+	if err != nil {
+		return fmt.Errorf("drop-e2e-db: open admin database: %w", err)
+	}
+	defer admin.Close()
+	if err := admin.PingContext(ctx); err != nil {
+		return fmt.Errorf("drop-e2e-db: connect to admin database: %w", err)
+	}
+	// The name is validated against identRe above, so direct interpolation
+	// cannot inject SQL.
+	if _, err := admin.ExecContext(ctx, `DROP DATABASE IF EXISTS "`+name+`" WITH (FORCE)`); err != nil {
+		return fmt.Errorf("drop-e2e-db: drop database %s: %w", name, err)
+	}
+	return nil
+}
+
 // EnsureDatabase creates the PostgreSQL database named in dsn when it does not
 // exist yet and reports whether it was created. The database name must be a
 // plain lowercase identifier.

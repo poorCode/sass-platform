@@ -262,6 +262,25 @@ function waitForHealth(url, timeoutMs = 20_000) {
   });
 }
 
+/**
+ * Drops the per-run E2E database on shutdown so repeated local runs do not
+ * fill the shared Postgres (the harness creates a fresh database per run).
+ * Runs the test-only `console-api drop-e2e-db` subcommand; failures are
+ * logged and ignored (the next run reuses or recreates the database anyway).
+ */
+async function dropE2EDatabase() {
+  try {
+    await run(consoleApiBin, ["drop-e2e-db", "-database-url", e2eDatabaseUrl], {
+      cwd: backendDir,
+      env: { ...process.env },
+      stdio: "ignore",
+    });
+    log(`dropped E2E database ${e2eDatabaseName}`);
+  } catch (error) {
+    log(`could not drop E2E database ${e2eDatabaseName}: ${error.message}`);
+  }
+}
+
 async function main() {
   await ensureStack();
   await ensureConsoleApiBinary();
@@ -298,6 +317,11 @@ async function main() {
   });
 
   let shuttingDown = false;
+  const finish = (code) => {
+    // Drop the per-run E2E database once the API processes (which hold
+    // connections to it) have exited, then exit with the original code.
+    void dropE2EDatabase().finally(() => process.exit(code));
+  };
   const shutdown = (code = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -310,14 +334,17 @@ async function main() {
       for (const child of [consoleChild, opsChild]) {
         if (!child.killed) child.kill("SIGKILL");
       }
-      process.exit(code);
+      finish(code);
     }, 3000);
     timer.unref();
     let remaining = 2;
     for (const child of [consoleChild, opsChild]) {
       child.once("exit", () => {
         remaining -= 1;
-        if (remaining <= 0) process.exit(code);
+        if (remaining <= 0) {
+          clearTimeout(timer);
+          finish(code);
+        }
       });
     }
   };

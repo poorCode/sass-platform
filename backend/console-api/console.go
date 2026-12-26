@@ -27,6 +27,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "seed" {
 		os.Exit(runSeed(os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "drop-e2e-db" {
+		os.Exit(runDropE2EDB(os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	flag.Parse()
 

@@ -67,6 +67,10 @@ export default defineConfig({
       timeout: 180_000,
       stdout: "ignore",
       stderr: "pipe",
+      // Let the harness run its shutdown path (stop the APIs, then
+      // `console-api drop-e2e-db` to remove the per-run E2E database).
+      // Without this Playwright SIGKILLs the process group.
+      gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
       env: {
         PLAYWRIGHT_PORT: String(PORT),
         E2E_CONSOLE_API_PORT: String(CONSOLE_API_PORT),
