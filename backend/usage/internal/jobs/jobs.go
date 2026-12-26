@@ -240,8 +240,8 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 				logc.Field("from", d.From.UTC().Format(time.RFC3339)),
 				logc.Field("to", d.To.UTC().Format(time.RFC3339)))
 		}
-		detail := fmt.Sprintf("sessions=%d ops_sessions=%d reset_tokens=%d invitations=%d users=%d",
-			ret.Sessions, ret.OpsSessions, ret.PasswordResetTokens, ret.Invitations, ret.Users)
+		detail := fmt.Sprintf("sessions=%d ops_sessions=%d reset_tokens=%d invitations=%d users=%d exports=%d",
+			ret.Sessions, ret.OpsSessions, ret.PasswordResetTokens, ret.Invitations, ret.Users, ret.UsageExports)
 		if ret.PartitionDropSkipped != "" {
 			detail += " partition_drop_skipped=" + ret.PartitionDropSkipped
 		}

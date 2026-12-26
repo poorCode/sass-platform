@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -264,8 +264,7 @@ func TestHTTP_AuditEvents_FieldsFiltersRBACAndGoldenShape(t *testing.T) {
 // models, audit and exports over HTTP: cross-org ids are 404 not_found and
 // the RBAC matrix holds for all four roles.
 func TestHTTP_QuotaUsageCallRecordsModelsAndExports(t *testing.T) {
-	exportDir := t.TempDir()
-	e, _ := startServer(t, func(c *config.Config, _ *env) { c.Usage.ExportDir = exportDir })
+	e, _ := startServer(t)
 	projID, _, otherOrg, otherProj, otherKey, otherExport := seedIMP08(t, e)
 	_ = otherOrg
 	e.seedUser("usr_admin_r", "mem_admin_r", "admin-r@example.com", rbac.RoleAdmin)
@@ -596,6 +595,16 @@ func TestHTTP_QuotaUsageCallRecordsModelsAndExports(t *testing.T) {
 	}
 	if *exportJob.DownloadURL != "/console/api/usage/exports/"+created.ID+"/download" {
 		t.Errorf("download_url = %q", *exportJob.DownloadURL)
+	}
+	// Review A23: the CSV bytes live in PostgreSQL (usage_exports.file_data),
+	// not on a per-pod filesystem, so any replica serves the download.
+	var fileData []byte
+	var filePath sql.NullString
+	if err := e.db.QueryRow(`SELECT file_data, file_path FROM usage_exports WHERE id = $1`, created.ID).Scan(&fileData, &filePath); err != nil {
+		t.Fatalf("query export row: %v", err)
+	}
+	if len(fileData) == 0 || filePath.Valid {
+		t.Fatalf("export row file_data len=%d file_path=%v, want bytes in PG and no local path", len(fileData), filePath)
 	}
 	// Download the CSV (viewer can read usage).
 	resp = e.do(http.MethodGet, *exportJob.DownloadURL, nil, viewerCookies, nil)

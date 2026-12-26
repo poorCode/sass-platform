@@ -22,7 +22,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -60,6 +59,10 @@ const (
 	DefaultExportMaxRows int64 = 1_000_000
 	// ExportTTL is how long a completed export remains downloadable.
 	ExportTTL = 7 * 24 * time.Hour
+	// ExportStaleAfter is how long a job may stay in `running` before a
+	// restarted replica treats the worker as crashed and marks it failed
+	// (RecoverPending).
+	ExportStaleAfter = 30 * time.Minute
 )
 
 // Bucket is one aggregated usage bucket (GET /usage).
@@ -115,9 +118,9 @@ type Summary struct {
 
 // Config configures the usage Service.
 type Config struct {
-	// ExportDir is the directory CSV export files are written to.
-	ExportDir string
-	// ExportMaxRows is the per-export row cap (~1M).
+	// ExportMaxRows is the per-export row cap (~1M). Export bytes are stored
+	// in PostgreSQL (usage_exports.file_data) so any replica can serve the
+	// download (deployment.md §2.1 stateless services).
 	ExportMaxRows int64
 }
 
@@ -138,9 +141,6 @@ func NewService(db *sql.DB, clk clock.Clock, cfg Config) *Service {
 	}
 	if cfg.ExportMaxRows <= 0 {
 		cfg.ExportMaxRows = DefaultExportMaxRows
-	}
-	if strings.TrimSpace(cfg.ExportDir) == "" {
-		cfg.ExportDir = defaultExportDir()
 	}
 	return &Service{db: db, clk: clk, cfg: cfg}
 }

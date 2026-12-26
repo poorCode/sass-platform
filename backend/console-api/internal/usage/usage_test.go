@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/csv"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +44,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	now := time.Date(realNow.Year(), realNow.Month(), day, 12, 30, 0, 0, time.UTC)
 	dir := t.TempDir()
-	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportDir: dir})
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{})
 	for _, q := range []struct {
 		sql  string
 		args []any
@@ -277,16 +276,16 @@ func TestExport_AsyncCSVDownloadAndCrossOrg(t *testing.T) {
 	if done.Status != usage.ExportCompleted || done.RowCount == nil || *done.RowCount != 2 || done.DownloadURL == nil || *done.DownloadURL != "/console/api/usage/exports/"+job.ID+"/download" || done.CompletedAt == nil || done.Error != nil {
 		t.Fatalf("completed job = %+v", done)
 	}
-	// Download the CSV: header + 2 rows.
+	// Download the CSV: header + 2 rows, served from PostgreSQL (file_data) so
+	// any replica can serve it.
 	file, err := f.svc.DownloadExport(context.Background(), sess(), job.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(file.Path)
-	if err != nil {
-		t.Fatal(err)
+	if len(file.Data) == 0 || file.Path != "" {
+		t.Fatalf("download file = %+v, want inline Data bytes and no local path", file)
 	}
-	recs, err := csv.NewReader(strings.NewReader(string(raw))).ReadAll()
+	recs, err := csv.NewReader(strings.NewReader(string(file.Data))).ReadAll()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +355,7 @@ func TestExport_AsyncCSVDownloadAndCrossOrg(t *testing.T) {
 func TestExport_RowCapEnforced(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportDir: t.TempDir(), ExportMaxRows: 2})
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportMaxRows: 2})
 	if _, err := db.Exec(`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, orgID); err != nil {
 		t.Fatal(err)
 	}
@@ -403,16 +402,13 @@ func TestExport_RowCapEnforced(t *testing.T) {
 	t.Fatal("empty export did not complete")
 }
 
-// Failed export: an unwritable export directory marks the job failed (error
-// recorded, download unavailable) instead of crashing the worker.
+// Failed export: a generation error marks the job failed (error recorded,
+// download unavailable) instead of crashing the worker. The failure is
+// induced by making the usage_events query fail while the job runs.
 func TestExport_GenerationFailureMarksJobFailed(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	blocker := t.TempDir() + "/not-a-dir"
-	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	svc := usage.NewService(db, clock.NewFake(now), usage.Config{ExportDir: blocker})
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{})
 	if _, err := db.Exec(`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, orgID); err != nil {
 		t.Fatal(err)
 	}
@@ -422,15 +418,22 @@ func TestExport_GenerationFailureMarksJobFailed(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_o', 'usr_o', $1, 'owner', 'active')`, orgID); err != nil {
 		t.Fatal(err)
 	}
-	job, err := svc.CreateExport(context.Background(), sess(), usage.CreateExportInput{
-		From: now.Add(-time.Hour).Format(time.RFC3339), To: now.Format(time.RFC3339),
-	})
-	if err != nil {
+	// A pending job written directly, then the source table is taken offline
+	// so buildExportCSV fails when the worker claims and runs it.
+	jobID := "exp_01FAILGEN0000000000000000001"
+	if _, err := db.Exec(`INSERT INTO usage_exports (id, org_id, created_by, status, granularity, from_ts, to_ts, created_at, expires_at)
+		VALUES ($1, $2, 'usr_o', 'pending', 'hour', $3, $4, $5, $6)`,
+		jobID, orgID, now.Add(-time.Hour), now, now, now.Add(usage.ExportTTL)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`ALTER TABLE usage_events RENAME TO usage_events_offline`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`ALTER TABLE usage_events_offline RENAME TO usage_events`) })
+	svc.RecoverPending()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		j, err := svc.GetExport(context.Background(), sess(), job.ID)
+		j, err := svc.GetExport(context.Background(), sess(), jobID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -443,6 +446,68 @@ func TestExport_GenerationFailureMarksJobFailed(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("export did not fail")
+}
+
+// Review A23: pending and stale running jobs are recovered at startup (not
+// only lazily on the next export request); a job claimed by one worker is not
+// run twice.
+func TestExport_RecoverPendingAndClaimAreAtomic(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{})
+	if _, err := db.Exec(`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_o', 'o@x.com', 'x', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_o', 'usr_o', $1, 'owner', 'active')`, orgID); err != nil {
+		t.Fatal(err)
+	}
+	// One pending job left by a previous process + one stale running job
+	// (worker crashed > 30min ago). A fresh running job must be left alone.
+	pendingID := "exp_01RECOVERPEND0000000000000001"
+	staleID := "exp_01RECOVERSTALE000000000000001"
+	freshID := "exp_01RECOVERFRESH000000000000001"
+	if _, err := db.Exec(`INSERT INTO usage_exports (id, org_id, created_by, status, granularity, from_ts, to_ts, created_at, expires_at) VALUES
+		($1, $4, 'usr_o', 'pending', 'hour', $5, $6, $7, $8),
+		($2, $4, 'usr_o', 'running', 'hour', $5, $6, $7, $8),
+		($3, $4, 'usr_o', 'running', 'hour', $5, $6, $7, $8)`,
+		pendingID, staleID, freshID, orgID, now.Add(-time.Hour), now, now, now.Add(usage.ExportTTL)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE usage_exports SET started_at = $1 WHERE id = $2`, now.Add(-2*time.Hour), staleID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE usage_exports SET started_at = $1 WHERE id = $2`, now.Add(-time.Minute), freshID); err != nil {
+		t.Fatal(err)
+	}
+	svc.RecoverPending()
+	wait := func(id, want string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			var status string
+			if err := db.QueryRow(`SELECT status FROM usage_exports WHERE id = $1`, id).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			if status == want {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("job %s did not reach %s", id, want)
+	}
+	wait(pendingID, usage.ExportCompleted)
+	wait(staleID, usage.ExportCompleted)
+	// The fresh running job is still owned by a live worker and untouched.
+	var status string
+	if err := db.QueryRow(`SELECT status FROM usage_exports WHERE id = $1`, freshID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != usage.ExportRunning {
+		t.Fatalf("fresh running job status = %q, want running (not reset)", status)
+	}
 }
 
 func TestDefaultsAndSummaryRanges(t *testing.T) {

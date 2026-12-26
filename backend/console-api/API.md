@@ -126,8 +126,6 @@ Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
 Usage:
-  # Directory for async CSV export files (IMP-08; default $TMPDIR/sass-platform-usage-exports).
-  ExportDir: "${USAGE_EXPORT_DIR}"
 DevServer:
   Port: 6060
   EnableMetrics: true
@@ -192,10 +190,14 @@ events and client-errors (`internal/quota`, `internal/usage`,
   `from`/`to` (required, UTC, ≤366 days; optional `granularity`, `project`,
   `key`, `model`), row cap 1,000,000 (exceeded → `400 validation_failed` param
   `to`), returns **201** `ExportJobResp` with status `pending`, accepts
-  `Idempotency-Key` (replays the same job id). A background worker writes the
-  CSV into `Usage.ExportDir` (default `$TMPDIR/sass-platform-usage-exports`)
-  and updates the `usage_exports` row; failures mark the job `failed` with an
-  error message; pending jobs are re-scheduled on startup.
+  `Idempotency-Key` (replays the same job id). A background worker builds the
+  CSV and stores it in PostgreSQL (`usage_exports.file_data`, migration
+  000008) so any replica can serve the download; it claims the row atomically
+  (`pending → running RETURNING id`) so two replicas never run the same job;
+  failures mark the job `failed` with an error message; pending and stale
+  `running` jobs (> 30min) are recovered at server startup. Rows past
+  `expires_at` + 7 days are deleted by the usage retention job (the CSV bytes
+  live in PG; a ~1M-row export can be tens of MB).
 - `GET /usage/exports/:id`: status (`pending|running|completed|failed`; a
   completed job past `expires_at` reports `expired` with no download URL) +
   `download_url` + `row_count` + `completed_at`; cross-org/unknown → 404.

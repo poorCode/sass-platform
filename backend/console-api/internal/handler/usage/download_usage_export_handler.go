@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/logic/usage"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
@@ -30,14 +31,20 @@ func DownloadUsageExportHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			apperror.Write(w, r, err)
 			return
 		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+file.Filename+`"`)
+		if file.Data != nil {
+			w.Header().Set("Content-Length", strconv.Itoa(len(file.Data)))
+			_, _ = w.Write(file.Data)
+			return
+		}
+		// Legacy row (file_path before migration 000008): read the local file.
 		f, err := os.Open(file.Path)
 		if err != nil {
 			apperror.Write(w, r, apperror.NotFound())
 			return
 		}
 		defer f.Close()
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+file.Filename+`"`)
 		_, _ = io.Copy(w, f)
 	}
 }

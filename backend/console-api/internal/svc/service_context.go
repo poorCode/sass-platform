@@ -78,6 +78,11 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	catalogSvc := catalog.NewService(db, clock.System{})
 	auditSvc := audit.NewService(db)
 	callRecordsSvc := callrecords.NewService(db, clock.System{})
+	usageSvc := usage.NewService(db, clock.System{}, usage.Config{})
+	// Recover pending/stale export jobs on startup so a restarted replica
+	// picks up work left behind by a previous process (not only lazily on
+	// the next export request).
+	usageSvc.Start()
 	ctx := &ServiceContext{
 		Config:       c,
 		DB:           db,
@@ -90,7 +95,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Catalog:      catalogSvc,
 		Audit:        auditSvc,
 		CallRecords:  callRecordsSvc,
-		Usage:        usage.NewService(db, clock.System{}, usage.Config{ExportDir: c.Usage.ExportDir}),
+		Usage:        usageSvc,
 		ClientErrors: clientErrorsSvc,
 		Metrics:      reg,
 	}

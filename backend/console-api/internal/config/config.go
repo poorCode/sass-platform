@@ -22,16 +22,6 @@ type Config struct {
 	// Auth configures the console session and CSRF behaviour
 	// (docs/architecture/console-identity.md §3-§5).
 	Auth AuthConf
-
-	// Usage configures the async usage CSV export worker (IMP-08).
-	Usage UsageConf
-}
-
-// UsageConf is the usage export configuration.
-type UsageConf struct {
-	// ExportDir is the directory CSV export files are written to
-	// (default: $TMPDIR/sass-platform-usage-exports).
-	ExportDir string `json:",optional"`
 }
 
 // AuthConf is the console auth configuration.

@@ -46,8 +46,6 @@ spec:
                 secretKeyRef:
                   name: {{ include "sass-platform.secretName" . }}
                   key: SESSION_SECRET
-            - name: USAGE_EXPORT_DIR
-              value: {{ .Values.config.usageExportDir | quote }}
 # SUPPORT_EMAIL / SUPPORT_LINK are consumed by the web frontend only (the
 # sidebar 「需要帮助？」 entry, observability.md §7.4) and are injected into the
 # web Deployment; console-api does not read them.
@@ -55,12 +53,8 @@ spec:
           resources:
             {{- toYaml $svc.resources | nindent 12 }}
           volumeMounts:
-            - name: exports
-              mountPath: {{ .Values.config.usageExportDir }}
             - name: tmp
               mountPath: /tmp
       volumes:
-        - name: exports
-          emptyDir: {}
         - name: tmp
           emptyDir: {}

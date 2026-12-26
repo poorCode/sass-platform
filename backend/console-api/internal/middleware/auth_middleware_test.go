@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/httpmw"
+	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
@@ -23,7 +25,15 @@ func seedSessionService(t *testing.T) (*auth.Service, *sql.DB, func(t *testing.T
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
 	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
-	clk := clock.NewFake(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	clk := clock.NewFake(now)
+	// The audit writer follows the injected clock (review A19); provision the
+	// audit partitions for the fake-clock month.
+	for _, table := range []string{"audit_events", "ops_audit_events"} {
+		if _, err := partition.EnsureMonth(context.Background(), db, table, now); err != nil {
+			t.Fatal(err)
+		}
+	}
 	svc := auth.NewService(db, rds, clk, auth.Config{SessionSecret: "test-secret"})
 
 	hash, err := password.Hash("correct-horse-battery")

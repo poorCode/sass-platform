@@ -13,7 +13,8 @@
 //   - invitations: terminal (accepted/revoked/expired) + 90 days, or
 //     pending and expired + 90 days;
 //   - users: soft-deleted + 30 days (hard delete; cascades their sessions,
-//     reset tokens, memberships, identities).
+//     reset tokens, memberships, identities);
+//   - usage_exports: rows past expires_at + 7 days (CSV bytes live in PG).
 //
 // Audit tables (audit_events, ops_audit_events) are deliberately NOT touched
 // by this job — they are partitioned and expired by the platform partition
@@ -37,6 +38,10 @@ const (
 	PasswordResetTokenRetention = 7 * 24 * time.Hour
 	InvitationRetention         = 90 * 24 * time.Hour
 	UserSoftDeleteRetention     = 30 * 24 * time.Hour
+	// ExportGrace keeps an expired CSV export row downloadable-status for 7
+	// days after its expires_at before the row (and its PG file_data) is
+	// deleted by Cleanup.
+	ExportGrace = 7 * 24 * time.Hour
 )
 
 // Report summarises one Cleanup run (recorded to the operational log by the
@@ -57,6 +62,7 @@ type Report struct {
 	PasswordResetTokens int64
 	Invitations         int64
 	Users               int64
+	UsageExports        int64
 }
 
 // Cleanup runs every retention rule against db relative to now (UTC) and
@@ -129,6 +135,15 @@ func Cleanup(ctx context.Context, db *sql.DB, now time.Time) (Report, error) {
 		DELETE FROM users WHERE deleted_at IS NOT NULL AND deleted_at < $1`,
 		now.Add(-UserSoftDeleteRetention)); err != nil {
 		return rep, fmt.Errorf("retention: clean users: %w", err)
+	}
+	// usage_exports (console CSV export jobs, file_data in PG): delete rows
+	// whose 7-day download TTL expired more than 7 days ago (ExportTTL grace)
+	// so stored CSV bytes do not grow without bound. The API still reports
+	// `expired` during the grace week before the row is removed.
+	if rep.UsageExports, err = deleteCount(ctx, db, `
+		DELETE FROM usage_exports WHERE expires_at < $1`,
+		now.Add(-ExportGrace)); err != nil {
+		return rep, fmt.Errorf("retention: clean usage_exports: %w", err)
 	}
 	return rep, nil
 }

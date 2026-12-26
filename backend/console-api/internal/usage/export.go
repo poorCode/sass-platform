@@ -1,13 +1,13 @@
 package usage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -58,8 +58,12 @@ type CreateExportInput struct {
 	To          string
 }
 
-// ExportFile is the completed CSV file returned by DownloadExport.
+// ExportFile is the completed CSV file returned by DownloadExport. Data holds
+// the CSV bytes read from PostgreSQL (usage_exports.file_data) so any replica
+// can serve the download; Path is only set for legacy rows written before
+// migration 000008 stored bytes in PG (same-pod fallback).
 type ExportFile struct {
+	Data     []byte
 	Path     string
 	Filename string
 }
@@ -220,10 +224,17 @@ func (s *Service) DownloadExport(ctx context.Context, sess *auth.Session, id str
 	default:
 		return nil, apperror.Conflict("The export is not ready yet.")
 	}
+	var data []byte
 	var filePath string
-	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(file_path, '') FROM usage_exports WHERE org_id = $1 AND id = $2`, scope.OrgID(), id).Scan(&filePath); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT file_data, coalesce(file_path, '') FROM usage_exports WHERE org_id = $1 AND id = $2`, scope.OrgID(), id).Scan(&data, &filePath); err != nil {
 		return nil, fmt.Errorf("usage: load export file: %w", err)
 	}
+	if len(data) > 0 {
+		return &ExportFile{Data: data, Filename: id + ".csv"}, nil
+	}
+	// Legacy rows completed before file_data existed: fall back to a local
+	// file on this pod when present (best effort; new exports always store
+	// bytes in PG).
 	if filePath == "" {
 		return nil, apperror.NotFound()
 	}
@@ -244,15 +255,27 @@ func nullableString(s string) any {
 // Async worker
 // ---------------------------------------------------------------------------
 
-// enqueueExport schedules an export job for background generation. The worker
-// goroutine is started lazily on first use. A full queue falls back to running
-// the job in its own goroutine so a submission is never lost.
-func (s *Service) enqueueExport(id string) {
+// Start launches the export worker loop and recovers jobs left behind by a
+// previous process (pending rows and stale running rows). It is safe to call
+// multiple times and is called at server startup by svc.NewServiceContext so
+// pending jobs are recovered on restart even before the next export request.
+func (s *Service) Start() {
+	s.ensureWorker()
+}
+
+func (s *Service) ensureWorker() {
 	s.workerOnce.Do(func() {
 		s.workerCh = make(chan string, 64)
 		go s.workerLoop()
 		go s.recoverPending()
 	})
+}
+
+// enqueueExport schedules an export job for background generation. The worker
+// goroutine is started lazily on first use. A full queue falls back to running
+// the job in its own goroutine so a submission is never lost.
+func (s *Service) enqueueExport(id string) {
+	s.ensureWorker()
 	select {
 	case s.workerCh <- id:
 	default:
@@ -266,20 +289,39 @@ func (s *Service) workerLoop() {
 	}
 }
 
-// recoverPending re-schedules pending jobs left behind by a previous process.
+// RecoverPending resets stale `running` jobs (a replica crashed mid-generation;
+// older than ExportStaleAfter) back to `pending` and re-schedules pending jobs
+// left behind by a previous process. A job is claimed atomically when the
+// worker picks it up so two replicas never generate the same row twice.
+func (s *Service) RecoverPending() {
+	s.ensureWorker()
+	s.recoverPending()
+}
+
 func (s *Service) recoverPending() {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	staleCutoff := s.clk.Now().UTC().Add(-ExportStaleAfter)
+	if _, err := s.db.ExecContext(ctx, `
+		UPDATE usage_exports SET status = $1, started_at = NULL
+		WHERE status = $2 AND started_at IS NOT NULL AND started_at < $3`,
+		ExportPending, ExportRunning, staleCutoff); err != nil {
+		logx.WithContext(ctx).Errorf("usage export: reset stale running jobs: %v", err)
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM usage_exports WHERE status = $1 ORDER BY created_at ASC LIMIT 100`, ExportPending)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
+	var ids []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			continue
 		}
+		ids = append(ids, id)
+	}
+	for _, id := range ids {
 		select {
 		case s.workerCh <- id:
 		default:
@@ -294,8 +336,12 @@ func (s *Service) runExport(id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	log := logx.WithContext(ctx)
-	if _, err := s.db.ExecContext(ctx, `UPDATE usage_exports SET status = $1, started_at = now() WHERE id = $2 AND status = $3`, ExportRunning, id, ExportPending); err != nil {
-		log.Errorf("usage export %s: mark running: %v", id, err)
+	// Atomic claim: only one replica can move the row pending → running.
+	var claimed string
+	if err := s.db.QueryRowContext(ctx, `UPDATE usage_exports SET status = $1, started_at = now() WHERE id = $2 AND status = $3 RETURNING id`, ExportRunning, id, ExportPending).Scan(&claimed); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Errorf("usage export %s: claim: %v", id, err)
+		}
 		return
 	}
 	var orgID, gran, project, key, modelID string
@@ -307,7 +353,7 @@ func (s *Service) runExport(id string) {
 		s.failExport(ctx, id, "export job disappeared")
 		return
 	}
-	rowCount, filePath, err := s.writeExportCSV(ctx, orgID, id, exportFilter{
+	rowCount, data, err := s.buildExportCSV(ctx, orgID, exportFilter{
 		granularity: gran, project: project, key: key, modelID: modelID, from: from, to: to,
 	})
 	if err != nil {
@@ -316,8 +362,8 @@ func (s *Service) runExport(id string) {
 		return
 	}
 	if _, err := s.db.ExecContext(ctx, `
-		UPDATE usage_exports SET status = $1, row_count = $2, file_path = $3, completed_at = now(), error = NULL
-		WHERE id = $4`, ExportCompleted, rowCount, filePath, id); err != nil {
+		UPDATE usage_exports SET status = $1, row_count = $2, file_data = $3, file_path = NULL, completed_at = now(), error = NULL
+		WHERE id = $4`, ExportCompleted, rowCount, data, id); err != nil {
 		log.Errorf("usage export %s: mark completed: %v", id, err)
 	}
 }
@@ -336,24 +382,15 @@ var exportHeader = []string{
 	"estimated", "status",
 }
 
-// writeExportCSV streams UsageEvent-level rows into a temporary file and
-// atomically renames it into place, enforcing the row cap.
-func (s *Service) writeExportCSV(ctx context.Context, orgID, id string, f exportFilter) (int64, string, error) {
-	if err := os.MkdirAll(s.cfg.ExportDir, 0o700); err != nil {
-		return 0, "", fmt.Errorf("create export dir: %w", err)
-	}
-	tmp, err := os.CreateTemp(s.cfg.ExportDir, ".export-*.tmp")
-	if err != nil {
-		return 0, "", fmt.Errorf("create export file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	defer func() {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-	}()
-	w := csv.NewWriter(tmp)
+// buildExportCSV renders the UsageEvent-level CSV rows in memory (stored in
+// usage_exports.file_data by runExport) and enforces the row cap. Memory use
+// is bounded by ExportMaxRows (~1M rows, tens of MB in the worst case); the
+// column/row order is stable so a re-run yields byte-identical output.
+func (s *Service) buildExportCSV(ctx context.Context, orgID string, f exportFilter) (int64, []byte, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
 	if err := w.Write(exportHeader); err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT request_id, event_time, project_id, api_key_id, model_id, model_name,
@@ -364,7 +401,7 @@ func (s *Service) writeExportCSV(ctx context.Context, orgID, id string, f export
 		ORDER BY event_time ASC, request_id ASC
 		LIMIT $7`, orgID, f.from, f.to, f.project, f.key, f.modelID, s.cfg.ExportMaxRows)
 	if err != nil {
-		return 0, "", fmt.Errorf("query usage events: %w", err)
+		return 0, nil, fmt.Errorf("query usage events: %w", err)
 	}
 	defer rows.Close()
 	var count int64
@@ -375,7 +412,7 @@ func (s *Service) writeExportCSV(ctx context.Context, orgID, id string, f export
 		var estimated bool
 		if err := rows.Scan(&reqID, &eventTime, &projID, &keyID, &mdlID, &mdlName,
 			&inTok, &outTok, &cacheTok, &totalTok, &estimated, &status); err != nil {
-			return 0, "", fmt.Errorf("scan usage event: %w", err)
+			return 0, nil, fmt.Errorf("scan usage event: %w", err)
 		}
 		rec := []string{
 			reqID, eventTime.UTC().Format(time.RFC3339Nano), f.granularity,
@@ -385,27 +422,16 @@ func (s *Service) writeExportCSV(ctx context.Context, orgID, id string, f export
 			strconv.FormatBool(estimated), status,
 		}
 		if err := w.Write(rec); err != nil {
-			return 0, "", err
+			return 0, nil, err
 		}
 		count++
 	}
 	if err := rows.Err(); err != nil {
-		return 0, "", fmt.Errorf("usage event rows: %w", err)
+		return 0, nil, fmt.Errorf("usage event rows: %w", err)
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
-	if err := tmp.Close(); err != nil {
-		return 0, "", err
-	}
-	finalPath := filepath.Join(s.cfg.ExportDir, id+".csv")
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		return 0, "", fmt.Errorf("finalize export file: %w", err)
-	}
-	return count, finalPath, nil
-}
-
-func defaultExportDir() string {
-	return filepath.Join(os.TempDir(), "sass-platform-usage-exports")
+	return count, buf.Bytes(), nil
 }

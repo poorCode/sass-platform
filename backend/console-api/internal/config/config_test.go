@@ -16,7 +16,6 @@ func TestLoadConsoleAPIYAML_ObservabilityConfig(t *testing.T) {
 	t.Setenv("REDIS_ADDR", "127.0.0.1:6379")
 	t.Setenv("SITE_ORIGIN", "http://localhost:3000")
 	t.Setenv("SESSION_SECRET", "s")
-	t.Setenv("USAGE_EXPORT_DIR", "/tmp/exports")
 
 	var c config.Config
 	path := filepath.Join("..", "..", "etc", "console-api.yaml")

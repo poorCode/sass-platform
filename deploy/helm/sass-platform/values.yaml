@@ -110,9 +110,8 @@ config:
   # go-zero DevServer metrics port / pprof switch (deployment.md §4).
   metricsPort: "6060"
   enablePprof: "false"
-  # EmptyDir mount paths inside the containers.
+  # EmptyDir mount path inside the gateway container (metering spool).
   meteringSpoolDir: /var/lib/sass/spool
-  usageExportDir: /var/lib/sass/exports
 
 # ---------------------------------------------------------------------------
 # Workloads (deployment.md §2.1, §5). Requests/limits below are the §5 table.

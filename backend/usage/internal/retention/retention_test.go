@@ -408,3 +408,29 @@ func TestEnsureUpcomingMeteringPartitions_PermissionDeniedIsGraceful(t *testing.
 		t.Error("owner did not create current/next partitions")
 	}
 }
+
+// Review A23: usage_exports rows (CSV bytes in PG) are deleted once their
+// expires_at is more than 7 days past; rows still in the grace window stay.
+func TestCleanup_UsageExportsExpired(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	mustExec(t, db, `INSERT INTO organizations (id, name, status) VALUES ('org_r', 'R', 'active')`)
+	mustExec(t, db, `INSERT INTO usage_exports (id, org_id, created_by, status, granularity, from_ts, to_ts, expires_at, file_data) VALUES
+		('exp_old', 'org_r', 'usr_o', 'completed', 'hour', $1, $2, $3, $4),
+		('exp_grace', 'org_r', 'usr_o', 'completed', 'hour', $1, $2, $5, $4)`,
+		now.Add(-10*24*time.Hour), now.Add(-9*24*time.Hour), now.Add(-8*24*time.Hour), []byte("request_id\n"), now.Add(-3*24*time.Hour))
+	rep, err := retention.Cleanup(ctx, db, now)
+	if err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if rep.UsageExports != 1 {
+		t.Errorf("UsageExports deleted = %d, want 1", rep.UsageExports)
+	}
+	if n := count(t, db, `SELECT count(*) FROM usage_exports WHERE id = 'exp_old'`); n != 0 {
+		t.Error("exp_old row not deleted")
+	}
+	if n := count(t, db, `SELECT count(*) FROM usage_exports WHERE id = 'exp_grace'`); n != 1 {
+		t.Error("exp_grace row deleted within the grace window")
+	}
+}
