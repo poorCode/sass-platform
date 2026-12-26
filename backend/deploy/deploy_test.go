@@ -934,7 +934,7 @@ func TestSecretsAndMonitoringInvariants(t *testing.T) {
 	// observability.md §4 thresholds table: every signal has an alert.
 	for _, want := range []string{
 		"GatewayHigh5xxRate", "GatewayHighP95Latency", "GatewayHighTTFTP95", "RouterCircuitBreakerOpen",
-		"GatewayRateLimitSpike", "MeteringConsumerLag", "MeteringDeadLetterNonEmpty", "MeteringXADDFailures",
+		"GatewayRateLimitSpike", "GatewayRateLimitFailOpen", "MeteringConsumerLag", "MeteringDeadLetterNonEmpty", "MeteringXADDFailures",
 		"MeteringSpoolFiles", "MeteringReconciliationDiff", "DependencyUnavailable", "ConsoleLoginFailureSpike",
 	} {
 		if !alerts[want] {

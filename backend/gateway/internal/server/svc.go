@@ -104,7 +104,14 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	// The rate limiter reads per-project quotas and the default quota from
 	// the in-process snapshot (ADR-0012): no PG round trip on the hot path,
 	// and a missing snapshot fails with 503 service_unavailable.
-	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{DefaultQuota: defQuota})
+	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{DefaultQuota: defQuota},
+		ratelimit.WithObserver(ratelimit.ObserverFunc(func(e ratelimit.Event) {
+			// Fail-open is an availability-first degradation (ADR-0007): count
+			// it so GatewayRateLimitFailOpen alerts when Redis is down.
+			if e.Kind == ratelimit.EventFailOpen {
+				s.metrics.RateLimitFailOpen()
+			}
+		})))
 
 	if db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

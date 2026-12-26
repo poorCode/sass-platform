@@ -252,6 +252,7 @@ opsctl ops-admin disable <email|opu_id>                 # 仅当目标为 ops �
 | `GatewayHigh5xxRate` / `GatewayHighP95Latency` / `GatewayHighTTFTP95` | Router 全挂 / 上游超时 / 发布回滚 | §3.1 |
 | `RouterCircuitBreakerOpen` | Router 全挂 / 熔断 | §1 |
 | `GatewayRateLimitSpike` | 限流 Redis 不可用 / 限流行为 | §1 |
+| `GatewayRateLimitFailOpen` | 限流 Redis 不可用（fail-open） | §1 |
 | `MeteringConsumerLag` / `MeteringDeadLetterNonEmpty` | 计量消费者积压 / 死信 stream | §1 |
 | `MeteringXADDFailures` / `MeteringSpoolFiles` | `XADD` 失败 / spool 文件增长 | §3.4 |
 | `MeteringReconciliationDiff` | 配额对账差异 | §1 |

@@ -765,3 +765,23 @@ func TestHTTP_ZeroMonthlyQuotaRejectsWithQuotaExceeded(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// Review A15: limiter Redis failure fails open (request allowed) and counts
+// gateway_ratelimit_fail_open_total for the alert (ADR-0007, observability §3.1/§4).
+func TestHTTP_RateLimitFailOpenIncrementsMetric(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioNonStreamOK})
+	down := closedRedisAddr(t)
+	e := startFullServer(t, withRouter(routerURL), func(c *config.Config, fe *fullEnv) {
+		c.Redis = redis.RedisConf{Host: down, Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond}
+	})
+	before := testutil.ToFloat64(metrics.Default().GatewayRateLimitFailOpen)
+	resp := e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+	_ = readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (fail-open must allow the request)", resp.StatusCode)
+	}
+	after := testutil.ToFloat64(metrics.Default().GatewayRateLimitFailOpen)
+	if after != before+1 {
+		t.Fatalf("gateway_ratelimit_fail_open_total = %v, want %v (incremented once)", after, before+1)
+	}
+}

@@ -79,6 +79,19 @@ data:
               summary: "Router circuit breaker open on {{ $labels.instance }} for 1m"
               description: "A per-instance Router circuit breaker has been open for more than 1 minute; upstream failures are failing fast with 503 service_unavailable."
               runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Limiter fail-open: Redis rate-limit store unavailable and requests
+          # allowed without limiting (ADR-0007, observability.md §4「限流 Redis 不可用」;
+          # quota-and-rate-limit.md §5 打点告警).
+          - alert: GatewayRateLimitFailOpen
+            expr: sum(rate(gateway_ratelimit_fail_open_total[5m])) > 0
+            for: 1m
+            labels:
+              severity: warning
+              service: gateway
+            annotations:
+              summary: "Gateway limiter fail-open {{ $value | humanize }} req/s for 1m"
+              description: "The rate limiter Redis is unavailable and requests are failing open (allowed without concurrency/RPM/TPM/monthly quota checks). Restore Redis and verify the daily monthly-quota reconciliation afterwards (runbook「限流 Redis 不可用」)."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
           # 429 rate-limit spike > 3x baseline over 10min (observability.md §4「429 限流命中突增」).
           - alert: GatewayRateLimitSpike
             expr: |

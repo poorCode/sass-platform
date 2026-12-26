@@ -67,14 +67,15 @@ func normModel(model string) string {
 // Registry holds every business metric instrument.
 type Registry struct {
 	// Data plane (gateway).
-	GatewayRequests         *prometheus.CounterVec   // endpoint, model, class
-	GatewayRequestDuration  *prometheus.HistogramVec // endpoint
-	GatewayTTFT             *prometheus.HistogramVec // model
-	GatewayStreams          *prometheus.CounterVec   // endpoint
-	GatewayStreamInterrupts *prometheus.CounterVec   // endpoint
-	GatewayInflight         prometheus.Gauge
-	GatewayBreakerOpen      prometheus.Gauge
-	GatewayAuthFallbacks    prometheus.Counter
+	GatewayRequests          *prometheus.CounterVec   // endpoint, model, class
+	GatewayRequestDuration   *prometheus.HistogramVec // endpoint
+	GatewayTTFT              *prometheus.HistogramVec // model
+	GatewayStreams           *prometheus.CounterVec   // endpoint
+	GatewayStreamInterrupts  *prometheus.CounterVec   // endpoint
+	GatewayInflight          prometheus.Gauge
+	GatewayBreakerOpen       prometheus.Gauge
+	GatewayAuthFallbacks     prometheus.Counter
+	GatewayRateLimitFailOpen prometheus.Counter
 
 	// Upstream Router per instance.
 	RouterRequests        *prometheus.CounterVec   // instance, result
@@ -141,6 +142,10 @@ func NewRegistry(reg prometheus.Registerer) *Registry {
 		GatewayAuthFallbacks: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "gateway_auth_redis_fallbacks_total",
 			Help: "API-key auth requests that fell back to PostgreSQL (Redis cache miss or error).",
+		}),
+		GatewayRateLimitFailOpen: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "gateway_ratelimit_fail_open_total",
+			Help: "Rate-limit decisions allowed without consulting Redis because the limiter Redis failed (fail-open, ADR-0007).",
 		}),
 		RouterRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "router_requests_total",
@@ -211,7 +216,7 @@ func NewRegistry(reg prometheus.Registerer) *Registry {
 	reg.MustRegister(
 		m.GatewayRequests, m.GatewayRequestDuration, m.GatewayTTFT,
 		m.GatewayStreams, m.GatewayStreamInterrupts,
-		m.GatewayInflight, m.GatewayBreakerOpen, m.GatewayAuthFallbacks,
+		m.GatewayInflight, m.GatewayBreakerOpen, m.GatewayAuthFallbacks, m.GatewayRateLimitFailOpen,
 		m.RouterRequests, m.RouterRequestDuration, m.RouterBreakerState,
 		m.MeteringStreamLength, m.MeteringConsumerLag, m.MeteringXADDFailures,
 		m.MeteringSpoolFiles, m.MeteringDeadLetters, m.MeteringReconcileDiff,
@@ -295,6 +300,15 @@ func (m *Registry) AuthRedisFallback() {
 		return
 	}
 	m.GatewayAuthFallbacks.Inc()
+}
+
+// RateLimitFailOpen counts a limiter decision that failed open because the
+// limiter Redis was unavailable (ADR-0007; observability.md §3.1/§4).
+func (m *Registry) RateLimitFailOpen() {
+	if m == nil {
+		return
+	}
+	m.GatewayRateLimitFailOpen.Inc()
 }
 
 // RouterForward records one upstream Router forward attempt.

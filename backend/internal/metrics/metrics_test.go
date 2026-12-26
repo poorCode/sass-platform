@@ -41,6 +41,7 @@ func TestNewRegistry_ExposesAllSpecifiedBusinessMetrics(t *testing.T) {
 	m.RecordStreamInterrupted("/v1/chat/completions")
 	m.SetBreakerOpenInstances(1)
 	m.AuthRedisFallback()
+	m.RateLimitFailOpen()
 	m.RouterForward("http://router-1:9000", "success", 10)
 	m.SetRouterBreakerState("http://router-1:9000", true)
 	m.SetMeteringStreamLength(5)
@@ -64,7 +65,7 @@ func TestNewRegistry_ExposesAllSpecifiedBusinessMetrics(t *testing.T) {
 		"gateway_requests_total", "gateway_request_duration_ms", "gateway_ttft_ms",
 		"gateway_streams_total", "gateway_stream_interruptions_total",
 		"gateway_inflight_requests", "gateway_breaker_open_instances",
-		"gateway_auth_redis_fallbacks_total",
+		"gateway_auth_redis_fallbacks_total", "gateway_ratelimit_fail_open_total",
 		// router
 		"router_requests_total", "router_request_duration_ms", "router_breaker_state",
 		// metering
