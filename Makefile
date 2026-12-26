@@ -10,7 +10,7 @@ TEST_DATABASE_URL ?= postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?
 TEST_REDIS_ADDR ?= 127.0.0.1:16379
 export TEST_DATABASE_URL TEST_REDIS_ADDR
 
-.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down migrate build lint
+.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down migrate build lint helm-lint
 
 ## bootstrap: one-time fresh-checkout setup (initialise the .ai-context submodules)
 bootstrap:
@@ -52,6 +52,13 @@ migrate: compose-up
 ## build: compile all Go binaries
 build:
 	cd backend && go build ./...
+
+## helm-lint: helm lint/template the sass-platform chart for staging and prod
+helm-lint:
+	helm lint deploy/helm/sass-platform -f deploy/helm/sass-platform/values-staging.yaml
+	helm lint deploy/helm/sass-platform -f deploy/helm/sass-platform/values-prod.yaml
+	helm template sass-platform deploy/helm/sass-platform -f deploy/helm/sass-platform/values-staging.yaml > /dev/null
+	helm template sass-platform deploy/helm/sass-platform -f deploy/helm/sass-platform/values-prod.yaml > /dev/null
 
 ## lint: gofmt check + go vet + goctl api validate + web lint
 lint:

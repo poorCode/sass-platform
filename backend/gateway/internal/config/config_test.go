@@ -16,6 +16,9 @@ func TestLoadGatewayYAML(t *testing.T) {
 	t.Setenv("ROUTER_ENDPOINTS", `["http://router-1:9000","http://router-2:9000"]`)
 	t.Setenv("X_PLATFORM_SERVICE_TOKEN", "svc-secret")
 	t.Setenv("METERING_SPOOL_DIR", "/tmp/spool-test")
+	t.Setenv("CANARY_MODE", "false")
+	t.Setenv("CANARY_PROJECTS", "canary:projects")
+	t.Setenv("CANARY_GATEWAY_ENDPOINTS", `["http://gateway-canary:8080"]`)
 
 	var c config.Config
 	path := filepath.Join("..", "..", "etc", "gateway.yaml")
@@ -92,5 +95,16 @@ func TestLoadGatewayYAML(t *testing.T) {
 	// Deployment §4: DevServer is the internal metrics port; pprof is off.
 	if c.DevServer.Port != 6060 || !c.DevServer.EnableMetrics || c.DevServer.EnablePprof {
 		t.Fatalf("DevServer = %+v, want port 6060 / metrics on / pprof off", c.DevServer)
+	}
+	// Deployment §6.2: the stable gateway points at gateway-canary; the set
+	// name and mode come from env.
+	if c.Canary.Mode {
+		t.Fatal("Canary.Mode = true, want stable gateway (false)")
+	}
+	if c.Canary.SetKey != "canary:projects" {
+		t.Fatalf("Canary.SetKey = %q, want canary:projects", c.Canary.SetKey)
+	}
+	if len(c.Canary.Endpoints) != 1 || c.Canary.Endpoints[0] != "http://gateway-canary:8080" {
+		t.Fatalf("Canary.Endpoints = %v", c.Canary.Endpoints)
 	}
 }

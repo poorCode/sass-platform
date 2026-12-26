@@ -1,0 +1,66 @@
+{{- $svc := .Values.gateway }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: {{ $svc.replicaCount }}
+  strategy:
+    {{- include "sass-platform.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" . "component" "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "gateway") | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: gateway
+          image: {{ include "sass-platform.image" (dict "root" . "component" "gateway") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/gateway", "-f", "/app/etc/gateway.yaml"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 6060
+          env:
+            {{- include "sass-platform.goCommonEnv" . | nindent 12 }}
+            - name: ROUTER_ENDPOINTS
+              value: {{ toJson .Values.config.routerEndpoints | quote }}
+            - name: METERING_SPOOL_DIR
+              value: {{ .Values.config.meteringSpoolDir | quote }}
+            - name: CANARY_MODE
+              value: "false"
+            - name: CANARY_PROJECTS
+              value: {{ .Values.config.canaryProjects | quote }}
+            - name: CANARY_GATEWAY_ENDPOINTS
+              # When the gateway-canary Deployment is enabled, the stable
+              # gateway automatically targets its internal Service (8080).
+              value: {{ toJson (ternary (list "http://gateway-canary:8080") .Values.gateway.canaryGatewayEndpoints (and .Values.canary.enabled (empty .Values.gateway.canaryGatewayEndpoints))) | quote }}
+          {{- include "sass-platform.goProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          volumeMounts:
+            - name: spool
+              mountPath: {{ .Values.config.meteringSpoolDir }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: spool
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

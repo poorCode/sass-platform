@@ -27,6 +27,9 @@ func RequestID(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := reqid.FromContext(r.Context())
 		if id == "" {
+			id = canaryRequestID(r)
+		}
+		if id == "" {
 			id = reqid.NewRequest()
 		}
 		ctx := reqid.WithContext(r.Context(), id)
@@ -34,6 +37,35 @@ func RequestID(next http.HandlerFunc) http.HandlerFunc {
 		w.Header().Set(reqid.HeaderRequestID, id)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// canaryHopHeader and headerCanaryRequestID keep the stable gateway's
+// request_id across the per-Project canary hop (deployment.md §6.2): the
+// canary adopts the propagated id so the client's x-request-id matches the
+// canary CallRecord. Adoption only happens on a hopped request whose header
+// is a well-formed platform request id.
+const (
+	canaryHopHeader        = "X-Canary-Hop"
+	headerCanaryRequestID  = "X-Request-Id"
+	requestIDPrefix        = "req_"
+	requestIDPayloadLength = 26
+)
+
+func canaryRequestID(r *http.Request) string {
+	if r.Header.Get(canaryHopHeader) == "" {
+		return ""
+	}
+	v := r.Header.Get(headerCanaryRequestID)
+	if len(v) != len(requestIDPrefix)+requestIDPayloadLength || !strings.HasPrefix(v, requestIDPrefix) {
+		return ""
+	}
+	for i := len(requestIDPrefix); i < len(v); i++ {
+		c := v[i]
+		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z') {
+			return ""
+		}
+	}
+	return v
 }
 
 // WithRequestID wraps an http.Handler with the RequestID middleware. It is

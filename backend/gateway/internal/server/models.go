@@ -53,7 +53,9 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.clientRequestID(w, r); !ok {
 		return
 	}
-	if _, ok := s.authenticate(w, r); !ok {
+	if p, ok := s.authenticate(w, r); !ok {
+		return
+	} else if s.maybeCanary(w, r, p.ProjectID) {
 		return
 	}
 
@@ -110,7 +112,9 @@ func (s *service) handleModel(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.clientRequestID(w, r); !ok {
 		return
 	}
-	if _, ok := s.authenticate(w, r); !ok {
+	if p, ok := s.authenticate(w, r); !ok {
+		return
+	} else if s.maybeCanary(w, r, p.ProjectID) {
 		return
 	}
 	id := pathvar.Vars(r)["id"]

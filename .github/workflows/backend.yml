@@ -27,6 +27,13 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           goctl --version
 
+      # backend/deploy tests shell out to helm lint/template for the IMP-18
+      # manifest invariants (docs/operations/deployment.md §9).
+      - name: Install Helm v4.3.3
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
       - name: goctl api validate (contracts)
         run: |
           goctl api validate -api backend/console-api/console-api.api
@@ -70,8 +77,8 @@ jobs:
             internal/ratelimit ops-api/internal/auth ops-api/internal/ops ops-api/internal/server cmd/opsctl \
             internal/apikey internal/idempotency console-api/internal/access \
             console-api/internal/projects console-api/internal/keys \
-            internal/metering gateway/internal/auth gateway/internal/catalog gateway/internal/httpmw \
-            gateway/internal/proxy gateway/internal/server gateway/internal/tracing \
+            internal/metering gateway/internal/auth gateway/internal/canary gateway/internal/catalog \
+            gateway/internal/httpmw gateway/internal/proxy gateway/internal/server gateway/internal/tracing \
             usage/internal/consumer usage/internal/cost usage/internal/jobs usage/internal/probe \
             usage/internal/rebuild usage/internal/retention usage/internal/server \
             console-api/internal/timeparams console-api/internal/quota console-api/internal/catalog \

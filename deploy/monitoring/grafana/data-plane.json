@@ -1,0 +1,476 @@
+{
+  "uid": "sass-data-plane",
+  "title": "sass-platform · 数据面 (gateway)",
+  "description": "Gateway request rate, errors, latency, TTFT, streams, Router pool and auth fallbacks (observability.md §3.1-§3.2).",
+  "tags": [
+    "sass-platform"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "sass-platform-prometheus"
+        },
+        "query": {
+          "query": "label_values(gateway_requests_total, namespace)",
+          "refId": "A"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Request rate",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(gateway_requests_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "Request rate"
+        }
+      ],
+      "description": "Gateway requests per second.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "5xx rate",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(gateway_requests_total{namespace=~\"$namespace\", class=\"server_5xx\"}[5m])) / clamp_min(sum(rate(gateway_requests_total{namespace=~\"$namespace\"}[5m])), 1e-9)",
+          "legendFormat": "5xx rate"
+        }
+      ],
+      "description": "Internal + upstream 5xx share (alerts above 1% for 5m).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Inflight requests",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(gateway_inflight_requests{namespace=~\"$namespace\"})",
+          "legendFormat": "Inflight requests"
+        }
+      ],
+      "description": "Gateway requests currently in flight.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Open Router breakers",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(gateway_breaker_open_instances{namespace=~\"$namespace\"})",
+          "legendFormat": "Open Router breakers"
+        }
+      ],
+      "description": "Router circuit breakers currently open.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Request rate by endpoint and class",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum by (endpoint, class) (rate(gateway_requests_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "{{endpoint}} {{class}}"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Latency P95 / P99 by endpoint",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, endpoint) (rate(gateway_request_duration_ms_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "P95 {{endpoint}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le, endpoint) (rate(gateway_request_duration_ms_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "P99 {{endpoint}}"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Stream TTFT P95 by model",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, model) (rate(gateway_ttft_ms_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "P95 {{model}}"
+        }
+      ],
+      "description": "Time to first token for streaming requests (alerts above 10s for 5m).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Streams and interruptions",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum by (endpoint) (rate(gateway_streams_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "started {{endpoint}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum by (endpoint) (rate(gateway_stream_interruptions_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "interrupted {{endpoint}}"
+        }
+      ],
+      "description": "Streaming requests started vs interrupted mid-stream.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Router per-instance requests by result",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum by (instance, result) (rate(router_requests_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "{{instance}} {{result}}"
+        }
+      ],
+      "description": "Upstream Router attempts per instance and result classification.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Router per-instance latency P95",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 22,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, instance) (rate(router_request_duration_ms_bucket{namespace=~\"$namespace\"}[5m])))",
+          "legendFormat": "P95 {{instance}}"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Router breaker state per instance",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max by (instance) (router_breaker_state{namespace=~\"$namespace\"})",
+          "legendFormat": "{{instance}}"
+        }
+      ],
+      "description": "1 = breaker open, 0 = closed.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 12,
+      "title": "Auth Redis fallbacks",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 30,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(gateway_auth_redis_fallbacks_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "fallbacks/s"
+        }
+      ],
+      "description": "API-key auth requests falling back to PostgreSQL.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 13,
+      "title": "429 rate-limited requests",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(gateway_requests_total{namespace=~\"$namespace\", class=\"rate_limited\"}[5m]))",
+          "legendFormat": "429/s"
+        }
+      ],
+      "description": "Rate-limit / quota rejections (429).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    }
+  ]
+}

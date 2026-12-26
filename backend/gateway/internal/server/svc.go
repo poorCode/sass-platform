@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/auth"
+	"github.com/poorCode/sass-platform/backend/gateway/internal/canary"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/httpmw"
@@ -36,6 +37,7 @@ type service struct {
 	est       *estimator.Estimator
 	limiter   *ratelimit.Limiter
 	forwarder *proxy.Forwarder
+	canary    *canary.Forwarder
 	metering  metering.Enqueuer
 	metrics   *metrics.Registry
 	drainer   *drainer
@@ -68,6 +70,14 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 		FallbackHook: s.metrics.AuthRedisFallback,
 	}, clk)
 	s.catalog = snap
+	// Per-Project canary hop (deployment.md §6.2): the stable gateway forwards
+	// to gateway-canary when the authenticated project is in canary:projects.
+	// A nil *redis.Redis must not become a non-nil interface, hence the guard.
+	if rds != nil {
+		s.canary = canary.New(c.Canary, rds)
+	} else {
+		s.canary = canary.New(c.Canary, nil)
+	}
 	s.forwarder = proxy.NewForwarder(c.Router, est)
 	s.forwarder.SetObserver(func(instance, result string, latencyMs int) {
 		s.metrics.RouterForward(instance, result, latencyMs)
@@ -199,6 +209,17 @@ func (s *service) authenticate(w http.ResponseWriter, r *http.Request) (auth.Pri
 		return auth.Principal{}, false
 	}
 	return p, true
+}
+
+// maybeCanary forwards the original request to gateway-canary when the
+// authenticated project is in the canary set (deployment.md §6.2). It returns
+// true when the request was relayed (or the relay attempt was abandoned after
+// writing a response) and the handler must stop; false means handle locally.
+func (s *service) maybeCanary(w http.ResponseWriter, r *http.Request, projectID string) bool {
+	if s.canary == nil || !s.canary.ShouldForward(r.Context(), r, projectID) {
+		return false
+	}
+	return s.canary.Forward(w, r)
 }
 
 // writeJSON writes v as a JSON response with status.

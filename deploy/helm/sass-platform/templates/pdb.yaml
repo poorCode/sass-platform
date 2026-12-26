@@ -1,0 +1,17 @@
+{{- range $component := list (dict "name" "gateway" "svc" .Values.gateway) (dict "name" "console-api" "svc" .Values.consoleApi) (dict "name" "web" "svc" .Values.web) }}
+{{- if $component.svc.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $component.name }}
+  labels:
+    {{- include "sass-platform.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component.name }}
+spec:
+  minAvailable: {{ $component.svc.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" $ "component" $component.name) | nindent 6 }}
+---
+{{- end }}
+{{- end }}

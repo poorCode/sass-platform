@@ -1,0 +1,63 @@
+{{- $svc := .Values.opsApi }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ops-api
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: ops-api
+spec:
+  replicas: {{ $svc.replicaCount }}
+  strategy:
+    {{- include "sass-platform.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" . "component" "ops-api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "ops-api") | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ops-api
+          image: {{ include "sass-platform.image" (dict "root" . "component" "ops-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/ops-api", "-f", "/app/etc/ops-api.yaml"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8082
+            - name: metrics
+              containerPort: 6060
+          env:
+            {{- include "sass-platform.goCommonEnv" . | nindent 12 }}
+            # The ops origin is the internal Gateway host (ops.<domain>); the
+            # console base URL builds invite/reset links on console.<domain>.
+            - name: SITE_ORIGIN
+              value: {{ printf "https://%s" .Values.domains.ops | quote }}
+            - name: CONSOLE_BASE_URL
+              value: {{ printf "https://%s" .Values.domains.console | quote }}
+            - name: OPS_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sass-platform.secretName" . }}
+                  key: OPS_SESSION_SECRET
+            - name: RETIRE_NOTICE_DAYS
+              value: {{ .Values.config.retireNoticeDays | quote }}
+          {{- include "sass-platform.goProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

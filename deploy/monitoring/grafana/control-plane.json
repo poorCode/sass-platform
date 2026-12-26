@@ -1,0 +1,284 @@
+{
+  "uid": "sass-control-plane",
+  "title": "sass-platform · 控制面 (console-api / ops-api)",
+  "description": "Control-plane requests, login failures, session Redis fallbacks and client error reports (observability.md §3.4).",
+  "tags": [
+    "sass-platform"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "sass-platform-prometheus"
+        },
+        "query": {
+          "query": "label_values(gateway_requests_total, namespace)",
+          "refId": "A"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Console 5xx rate",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_api_requests_total{namespace=~\"$namespace\", class=\"5xx\"}[5m])) / clamp_min(sum(rate(console_api_requests_total{namespace=~\"$namespace\"}[5m])), 1e-9)",
+          "legendFormat": "Console 5xx rate"
+        }
+      ],
+      "description": "console-api / ops-api 5xx share.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Login failures (10m)",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(increase(console_login_failures_total{namespace=~\"$namespace\"}[10m]))",
+          "legendFormat": "Login failures (10m)"
+        }
+      ],
+      "description": "Console login failures in the last 10 minutes.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Client error reports (10m)",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(increase(console_client_errors_total{namespace=~\"$namespace\"}[10m]))",
+          "legendFormat": "Client error reports (10m)"
+        }
+      ],
+      "description": "Browser client errors reported to POST /console/api/client-errors.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Session Redis fallbacks",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_session_redis_fallbacks_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "Session Redis fallbacks"
+        }
+      ],
+      "description": "Session validations falling back to PostgreSQL.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Requests by endpoint and status class",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum by (endpoint, class) (rate(console_api_requests_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "{{endpoint}} {{class}}"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Login successes vs failures",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_login_successes_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "success/s"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_login_failures_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "failure/s"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "Session Redis fallbacks and client errors",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_session_redis_fallbacks_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "session fallbacks/s"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(rate(console_client_errors_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "client errors/s"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        }
+      }
+    }
+  ]
+}

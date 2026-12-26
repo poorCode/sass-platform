@@ -5,6 +5,7 @@ Mode: pro
 DatabaseURL: "${DATABASE_URL}"
 Redis:
   Host: "${REDIS_ADDR}"
+  Pass: "${REDIS_PASSWORD}"
   Type: node
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"

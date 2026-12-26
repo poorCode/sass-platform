@@ -1,0 +1,219 @@
+# Prometheus alerting + recording rules for sass-platform
+# (docs/operations/observability.md §4, docs/operations/deployment.md §4).
+# Applied in the `monitoring` namespace next to the Prometheus that scrapes
+# the *-metrics:6060 Services (see deploy/monitoring/README.md).
+#
+# Every alert carries a runbook_url annotation pointing at the matching
+# scenario in docs/operations/runbook.md. Thresholds are the v1 defaults from
+# observability.md §4 and are expected to be tuned with real traffic.
+# Metric names come from backend/internal/metrics (business metrics) and
+# go-zero's built-in http_server_requests_* metrics.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sass-platform-prometheus-rules
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: sass-platform
+    app.kubernetes.io/component: monitoring
+data:
+  sass-platform.rules.yaml: |
+    groups:
+      - name: sass-platform-data-plane
+        interval: 30s
+        rules:
+          # 5xx rate > 1% for 5min: internal + upstream errors combined
+          # (observability.md §4「5xx 率」).
+          - alert: GatewayHigh5xxRate
+            expr: |
+              (
+                sum(rate(gateway_requests_total{class="server_5xx"}[5m]))
+                /
+                clamp_min(sum(rate(gateway_requests_total[5m])), 1e-9)
+              ) > 0.01
+              and sum(rate(gateway_requests_total[5m])) > 0
+            for: 5m
+            labels:
+              severity: critical
+              service: gateway
+            annotations:
+              summary: "Gateway 5xx rate {{ $value | humanizePercentage }} > 1% for 5m"
+              description: "Platform internal errors and upstream Router errors combined exceed 1% of gateway requests."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # P95 latency > 5s for 5min (data plane; observability.md §4「P95 延迟」).
+          - alert: GatewayHighP95Latency
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le) (rate(gateway_request_duration_ms_bucket[5m]))
+              ) > 5000
+            for: 5m
+            labels:
+              severity: warning
+              service: gateway
+            annotations:
+              summary: "Gateway P95 latency {{ $value | humanizeDuration }} > 5s for 5m"
+              description: "Data-plane request P95 latency exceeds 5 seconds."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # TTFT P95 > 10s for 5min (streaming first token; observability.md §4「TTFT P95」).
+          - alert: GatewayHighTTFTP95
+            expr: |
+              histogram_quantile(0.95,
+                sum by (le) (rate(gateway_ttft_ms_bucket[5m]))
+              ) > 10000
+            for: 5m
+            labels:
+              severity: warning
+              service: gateway
+            annotations:
+              summary: "Gateway stream TTFT P95 {{ $value | humanizeDuration }} > 10s for 5m"
+              description: "Streaming time-to-first-token P95 exceeds 10 seconds; check Router and upstream model latency."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Any Router instance circuit breaker open for 1min (observability.md §4「路由熔断」).
+          - alert: RouterCircuitBreakerOpen
+            expr: max by (instance) (router_breaker_state) == 1
+            for: 1m
+            labels:
+              severity: critical
+              service: gateway
+            annotations:
+              summary: "Router circuit breaker open on {{ $labels.instance }} for 1m"
+              description: "A per-instance Router circuit breaker has been open for more than 1 minute; upstream failures are failing fast with 503 service_unavailable."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # 429 rate-limit spike > 3x baseline over 10min (observability.md §4「429 限流命中突增」).
+          - alert: GatewayRateLimitSpike
+            expr: |
+              sum(rate(gateway_requests_total{class="rate_limited"}[10m])) > 0
+              and
+              sum(rate(gateway_requests_total{class="rate_limited"}[10m]))
+                > 3 * (
+                  sum(rate(gateway_requests_total{class="rate_limited"}[10m] offset 1h))
+                  + 0.01
+                )
+            for: 10m
+            labels:
+              severity: warning
+              service: gateway
+            annotations:
+              summary: "Gateway 429 rate-limit hits {{ $value | humanize }} req/s > 3x baseline"
+              description: "Rate-limit (429) responses spiked above 3x the 1h-earlier baseline over the last 10 minutes; check quota/algorithm issues or abuse."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+
+      - name: sass-platform-metering
+        interval: 30s
+        rules:
+          # Consumer lag (pending unacked entries) present for 10min means the
+          # consumer is lagging by more than the 10min budget
+          # (observability.md §4「计量 lag」).
+          - alert: MeteringConsumerLag
+            expr: metering_consumer_lag > 0
+            for: 10m
+            labels:
+              severity: critical
+              service: usage
+            annotations:
+              summary: "Metering consumer lag: {{ $value }} pending entries for 10m"
+              description: "The metering:events consumer group has pending entries for more than 10 minutes; usage is not being persisted."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Dead-letter stream non-empty (events could not be consumed; silent metering loss).
+          - alert: MeteringDeadLetterNonEmpty
+            expr: metering_dead_letter_length > 0
+            for: 1m
+            labels:
+              severity: critical
+              service: usage
+            annotations:
+              summary: "Metering dead-letter stream has {{ $value }} entries"
+              description: "Events landed in the metering dead-letter stream and need replay; silent metering loss signal."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # XADD failures > 0 (metering event did not reach Redis).
+          - alert: MeteringXADDFailures
+            expr: increase(metering_xadd_failures_total[5m]) > 0
+            for: 1m
+            labels:
+              severity: critical
+              service: gateway
+            annotations:
+              summary: "Gateway metering XADD failures: {{ $value | humanize }} in 5m"
+              description: "Metering events failed to XADD into Redis; the XADD→direct PG→spool fallback chain engaged. Silent metering loss signal."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Spool files > 0 for 5min (direct PG write also failed; emptyDir spool lost on Pod restart).
+          - alert: MeteringSpoolFiles
+            expr: metering_spool_files > 0
+            for: 5m
+            labels:
+              severity: critical
+              service: gateway
+            annotations:
+              summary: "Gateway metering spool has {{ $value }} files for 5m"
+              description: "Spool files are waiting for replay (XADD and direct PG write both failed). Note: the spool is per-Pod emptyDir; a Pod restart drops unreplayed files."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Daily reconciliation difference > 0.1% (observability.md §4「每日对账差异」).
+          - alert: MeteringReconciliationDiff
+            expr: metering_daily_reconciliation_diff > 0.001
+            for: 5m
+            labels:
+              severity: warning
+              service: usage
+            annotations:
+              summary: "Daily quota reconciliation difference {{ $value | humanizePercentage }} > 0.1%"
+              description: "The daily monthly-quota reconciliation found a difference between Redis counters and UsageEvent; verify the affected Projects and whether a Redis fail-open window occurred."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+
+      - name: sass-platform-control-plane
+        interval: 30s
+        rules:
+          # Login failure spike over 10min (credential stuffing; observability.md §4「登录失败率」).
+          - alert: ConsoleLoginFailureSpike
+            expr: |
+              increase(console_login_failures_total[10m]) > 20
+              and
+              increase(console_login_failures_total[10m])
+                > 3 * (increase(console_login_successes_total[10m]) + 1)
+            for: 5m
+            labels:
+              severity: warning
+              service: console-api
+            annotations:
+              summary: "Console login failure rate spiked ({{ $value | humanize }} failures in 10m)"
+              description: "Login failures increased sharply over 10 minutes relative to successes; possible credential stuffing."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+
+      - name: sass-platform-infrastructure
+        interval: 30s
+        rules:
+          # PG/Redis unavailable for more than 1min (observability.md §4「PG/Redis 不可用」).
+          - alert: DependencyUnavailable
+            expr: infra_dependency_up == 0
+            for: 1m
+            labels:
+              severity: critical
+              service: platform
+            annotations:
+              summary: "Dependency {{ $labels.dependency }} is unavailable for 1m"
+              description: "PostgreSQL or Redis availability probe reports down for more than 1 minute."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # Pod not ready / crash-looping for 5min (deployment health).
+          - alert: WorkloadPodNotReady
+            expr: kube_pod_status_ready{namespace=~"sass-platform(-staging)?", condition="true"} == 0
+            for: 5m
+            labels:
+              severity: warning
+              service: platform
+            annotations:
+              summary: "Pod {{ $labels.pod }} in {{ $labels.namespace }} not ready for 5m"
+              description: "A sass-platform Pod has been not-ready for 5 minutes; check liveness/readiness probes and /readyz dependency errors."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表
+          # HPA pinned at max replicas for 10min (capacity).
+          - alert: HPAMaxReplicasReached
+            expr: |
+              kube_horizontalpodautoscaler_status_current_replicas{namespace=~"sass-platform(-staging)?"}
+                >=
+              kube_horizontalpodautoscaler_spec_max_replicas{namespace=~"sass-platform(-staging)?"}
+            for: 10m
+            labels:
+              severity: warning
+              service: platform
+            annotations:
+              summary: "HPA {{ $labels.horizontalpodautoscaler }} at max replicas for 10m"
+              description: "A sass-platform HPA is running at its maximum replica count for 10 minutes; consider raising the max or investigating a traffic/CPU spike."
+              runbook_url: https://github.com/poorCode/sass-platform/blob/master/docs/operations/runbook.md#1-场景表

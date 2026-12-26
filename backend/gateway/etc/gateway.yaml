@@ -5,6 +5,7 @@ Timeout: 300000
 DatabaseURL: "${DATABASE_URL}"
 Redis:
   Host: "${REDIS_ADDR}"
+  Pass: "${REDIS_PASSWORD}"
   Type: node
 Auth:
   CacheTTL: 60s
@@ -47,6 +48,15 @@ Graceful:
 # keep below the pod terminationGracePeriodSeconds of 75.
 Shutdown:
   WaitTime: 70s
+# Per-Project canary hop (deployment.md §6.2). The stable gateway forwards the
+# original request to CANARY_GATEWAY_ENDPOINTS when the authenticated project
+# is a member of the Redis Set CANARY_PROJECTS (canary:projects). The
+# gateway-canary Deployment sets CANARY_MODE=true and an empty endpoint list;
+# X-Canary-Hop: 1 prevents forwarding loops.
+Canary:
+  Mode: ${CANARY_MODE}
+  SetKey: ${CANARY_PROJECTS}
+  Endpoints: ${CANARY_GATEWAY_ENDPOINTS}
 # The gateway applies its own timeouts, body limit and rate limiting; go-zero's
 # default middleware stack would conflict with raw 8MB body reads and long
 # upstream calls.
