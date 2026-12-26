@@ -55,7 +55,7 @@ RUN set -eux; \
         ;; \
     esac; \
     mkdir -p /out/etc; \
-    cp "etc/${SERVICE}.yaml" "/out/etc/${SERVICE}.yaml"
+    cp "${SERVICE}/etc/${SERVICE}.yaml" "/out/etc/${SERVICE}.yaml"
 
 FROM alpine:3.22
 
