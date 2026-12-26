@@ -139,7 +139,9 @@ func quotaFromConfig(c config.Config) ratelimit.Quota {
 	if q.Concurrency <= 0 {
 		q.Concurrency = def.Concurrency
 	}
-	if q.MonthlyTokenQuota <= 0 {
+	// A configured default monthly quota of exactly 0 is a deliberate hard
+	// stop (all requests quota_exceeded); only negative values fall back.
+	if q.MonthlyTokenQuota < 0 {
 		q.MonthlyTokenQuota = def.MonthlyTokenQuota
 	}
 	return q

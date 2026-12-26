@@ -692,3 +692,45 @@ func closedRedisAddr(t *testing.T) string {
 	_ = l.Close()
 	return addr
 }
+
+// Review A3: a project whose quotas row has monthly_token_quota = 0 (valid per
+// CHECK >= 0) must be rejected with 429 quota_exceeded rather than having the
+// zero replaced by the platform default.
+func TestHTTP_ZeroMonthlyQuotaRejectsWithQuotaExceeded(t *testing.T) {
+	routerURL, _ := startFakeRouter(t, fakerouter.Options{Scenario: fakerouter.ScenarioNonStreamOK})
+	e := startFullServer(t, withRouter(routerURL))
+
+	if _, err := e.db.Exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
+		VALUES ($1, $2, 100, 1000000, 10, 0)`, e.orgID, e.projID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ratelimit.BumpCatalogVersion(t.Context(), e.rds); err != nil {
+		t.Fatal(err)
+	}
+	var resp *http.Response
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		resp = e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), authHeader(e.key))
+		body := readBody(t, resp)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			ev := decodeErr(t, body).Error
+			if ev.Code != "quota_exceeded" {
+				t.Fatalf("429 code = %q, want quota_exceeded (body %s)", ev.Code, body)
+			}
+			if got := resp.Header.Get("x-should-retry"); got != "false" {
+				t.Errorf("x-should-retry = %q, want false", got)
+			}
+			if got := resp.Header.Get("Retry-After"); got != "" {
+				t.Errorf("quota_exceeded must not carry Retry-After, got %q", got)
+			}
+			if ev.Message == "" || !strings.Contains(ev.Message, "monthly token quota limit is 0") {
+				t.Errorf("message = %q, want it to name the zero monthly quota", ev.Message)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("quota change never became effective: status = %d body = %s", resp.StatusCode, body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

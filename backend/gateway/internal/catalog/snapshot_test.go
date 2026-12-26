@@ -262,3 +262,45 @@ func TestSnapshot_PeriodicRefreshAndFailureKeepsCache(t *testing.T) {
 		t.Fatal("Quota on empty snapshot returned nil error")
 	}
 }
+
+// Review A3: monthly_token_quota = 0 is a valid quotas value (CHECK >= 0)
+// meaning "no monthly tokens": the snapshot must keep 0 instead of replacing
+// it with the platform default, while negative values still fall back.
+func TestSnapshot_ZeroMonthlyQuotaIsPreserved(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	seedModels(t, db)
+	ctx := context.Background()
+	s := catalog.NewSnapshotterWithConfig(db, nil, catalog.Config{
+		RefreshInterval:     time.Hour,
+		VersionPollInterval: time.Hour,
+		DefaultQuota:        ratelimit.Quota{RPM: 111, TPM: 222, Concurrency: 3, MonthlyTokenQuota: 444},
+	})
+	if _, err := db.Exec(`INSERT INTO organizations (id, name, status) VALUES ('org_z', 'Z', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO projects (id, org_id, name, status) VALUES ('prj_z', 'org_z', 'Z', 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
+		VALUES ('org_z', 'prj_z', 5, 1000, 2, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	q, err := s.Quota(ctx, "prj_z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.MonthlyTokenQuota != 0 {
+		t.Fatalf("MonthlyTokenQuota = %d, want 0 (must not be replaced by default %d)", q.MonthlyTokenQuota, 444)
+	}
+	if q.RPM != 5 || q.TPM != 1000 || q.Concurrency != 2 {
+		t.Fatalf("other dimensions = %+v", q)
+	}
+	// A project without a quotas row still inherits the default quota.
+	if q, err := s.Quota(ctx, "prj_none"); err != nil || q.MonthlyTokenQuota != 444 {
+		t.Fatalf("default quota = %+v err = %v", q, err)
+	}
+}

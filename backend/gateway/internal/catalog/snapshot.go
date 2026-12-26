@@ -363,8 +363,11 @@ func (s *Snapshotter) Quota(_ context.Context, projectID string) (ratelimit.Quot
 	return snap.defaultQ, nil
 }
 
-// normalizeQuota fills zero dimensions from the default quota so malformed
-// snapshot entries never disable a dimension.
+// normalizeQuota fills non-positive RPM/TPM/concurrency from the default
+// quota so malformed snapshot entries never disable a dimension. The monthly
+// token quota is only replaced when negative: PostgreSQL allows
+// monthly_token_quota = 0 (CHECK >= 0) as a deliberate "no monthly tokens"
+// hard stop, so zero must be preserved and reject with quota_exceeded.
 func normalizeQuota(q, def ratelimit.Quota) ratelimit.Quota {
 	if q.RPM <= 0 {
 		q.RPM = def.RPM
@@ -375,7 +378,7 @@ func normalizeQuota(q, def ratelimit.Quota) ratelimit.Quota {
 	if q.Concurrency <= 0 {
 		q.Concurrency = def.Concurrency
 	}
-	if q.MonthlyTokenQuota <= 0 {
+	if q.MonthlyTokenQuota < 0 {
 		q.MonthlyTokenQuota = def.MonthlyTokenQuota
 	}
 	return q
