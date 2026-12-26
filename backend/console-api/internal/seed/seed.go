@@ -168,6 +168,8 @@ type Result struct {
 	OtherOrgID   string   `json:"other_org_id"`
 	OtherOrgName string   `json:"other_org_name"`
 	Owner        Identity `json:"owner"`
+	Admin        Identity `json:"admin"`
+	Developer    Identity `json:"developer"`
 	Viewer       Identity `json:"viewer"`
 	ResetUser    Identity `json:"reset_user"`
 	// Switcher belongs to both Organizations (admin in the main org, developer
@@ -314,6 +316,8 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		OtherOrgID:      "org_e2e_" + suffix + "_two",
 		OtherOrgName:    "E2E 第二组织 " + suffix,
 		Owner:           Identity{ID: "usr_e2e_" + suffix + "_owner", Email: "owner-" + suffix + "@example.com", Password: pw, Role: "owner"},
+		Admin:           Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
+		Developer:       Identity{ID: "usr_e2e_" + suffix + "_developer", Email: "developer-" + suffix + "@example.com", Password: pw, Role: "developer"},
 		Viewer:          Identity{ID: "usr_e2e_" + suffix + "_viewer", Email: "viewer-" + suffix + "@example.com", Password: pw, Role: "viewer"},
 		ResetUser:       Identity{ID: "usr_e2e_" + suffix + "_reset", Email: "reset-" + suffix + "@example.com", Password: pw, Role: "developer"},
 		Switcher:        Identity{ID: "usr_e2e_" + suffix + "_switcher", Email: "switcher-" + suffix + "@example.com", Password: pw, Role: "admin"},
@@ -601,7 +605,7 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		return exec(`INSERT INTO users (user_id, email, password_hash, status, email_verified_at)
 			VALUES ($1, $2, $3, 'active', $4) ON CONFLICT (user_id) DO NOTHING`, id.ID, id.Email, hash, now)
 	}
-	for _, id := range []Identity{res.Owner, res.Viewer, res.ResetUser, res.Switcher} {
+	for _, id := range []Identity{res.Owner, res.Viewer, res.ResetUser, res.Switcher, res.Developer} {
 		if err := insertUser(id); err != nil {
 			return err
 		}
@@ -639,6 +643,7 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 	memberships := []struct{ memID, userID, orgID, role string }{
 		{"mem_e2e_" + res.Suffix + "_owner", res.Owner.ID, res.OrgID, "owner"},
 		{"mem_e2e_" + res.Suffix + "_owner_two", res.Owner.ID, res.OtherOrgID, "admin"},
+		{"mem_e2e_" + res.Suffix + "_developer", res.Developer.ID, res.OrgID, "developer"},
 		{"mem_e2e_" + res.Suffix + "_viewer", res.Viewer.ID, res.OrgID, "viewer"},
 		{"mem_e2e_" + res.Suffix + "_reset", res.ResetUser.ID, res.OtherOrgID, "developer"},
 		{"mem_e2e_" + res.Suffix + "_switcher_main", res.Switcher.ID, res.OrgID, "admin"},
