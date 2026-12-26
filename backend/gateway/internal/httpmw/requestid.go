@@ -106,7 +106,3 @@ func ClientRequestID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	w.Header().Set(reqid.HeaderClientRequestID, v)
 	return v, true
 }
-
-// TrimClientRequestID trims surrounding whitespace from a raw header value;
-// callers use Header.Get which already normalises the header key.
-func TrimClientRequestID(v string) string { return strings.TrimSpace(v) }
