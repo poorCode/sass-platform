@@ -73,7 +73,7 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	forceCancel, streamDone, ok := s.drainer.registerStream()
 	if !ok {
 		e := apperror.NewV1("service_unavailable", "")
-		apperror.Write(w, r, e)
+		writeV1Error(w, r, e)
 		rec.HTTPStatus = e.Status
 		rec.ErrorCode = &e.Code
 		rec.ErrorMessage = &e.Message
@@ -114,7 +114,7 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 		if res != nil && len(res.ErrorBody) > 0 {
 			rec.UpstreamError = metering.ExtractUpstreamError(res.ErrorBody)
 		}
-		apperror.Write(w, r, appErr)
+		writeV1Error(w, r, appErr)
 		rec.HTTPStatus = appErr.Status
 		rec.ErrorCode = &appErr.Code
 		rec.ErrorMessage = &appErr.Message
@@ -124,7 +124,7 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		// Defensive: ForwardStream maps non-2xx to appErr.
 		e := apperror.NewV1("upstream_error", "")
-		apperror.Write(w, r, e)
+		writeV1Error(w, r, e)
 		rec.HTTPStatus = e.Status
 		rec.ErrorCode = &e.Code
 		rec.ErrorMessage = &e.Message

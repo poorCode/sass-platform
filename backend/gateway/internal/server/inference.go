@@ -44,7 +44,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 	// Graceful shutdown: once draining, new inference requests are rejected
 	// with 503 service_unavailable (T-GW-11).
 	if s.drainer.Draining() {
-		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}
 	start := time.Now()
@@ -71,7 +71,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		authSpan.End()
 		// Auth failures carry no project identity, so no CallRecord is
 		// emitted (metering-model §2: platform rejections are not metered).
-		apperror.Write(w, r, appErr)
+		writeV1Error(w, r, appErr)
 		return
 	}
 	authSpan.End()
@@ -96,7 +96,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		enqueue()
 	}()
 	fail := func(e *apperror.Error) {
-		apperror.Write(w, r, e)
+		writeV1Error(w, r, e)
 		rec.HTTPStatus = e.Status
 		rec.ErrorCode = &e.Code
 		rec.ErrorMessage = &e.Message

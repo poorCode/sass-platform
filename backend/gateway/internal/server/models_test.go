@@ -81,8 +81,21 @@ func TestHTTP_ModelsListAndPagination(t *testing.T) {
 		resp = e.do(http.MethodGet, "/v1/models?"+q, nil, authHeader(e.key))
 		body = readBody(t, resp)
 		ev := decodeErr(t, body).Error
-		if resp.StatusCode != http.StatusBadRequest || ev.Code != "validation_failed" || ev.Param == nil {
+		if resp.StatusCode != http.StatusBadRequest || ev.Code != "invalid_request" || ev.Param == nil {
 			t.Fatalf("query %q: status = %d body = %s", q, resp.StatusCode, body)
+		}
+		if q == "limit=0" || q == "order=up" {
+			wantParam := "limit"
+			if q == "order=up" {
+				wantParam = "order"
+			}
+			if *ev.Param != wantParam {
+				t.Fatalf("query %q: param = %q, want %q", q, *ev.Param, wantParam)
+			}
+			// v1-contract §6: 4xx (except 408/409/429) carry x-should-retry: false.
+			if got := resp.Header.Get("x-should-retry"); got != "false" {
+				t.Fatalf("query %q: x-should-retry = %q, want false", q, got)
+			}
 		}
 		if ev.RequestID == nil || *ev.RequestID != resp.Header.Get("x-request-id") {
 			t.Fatalf("query %q: request_id mismatch: %s vs header %q", q, body, resp.Header.Get("x-request-id"))

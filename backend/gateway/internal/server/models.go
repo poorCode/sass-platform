@@ -47,7 +47,7 @@ func toModelObject(m catalog.Model) modelObject {
 // (T-CAT-01, T-GW-08).
 func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	if s.drainer.Draining() {
-		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}
 	if _, ok := s.clientRequestID(w, r); !ok {
@@ -64,7 +64,7 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > maxModelsLimit {
-			apperror.Write(w, r, apperror.ValidationFailed("limit", "limit must be an integer between 1 and 10000."))
+			writeV1Error(w, r, apperror.NewV1("invalid_request", "limit must be an integer between 1 and 10000.").WithParam("limit"))
 			return
 		}
 		limit = n
@@ -76,13 +76,13 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	case "asc":
 		desc = false
 	default:
-		apperror.Write(w, r, apperror.ValidationFailed("order", "order must be one of desc, asc."))
+		writeV1Error(w, r, apperror.NewV1("invalid_request", "order must be one of desc, asc.").WithParam("order"))
 		return
 	}
 
 	page, appErr := s.catalog.List(catalog.ListParams{Limit: limit, Desc: desc, After: q.Get("after")})
 	if appErr != nil {
-		apperror.Write(w, r, appErr)
+		writeV1Error(w, r, appErr)
 		return
 	}
 	resp := modelsListResponse{
@@ -106,7 +106,7 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 // model_not_found (T-CAT-01).
 func (s *service) handleModel(w http.ResponseWriter, r *http.Request) {
 	if s.drainer.Draining() {
-		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}
 	if _, ok := s.clientRequestID(w, r); !ok {
@@ -120,7 +120,7 @@ func (s *service) handleModel(w http.ResponseWriter, r *http.Request) {
 	id := pathvar.Vars(r)["id"]
 	m, appErr := s.catalog.Get(id)
 	if appErr != nil {
-		apperror.Write(w, r, appErr)
+		writeV1Error(w, r, appErr)
 		return
 	}
 	writeJSON(w, http.StatusOK, toModelObject(m))

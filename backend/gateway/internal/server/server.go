@@ -7,6 +7,7 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
@@ -35,14 +36,14 @@ func Init() {
 // the tracing server span and the unified summary log are applied explicitly.
 func NotFoundHandler() http.Handler {
 	return handlerOutsideChain(func(w http.ResponseWriter, r *http.Request) {
-		apperror.Write(w, r, apperror.NotFound())
+		writeV1Error(w, r, apperror.NotFound())
 	})
 }
 
 // NotAllowedHandler writes the platform 405 method_not_allowed envelope.
 func NotAllowedHandler() http.Handler {
 	return handlerOutsideChain(func(w http.ResponseWriter, r *http.Request) {
-		apperror.Write(w, r, apperror.NewV1("method_not_allowed", ""))
+		writeV1Error(w, r, apperror.NewV1("method_not_allowed", ""))
 	})
 }
 
@@ -50,6 +51,28 @@ func NotAllowedHandler() http.Handler {
 // obslog (no business metrics: 404/405 are not gateway request outcomes).
 func handlerOutsideChain(h http.HandlerFunc) http.Handler {
 	return otelx.WrapHandler(obslog.ServiceGateway, httpmw.WithRequestID(obslog.Wrap(obslog.ServiceGateway, h)))
+}
+
+// writeV1Error writes a /v1 platform error envelope and enforces the
+// v1-contract §6 retry header: every 4xx except 408/409/429 carries
+// x-should-retry: false unless the error already set it (e.g. the 429
+// limiter headers).
+func writeV1Error(w http.ResponseWriter, r *http.Request, err error) {
+	var appErr *apperror.Error
+	if errors.As(err, &appErr) && appErr != nil {
+		if appErr.Status >= 400 && appErr.Status < 500 &&
+			appErr.Status != http.StatusRequestTimeout &&
+			appErr.Status != http.StatusConflict &&
+			appErr.Status != http.StatusTooManyRequests {
+			if appErr.Headers == nil {
+				appErr.Headers = map[string]string{}
+			}
+			if _, ok := appErr.Headers["x-should-retry"]; !ok {
+				appErr.Headers["x-should-retry"] = "false"
+			}
+		}
+	}
+	apperror.Write(w, r, err)
 }
 
 // New builds the rest.Server with all routes registered but not yet started.
@@ -151,17 +174,17 @@ func (s *service) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	s.metrics.RecordInfraHealth(ctx, s.db, s.rds)
 	if s.drainer.Draining() || !s.catalog.Loaded() {
-		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}
 	if s.db != nil {
 		if err := s.db.PingContext(ctx); err != nil {
-			apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+			writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 			return
 		}
 	}
 	if s.rds != nil && !s.rds.PingCtx(ctx) {
-		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		writeV1Error(w, r, apperror.NewV1("service_unavailable", ""))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

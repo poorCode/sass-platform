@@ -165,8 +165,9 @@ curl -sS http://localhost:8080/v1/embeddings \
 
 Lists `active` and `deprecated` models (`disabled`/`retired` are excluded).
 Query: `limit` (default/max 10000; integer 1..10000 else 400
-`validation_failed` param `limit`), `order` (`desc` default | `asc`; else 400
-param `order`), `after` (exclusive cursor: previous `last_id`).
+`invalid_request` param `limit`), `order` (`desc` default | `asc`; else 400
+`invalid_request` param `order`), `after` (exclusive cursor: previous
+`last_id`).
 
 Response (`object: "list"`, `data[]` of `{id, object:"model", created, owned_by}`
 where `id` = `model_name`, `created` = `created_at` Unix seconds, `owned_by` =
@@ -218,7 +219,7 @@ The upstream error message is never echoed; platform messages are used.
 
 | HTTP | type | code |
 |---|---|---|
-| 400 | `invalid_request_error` | `invalid_request`, `context_length_exceeded`, `unsupported_parameter`, `validation_failed` |
+| 400 | `invalid_request_error` | `invalid_request`, `context_length_exceeded`, `unsupported_parameter` |
 | 401 | `authentication_error` | `missing_api_key`, `invalid_api_key`, `api_key_disabled`, `api_key_revoked`, `api_key_expired` |
 | 403 | `permission_error` | `project_archived`, `organization_suspended`, `model_not_allowed` |
 | 404 | `not_found_error` | `model_not_found`, `not_found` |

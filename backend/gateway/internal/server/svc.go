@@ -199,7 +199,7 @@ func (s *service) startSpoolReplay() {
 func (s *service) clientRequestID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	v, ok := httpmw.ClientRequestID(w, r)
 	if !ok {
-		apperror.Write(w, r, apperror.NewV1("invalid_request", "X-Client-Request-Id must be ASCII and at most 512 characters.").WithParam(reqid.HeaderClientRequestID))
+		writeV1Error(w, r, apperror.NewV1("invalid_request", "X-Client-Request-Id must be ASCII and at most 512 characters.").WithParam(reqid.HeaderClientRequestID))
 		return "", false
 	}
 	return v, true
@@ -210,7 +210,7 @@ func (s *service) clientRequestID(w http.ResponseWriter, r *http.Request) (strin
 func (s *service) authenticate(w http.ResponseWriter, r *http.Request) (auth.Principal, bool) {
 	p, appErr := s.auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
 	if appErr != nil {
-		apperror.Write(w, r, appErr)
+		writeV1Error(w, r, appErr)
 		return auth.Principal{}, false
 	}
 	return p, true

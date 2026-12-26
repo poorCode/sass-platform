@@ -104,6 +104,10 @@ func TestMapUpstreamStatus(t *testing.T) {
 			if tc.status == 503 && e.Headers["x-should-retry"] != "true" {
 				t.Fatalf("503 headers = %v, want x-should-retry true", e.Headers)
 			}
+			// v1-contract §6: upstream 400 mappings are 4xx -> x-should-retry false.
+			if tc.wantStatus == 400 && e.Headers["x-should-retry"] != "false" {
+				t.Fatalf("400 headers = %v, want x-should-retry false", e.Headers)
+			}
 			// Upstream message must never leak.
 			if e.Message == "vendor blew up" || e.Message == "bad router token" {
 				t.Fatalf("upstream message leaked: %q", e.Message)

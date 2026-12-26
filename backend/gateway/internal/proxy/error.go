@@ -59,6 +59,7 @@ func MapUpstreamStatus(status int, body []byte, retryAfter string) *apperror.Err
 			if ue.Error.Param != nil {
 				e.Param = ue.Error.Param
 			}
+			e.Headers = map[string]string{"x-should-retry": "false"}
 			return e
 		}
 	}
@@ -70,6 +71,8 @@ func MapUpstreamStatus(status int, body []byte, retryAfter string) *apperror.Err
 		if ue.Error.Param != nil {
 			e.Param = ue.Error.Param
 		}
+		// All 4xx except 408/409/429 are non-retryable (v1-contract §6).
+		e.Headers = map[string]string{"x-should-retry": "false"}
 		return e
 	case 401, 403, 404, 500, 502:
 		return apperror.NewV1("upstream_error", "")

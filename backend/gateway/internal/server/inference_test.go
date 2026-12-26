@@ -486,6 +486,12 @@ func TestHTTP_UpstreamErrorMapping(t *testing.T) {
 			if tc.scenario == fakerouter.ScenarioRateLimited && resp.Header.Get("Retry-After") != "2" {
 				t.Errorf("Retry-After = %q, want 2", resp.Header.Get("Retry-After"))
 			}
+			// v1-contract §6: mapped 400s carry x-should-retry: false.
+			if tc.wantStatus == http.StatusBadRequest {
+				if got := resp.Header.Get("x-should-retry"); got != "false" {
+					t.Errorf("400 x-should-retry = %q, want false", got)
+				}
+			}
 		})
 	}
 }
@@ -515,6 +521,10 @@ func TestHTTP_BodyValidation(t *testing.T) {
 		}
 		if tc.wantParam != "" && (ev.Param == nil || *ev.Param != tc.wantParam) {
 			t.Fatalf("%s: param = %v, want %q", tc.name, ev.Param, tc.wantParam)
+		}
+		// v1-contract §6: gateway 400s carry x-should-retry: false.
+		if got := resp.Header.Get("x-should-retry"); got != "false" {
+			t.Fatalf("%s: x-should-retry = %q, want false", tc.name, got)
 		}
 	}
 }
