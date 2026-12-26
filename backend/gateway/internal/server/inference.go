@@ -205,7 +205,6 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 	}
 	if rec.Stream {
 		actualTokens = s.serveStream(w, r, streamRequest{
-			principal:          p,
 			model:              model,
 			modelName:          modelName,
 			reqID:              reqID,

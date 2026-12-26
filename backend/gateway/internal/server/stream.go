@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poorCode/sass-platform/backend/gateway/internal/auth"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/proxy"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
@@ -25,7 +24,6 @@ import (
 // streamRequest bundles the inputs of one SSE streaming request
 // (data-plane-gateway §4, T-GW-02..T-GW-04).
 type streamRequest struct {
-	principal auth.Principal
 	model     catalog.Model
 	modelName string
 	reqID     string
@@ -41,8 +39,9 @@ type streamRequest struct {
 	clientIncludeUsage bool
 	// start is the request start time used for ttft_ms.
 	start time.Time
-	// fwdCtx is the child context of the router.forward span (the parent of
-	// the stream's db/upstream work).
+	// fwdCtx is the child of the router.forward client span; the per-stream
+	// timeout contexts derive from it so the upstream forward and stream
+	// children stay linked to the router.forward span.
 	fwdCtx context.Context
 }
 
@@ -85,17 +84,17 @@ func (s *service) serveStream(w http.ResponseWriter, r *http.Request, sr streamR
 
 	// Total request ceiling (30m default) bounds the whole stream including
 	// headers; the first-byte timeout (60s default) bounds waiting for the
-	// upstream response headers.
-	streamCtx, cancelTotal := context.WithTimeout(ctx, totalTimeout)
+	// upstream response headers. Base the timeout context on the
+	// router.forward span context (when provided) so the upstream forward
+	// and any child spans stay linked to router.forward; cancellation of the
+	// original request still propagates because fwdCtx derives from it.
+	baseCtx := ctx
+	if sr.fwdCtx != nil {
+		baseCtx = sr.fwdCtx
+	}
+	streamCtx, cancelTotal := context.WithTimeout(baseCtx, totalTimeout)
 	defer cancelTotal()
 
-	fwdCtx := sr.fwdCtx
-	if fwdCtx == nil {
-		fwdCtx = ctx
-	}
-	// Stream timeout/total contexts derive from the forward span context so
-	// tracing children stay linked to router.forward.
-	_ = fwdCtx
 	res, appErr := s.forwarder.ForwardStream(streamCtx, proxy.StreamInput{
 		RequestID:     sr.reqID,
 		Traceparent:   sr.traceparent,
