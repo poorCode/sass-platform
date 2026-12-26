@@ -1,0 +1,8 @@
+HTTP/1.1 429 Too Many Requests
+Retry-After: 12
+retry-after-ms: 12345
+x-should-retry: true
+x-ratelimit-limit-requests: 600
+x-ratelimit-remaining-requests: 0
+x-ratelimit-reset-requests: 12s
+Content-Type: application/json

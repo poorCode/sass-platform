@@ -27,6 +27,8 @@
 | POST | `/auth/forgot-password` | 预留，v1 不启用（#8：忘记密码走内部运维重置） |
 | POST | `/auth/reset-password` | 未登录、不需 CSRF、按 IP 限流；`{token, new_password}` 校验一次性重置令牌（1 小时）→ 设新密码、撤销该用户全部会话、写审计；无效/过期/已用统一 400 `invalid_request`（#19，见 `docs/architecture/ops-console.md` §4.4） |
 | POST | `/client-errors` | **不需要登录**（按 IP/会话限流）；控制台前端错误上报 `{route, message, stack?, request_id?, user_agent}`；写结构化日志 + 计数器指标，不落库、不存 PII；失败静默（#12 §6） |
+| GET | `/auth/invitations/:token` | 未登录、不需 CSRF：邀请令牌预览（`{status, org_name, inviter, role, email, has_account, expires_at}`）；`/invite/[token]` 页面在展示接受表单前校验令牌（有效 `pending` / `expired` / `revoked` / `accepted` / `invalid`，不泄露未知令牌细节） |
+| GET | `/auth/reset-password/:token` | 未登录、不需 CSRF：一次性重置令牌校验（`{valid}`）；有效、过期、已用、未知统一 `valid: false`（不区分，ops-console §4.4）；`/reset/[token]` 页面用 |
 
 ### 2.2 组织 / 成员 / 邀请
 
@@ -82,6 +84,7 @@
 | GET | `/usage/summary` | 概览 KPI（请求数、token 合计、错误率、近 N 天曲线） |
 | POST | `/usage/exports` | 异步 CSV 导出（UsageEvent 级明细，上限约 100 万行），返回导出任务 id |
 | GET | `/usage/exports/:id` | 导出任务状态 + 下载链接 |
+| GET | `/usage/exports/:id/download` | 下载已完成的 CSV 导出文件（需登录会话；跨 Org 404） |
 
 ### 2.7 调用记录
 

@@ -2,6 +2,14 @@ Name: console-api
 Host: 0.0.0.0
 Port: 8081
 Mode: pro
+DatabaseURL: "${DATABASE_URL}"
+Redis:
+  Host: "${REDIS_ADDR}"
+  Pass: "${REDIS_PASSWORD}"
+  Type: node
+Auth:
+  SiteOrigin: "${SITE_ORIGIN}"
+  SessionSecret: "${SESSION_SECRET}"
 Log:
   Mode: console
   Level: info
@@ -10,3 +18,7 @@ DevServer:
   Port: 6060
   EnableMetrics: true
   EnablePprof: false
+# Native go-zero telemetry agent is disabled: internal/otelx configures the
+# TracerProvider from OTEL_EXPORTER_OTLP_ENDPOINT / OTEL_SAMPLING_RATIO.
+Telemetry:
+  Disabled: true

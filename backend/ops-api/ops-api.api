@@ -1,7 +1,265 @@
 syntax = "v1"
 
-// Placeholder contract for the internal ops service: liveness and readiness
-// probes. The full /ops/api contract is authored in IMP-04.
+// Internal ops API contract (/ops/api).
+//
+// Source of truth: docs/architecture/ops-console.md §4 (endpoints, §4.3 error
+// codes, §4.4 password reset, §4.6 ops audit) and ADR-0020. Session-only ops
+// auth (`__Host-ops_session`), CSRF double check, JSON only, no CORS.
+// Error envelope on every non-2xx response: docs/api/v1-contract.md §5.1 with
+// the ops additions invalid_state_transition / retire_too_early / conflict.
+//
+// IMP-04 defines the contract and generates handler/logic skeletons; the
+// behaviour is implemented in IMP-15.
+// ---------------------------------------------------------------------------
+// Shared types
+// ---------------------------------------------------------------------------
+type ErrorField {
+	Message   string  `json:"message"`
+	Type      string  `json:"type"`
+	Param     *string `json:"param"`
+	Code      string  `json:"code"`
+	RequestID *string `json:"request_id"`
+}
+
+type ErrorResponse {
+	Error ErrorField `json:"error"`
+}
+
+type StatusResp {
+	Status string `json:"status"`
+}
+
+// ---------------------------------------------------------------------------
+// Auth / session (docs/architecture/ops-console.md §3.3, §4.2)
+// ---------------------------------------------------------------------------
+type OpsUserItem {
+	ID    string `json:"id"`
+	Email string `json:"email"`
+}
+
+type LoginReq {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+type LoginResp {
+	User      OpsUserItem `json:"user"`
+	CSRFToken string      `json:"csrf_token"`
+}
+
+type SessionResp {
+	User      OpsUserItem `json:"user"`
+	CSRFToken string      `json:"csrf_token"`
+}
+
+// ---------------------------------------------------------------------------
+// Models & prices (ops-console §4.2)
+// ---------------------------------------------------------------------------
+type ModelPriceItem {
+	ID              string  `json:"id"`
+	InputPrice      int64   `json:"input_price"`
+	OutputPrice     int64   `json:"output_price"`
+	CacheReadPrice  *int64  `json:"cache_read_price"`
+	CacheWritePrice *int64  `json:"cache_write_price"`
+	ReasoningPrice  *int64  `json:"reasoning_price"`
+	EffectiveFrom   string  `json:"effective_from"`
+	EffectiveTo     *string `json:"effective_to"`
+}
+
+type ModelItem {
+	ID              string           `json:"id"`
+	ModelName       string           `json:"model_name"`
+	Provider        string           `json:"provider"`
+	RouterModelID   string           `json:"router_model_id"`
+	Modalities      []string         `json:"modalities"`
+	ContextWindow   int              `json:"context_window"`
+	MaxOutputTokens int              `json:"max_output_tokens"`
+	Status          string           `json:"status"`
+	DeprecatedAt    *string          `json:"deprecated_at"`
+	Version         int64            `json:"version"`
+	CreatedAt       string           `json:"created_at"`
+	UpdatedAt       string           `json:"updated_at"`
+	CurrentPrice    *ModelPriceItem  `json:"current_price,omitempty"`
+	Prices          []ModelPriceItem `json:"prices,omitempty"`
+}
+
+type ModelListResp {
+	Items      []ModelItem `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+type ModelListQuery {
+	Status string `form:"status,optional"`
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type CreateModelReq {
+	ModelName       string   `json:"model_name" validate:"required"`
+	Provider        string   `json:"provider" validate:"required"`
+	RouterModelID   string   `json:"router_model_id" validate:"required"`
+	Modalities      []string `json:"modalities" validate:"required"`
+	ContextWindow   int      `json:"context_window" validate:"required,gt=0"`
+	MaxOutputTokens int      `json:"max_output_tokens" validate:"required,gt=0"`
+}
+
+type ModelIDReq {
+	ID string `path:"id"`
+}
+
+type PatchModelReq {
+	ID              string   `path:"id"`
+	Provider        string   `json:"provider,optional"`
+	RouterModelID   string   `json:"router_model_id,optional"`
+	Modalities      []string `json:"modalities,optional"`
+	ContextWindow   *int     `json:"context_window,optional"`
+	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
+	Version         int64    `json:"version" validate:"required"`
+	ModelName       *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
+}
+
+type ModelStatusReq {
+	ID      string `path:"id"`
+	Status  string `json:"status" validate:"required"`
+	Version int64  `json:"version" validate:"required"`
+}
+
+type ListModelPricesReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type ModelPricesResp {
+	Items      []ModelPriceItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type AddPriceReq {
+	ID              string `path:"id"`
+	InputPrice      int64  `json:"input_price" validate:"gte=0"`
+	OutputPrice     int64  `json:"output_price" validate:"gte=0"`
+	CacheReadPrice  *int64 `json:"cache_read_price,optional"`
+	CacheWritePrice *int64 `json:"cache_write_price,optional"`
+	ReasoningPrice  *int64 `json:"reasoning_price,optional"`
+	EffectiveFrom   string `json:"effective_from" validate:"required"`
+}
+
+// ---------------------------------------------------------------------------
+// Organizations / projects / quotas (ops-console §4.2)
+// ---------------------------------------------------------------------------
+type OrgItem {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	CreatedAt    string `json:"created_at"`
+	MemberCount  int64  `json:"member_count"`
+	ProjectCount int64  `json:"project_count"`
+}
+
+type OrgListResp {
+	Items      []OrgItem `json:"items"`
+	NextCursor *string   `json:"next_cursor"`
+}
+
+type OrgListQuery {
+	Status string `form:"status,optional"`
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type CreateOrgReq {
+	Name       string `json:"name" validate:"required"`
+	OwnerEmail string `json:"owner_email" validate:"required,email"`
+}
+
+type OrgCreatedResp {
+	Org        OrgItem `json:"org"`
+	InviteLink string  `json:"invite_link"`
+	Token      string  `json:"token"`
+}
+
+type OrgIDReq {
+	ID string `path:"id"`
+}
+
+type ListOrgProjectsReq {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type OrgProjectsResp {
+	Items      []OrgProjectItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type OrgProjectItem {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+type QuotaResp {
+	RPM               int   `json:"rpm"`
+	TPM               int64 `json:"tpm"`
+	Concurrency       int   `json:"concurrency"`
+	MonthlyTokenQuota int64 `json:"monthly_token_quota"`
+	ProjectVersion    int64 `json:"project_version"`
+	PeakRequests30d   int64 `json:"peak_requests_30d"`
+	PeakTokens30d     int64 `json:"peak_tokens_30d"`
+}
+
+type PatchQuotaReq {
+	ID                string `path:"id"`
+	RPM               int    `json:"rpm" validate:"required,gt=0"`
+	TPM               int64  `json:"tpm" validate:"required,gt=0"`
+	Concurrency       int    `json:"concurrency" validate:"required,gt=0"`
+	MonthlyTokenQuota int64  `json:"monthly_token_quota" validate:"gte=0"`
+	ProjectVersion    int64  `json:"project_version" validate:"required"`
+}
+
+type ProjectIDReq {
+	ID string `path:"id"`
+}
+
+// ---------------------------------------------------------------------------
+// Users (ops-console §4.2, §4.4)
+// ---------------------------------------------------------------------------
+type OpsOrgSummary {
+	OrgID   string `json:"org_id"`
+	OrgName string `json:"org_name"`
+	Role    string `json:"role"`
+	Status  string `json:"status"`
+}
+
+type UserItem {
+	UserID      string          `json:"user_id"`
+	Email       string          `json:"email"`
+	Status      string          `json:"status"`
+	LastLoginAt *string         `json:"last_login_at"`
+	Orgs        []OpsOrgSummary `json:"orgs"`
+}
+
+type UserSearchQuery {
+	Email string `form:"email" validate:"required,email"`
+}
+
+type UserIDReq {
+	ID string `path:"id"`
+}
+
+type ResetPasswordResp {
+	ResetLink string `json:"reset_link"`
+	Token     string `json:"token"`
+}
+
+// ---------------------------------------------------------------------------
+// Health probes (not part of /ops/api; no session required)
+// ---------------------------------------------------------------------------
 type HealthResp {
 	Status string `json:"status"`
 }
@@ -15,5 +273,118 @@ service ops-api {
 
 	@handler readyz
 	get /readyz returns (HealthResp)
+}
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+// Login is the only public endpoint (no session, no CSRF; ops-console §3.3).
+@server (
+	group:  auth
+	prefix: /ops/api
+)
+service ops-api {
+	@handler Login
+	post /auth/login (LoginReq) returns (LoginResp)
+}
+
+// Every other endpoint requires the ops session cookie (AuthMiddleware) and
+// writes additionally require the CSRF double check (CSRFMiddleware).
+@server (
+	group:      session
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
+	@handler Logout
+	post /auth/logout returns (StatusResp)
+
+	@handler Session
+	get /session returns (SessionResp)
+}
+
+@server (
+	group:      models
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
+	@handler ListModels
+	get /models (ModelListQuery) returns (ModelListResp)
+
+	@handler CreateModel
+	post /models (CreateModelReq) returns (ModelItem)
+
+	@handler GetModel
+	get /models/:id (ModelIDReq) returns (ModelItem)
+
+	@handler PatchModel
+	patch /models/:id (PatchModelReq) returns (ModelItem)
+
+	@handler SetModelStatus
+	post /models/:id/status (ModelStatusReq) returns (ModelItem)
+
+	@handler ListModelPrices
+	get /models/:id/prices (ListModelPricesReq) returns (ModelPricesResp)
+
+	@handler AddModelPrice
+	post /models/:id/prices (AddPriceReq) returns (ModelPriceItem)
+}
+
+@server (
+	group:      orgs
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
+	@handler ListOrgs
+	get /orgs (OrgListQuery) returns (OrgListResp)
+
+	@handler CreateOrg
+	post /orgs (CreateOrgReq) returns (OrgCreatedResp)
+
+	@handler GetOrg
+	get /orgs/:id (OrgIDReq) returns (OrgItem)
+
+	@handler SuspendOrg
+	post /orgs/:id/suspend (OrgIDReq) returns (OrgItem)
+
+	@handler ResumeOrg
+	post /orgs/:id/resume (OrgIDReq) returns (OrgItem)
+
+	@handler ListOrgProjects
+	get /orgs/:id/projects (ListOrgProjectsReq) returns (OrgProjectsResp)
+}
+
+@server (
+	group:      quotas
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
+	@handler GetProjectQuota
+	get /projects/:id/quota (ProjectIDReq) returns (QuotaResp)
+
+	@handler PatchProjectQuota
+	patch /projects/:id/quota (PatchQuotaReq) returns (QuotaResp)
+}
+
+@server (
+	group:      users
+	prefix:     /ops/api
+	middleware: AuthMiddleware,CSRFMiddleware
+)
+service ops-api {
+	@handler SearchUsers
+	get /users (UserSearchQuery) returns (UserItem)
+
+	@handler DisableUser
+	post /users/:id/disable (UserIDReq) returns (UserItem)
+
+	@handler EnableUser
+	post /users/:id/enable (UserIDReq) returns (UserItem)
+
+	@handler ResetUserPassword
+	post /users/:id/reset-password (UserIDReq) returns (ResetPasswordResp)
 }
 

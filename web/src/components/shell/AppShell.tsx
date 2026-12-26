@@ -4,22 +4,30 @@ import { useEffect, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Sheet, cn } from "@heroui/react";
 import { AppHeader } from "@/components/shell/AppHeader";
-import { Sidebar, TEMPLATE_USER, type UserBlockUser } from "@/components/shell/Sidebar";
+import { Sidebar, type UserBlockUser } from "@/components/shell/Sidebar";
+import type { ProjectSummary } from "@/lib/sessionModel";
+import type { SupportConfig } from "@/lib/support";
 
 export type { UserBlockUser };
 
 /**
  * Shared app shell: 240px desktop sidebar (off-canvas collapsible), 64px
  * sticky header, and the main content column. Below 768px the sidebar is hidden
- * and navigation moves into a 312px left sheet. Pass `user` to replace the
- * Template User shown in the User Block.
+ * and navigation moves into a 312px left sheet. The Sidebar User Block and
+ * header Project selector read the session context provided by the `(app)`
+ * layout (docs/architecture/console-ia.md §3).
  */
 export function AppShell({
   children,
-  user = TEMPLATE_USER,
+  user,
+  projects = [],
+  support,
 }: {
   children: ReactNode;
   user?: UserBlockUser;
+  projects?: readonly ProjectSummary[];
+  /** Support entry config passed through to the Sidebar footer. */
+  support?: SupportConfig;
 }) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -52,7 +60,7 @@ export function AppShell({
           sidebarCollapsed && "-translate-x-full",
         )}
       >
-        <Sidebar user={user} />
+        <Sidebar user={user} support={support} />
       </aside>
 
       <Sheet
@@ -66,7 +74,11 @@ export function AppShell({
               aria-label="导航"
               className="h-full w-full rounded-none p-0 shadow-none"
             >
-              <Sidebar user={user} onNavigate={() => setMobileNavOpen(false)} />
+              <Sidebar
+                user={user}
+                support={support}
+                onNavigate={() => setMobileNavOpen(false)}
+              />
             </Sheet.Dialog>
           </Sheet.Content>
         </Sheet.Backdrop>
@@ -83,6 +95,7 @@ export function AppShell({
           sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={() => setSidebarCollapsed((collapsed) => !collapsed)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          projects={projects}
         />
         <main className="flex-1">{children}</main>
       </div>

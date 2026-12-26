@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { isDesktop } from "./helpers";
+import { gotoAuthenticated, isDesktop, loginAsOwner } from "./helpers";
 
 async function containerMetrics(page: Page) {
   const container = page.getByRole("region", { name: "页面内容" });
@@ -27,7 +27,7 @@ test.describe("Page Container geometry (desktop 1440×900)", () => {
   test("the wide Overview container is 1160px with 20px side, 16px top, 40px bottom padding", async ({
     page,
   }) => {
-    await page.goto("/");
+    await gotoAuthenticated(page, "/");
     const m = await containerMetrics(page);
 
     // Wrapper spans the 1200px main column; 20px padding leaves 1160px of content.
@@ -45,8 +45,12 @@ test.describe("Page Container geometry (desktop 1440×900)", () => {
   test("routes render content in main without an h1 (the h1 lives in the header)", async ({
     page,
   }) => {
-    for (const path of ["/"]) {
+    await loginAsOwner(page);
+    for (const path of ["/", "/keys", "/docs"]) {
       await page.goto(path);
+      // The (app) route loading skeleton (loading.tsx) streams in first; wait
+      // for it to be replaced by the page content.
+      await expect(page.getByRole("main").getByRole("status", { name: "加载中" })).toHaveCount(0);
       const mainText = await page.getByRole("main").innerText();
       expect(mainText.trim()).not.toBe("");
       await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toHaveCount(0);
@@ -60,18 +64,16 @@ test.describe("Page Container geometry (mobile 390×844)", () => {
   test("containers are full width with 20px side, 16px top and 40px bottom padding", async ({
     page,
   }) => {
-    for (const path of ["/"]) {
-      await page.goto(path);
-      const m = await containerMetrics(page);
-      expect(m.width, "wrapper width").toBe(390);
-      expect(m.left).toBe(0);
-      expect(m.paddingLeft).toBe("20px");
-      expect(m.paddingRight).toBe("20px");
-      expect(m.paddingTop).toBe("16px");
-      expect(m.paddingBottom).toBe("40px");
-      // 390 − 40 = 350px of content.
-      expect(m.width - 40).toBe(350);
-      expect(m.gap).toBe("16px");
-    }
+    await gotoAuthenticated(page, "/");
+    const m = await containerMetrics(page);
+    expect(m.width, "wrapper width").toBe(390);
+    expect(m.left).toBe(0);
+    expect(m.paddingLeft).toBe("20px");
+    expect(m.paddingRight).toBe("20px");
+    expect(m.paddingTop).toBe("16px");
+    expect(m.paddingBottom).toBe("40px");
+    // 390 − 40 = 350px of content.
+    expect(m.width - 40).toBe(350);
+    expect(m.gap).toBe("16px");
   });
 });

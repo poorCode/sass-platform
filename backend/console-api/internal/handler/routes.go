@@ -6,13 +6,97 @@ package handler
 import (
 	"net/http"
 
+	audit "github.com/poorCode/sass-platform/backend/console-api/internal/handler/audit"
+	auth "github.com/poorCode/sass-platform/backend/console-api/internal/handler/auth"
+	callrecords "github.com/poorCode/sass-platform/backend/console-api/internal/handler/callrecords"
 	health "github.com/poorCode/sass-platform/backend/console-api/internal/handler/health"
+	keys "github.com/poorCode/sass-platform/backend/console-api/internal/handler/keys"
+	models "github.com/poorCode/sass-platform/backend/console-api/internal/handler/models"
+	org "github.com/poorCode/sass-platform/backend/console-api/internal/handler/org"
+	projects "github.com/poorCode/sass-platform/backend/console-api/internal/handler/projects"
+	quota "github.com/poorCode/sass-platform/backend/console-api/internal/handler/quota"
+	session "github.com/poorCode/sass-platform/backend/console-api/internal/handler/session"
+	usage "github.com/poorCode/sass-platform/backend/console-api/internal/handler/usage"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
 
 	"github.com/zeromicro/go-zero/rest"
 )
 
 func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/audit-events",
+					Handler: audit.ListAuditEventsHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		[]rest.Route{
+			{
+				Method:  http.MethodPost,
+				Path:    "/auth/accept-invite",
+				Handler: auth.AcceptInviteHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/auth/forgot-password",
+				Handler: auth.ForgotPasswordHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/auth/invitations/:token",
+				Handler: auth.GetInvitationPreviewHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/auth/login",
+				Handler: auth.LoginHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/auth/reset-password",
+				Handler: auth.ResetPasswordHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodGet,
+				Path:    "/auth/reset-password/:token",
+				Handler: auth.ValidateResetTokenHandler(serverCtx),
+			},
+			{
+				Method:  http.MethodPost,
+				Path:    "/client-errors",
+				Handler: auth.ClientErrorsHandler(serverCtx),
+			},
+		},
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/call-records",
+					Handler: callrecords.ListCallRecordsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/call-records/:request_id",
+					Handler: callrecords.GetCallRecordHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
 	server.AddRoutes(
 		[]rest.Route{
 			{
@@ -26,5 +110,248 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 				Handler: health.ReadyzHandler(serverCtx),
 			},
 		},
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodPatch,
+					Path:    "/keys/:id",
+					Handler: keys.RenameKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/keys/:id",
+					Handler: keys.RevokeKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/keys/:id/disable",
+					Handler: keys.DisableKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/keys/:id/enable",
+					Handler: keys.EnableKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/keys/:id/events",
+					Handler: keys.KeyEventsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/keys/:id/rotate",
+					Handler: keys.RotateKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/projects/:id/keys",
+					Handler: keys.ListKeysHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/projects/:id/keys",
+					Handler: keys.CreateKeyHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/models",
+					Handler: models.ListModelsHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/invitations",
+					Handler: org.ListInvitationsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/invitations",
+					Handler: org.CreateInvitationHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/invitations/:id",
+					Handler: org.RevokeInvitationHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/invitations/:id/resend",
+					Handler: org.ResendInvitationHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/members",
+					Handler: org.ListMembersHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPatch,
+					Path:    "/members/:id",
+					Handler: org.PatchMemberHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/members/:id",
+					Handler: org.RemoveMemberHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/members/leave",
+					Handler: org.LeaveOrgHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/org",
+					Handler: org.GetOrgHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPatch,
+					Path:    "/org",
+					Handler: org.PatchOrgHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/projects",
+					Handler: projects.ListProjectsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/projects",
+					Handler: projects.CreateProjectHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/projects/:id",
+					Handler: projects.GetProjectHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPatch,
+					Path:    "/projects/:id",
+					Handler: projects.PatchProjectHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodDelete,
+					Path:    "/projects/:id",
+					Handler: projects.DeleteProjectHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/projects/:id/archive",
+					Handler: projects.ArchiveProjectHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/projects/:id/unarchive",
+					Handler: projects.UnarchiveProjectHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/projects/:id/quota",
+					Handler: quota.GetQuotaHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodPost,
+					Path:    "/auth/change-password",
+					Handler: session.ChangePasswordHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/auth/logout",
+					Handler: session.LogoutHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/session",
+					Handler: session.SessionHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/session/org",
+					Handler: session.SwitchOrgHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/usage",
+					Handler: usage.GetUsageHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/usage/exports",
+					Handler: usage.CreateUsageExportHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/usage/exports/:id",
+					Handler: usage.GetUsageExportHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/usage/exports/:id/download",
+					Handler: usage.DownloadUsageExportHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/usage/summary",
+					Handler: usage.GetUsageSummaryHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
 	)
 }

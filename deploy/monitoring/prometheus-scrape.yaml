@@ -1,0 +1,40 @@
+# Prometheus scrape configuration for sass-platform metrics
+# (docs/operations/deployment.md §4): each Go service exposes /metrics on its
+# DevServer port 6060 through <component>-metrics:6060 Services, reachable in
+# the cluster only from the `monitoring` namespace (NetworkPolicy).
+#
+# Add this job list to the monitoring Prometheus via additionalScrapeConfigs
+# (or translate to ServiceMonitor objects when prometheus-operator is used):
+#   kubectl -n monitoring create configmap sass-platform-prometheus-scrape \
+#     --from-file=sass-platform.yaml=deploy/monitoring/prometheus-scrape.yaml
+#
+# kubernetes_sd role: endpoints discovers the *-metrics Services in both
+# namespaces; the relabel rules keep only port name "metrics".
+scrape_configs:
+  - job_name: sass-platform-go-services
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    scheme: http
+    metrics_path: /metrics
+    kubernetes_sd_configs:
+      - role: endpoints
+        namespaces:
+          names:
+            - sass-platform
+            - sass-platform-staging
+    relabel_configs:
+      # Keep only the metrics-only Services (<component>-metrics).
+      - source_labels: [__meta_kubernetes_service_name]
+        regex: '^(gateway|gateway-canary|console-api|usage|ops-api)-metrics$'
+        action: keep
+      - source_labels: [__meta_kubernetes_endpoint_port_name]
+        regex: '^metrics$'
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_service_name]
+        regex: '^(.*)-metrics$'
+        target_label: service
+        replacement: '$1'
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod

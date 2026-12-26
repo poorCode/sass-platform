@@ -3,6 +3,459 @@
 
 package types
 
+type APIKeyItem struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Last4      string  `json:"last4"`
+	Status     string  `json:"status"`
+	ExpiresAt  *string `json:"expires_at"`
+	LastUsedAt *string `json:"last_used_at"`
+	CreatedBy  string  `json:"created_by"`
+	CreatedAt  string  `json:"created_at"`
+}
+
+type APIKeyListResp struct {
+	Items      []APIKeyItem `json:"items"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+type APIKeySecretResp struct {
+	Key    APIKeyItem `json:"key"`
+	Secret string     `json:"secret"`
+}
+
+type AcceptInviteReq struct {
+	Token    string `json:"token" validate:"required"`
+	Password string `json:"password,optional"`
+}
+
+type AuditEventItem struct {
+	EventID    string                 `json:"event_id"`
+	Actor      string                 `json:"actor"`
+	Action     string                 `json:"action"`
+	TargetType string                 `json:"target_type"`
+	TargetID   string                 `json:"target_id"`
+	Before     map[string]interface{} `json:"before"`
+	After      map[string]interface{} `json:"after"`
+	IP         string                 `json:"ip"`
+	UserAgent  string                 `json:"user_agent"`
+	CreatedAt  string                 `json:"created_at"`
+}
+
+type AuditEventListResp struct {
+	Items      []AuditEventItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type AuditEventsQuery struct {
+	From   string `form:"from,optional"`
+	To     string `form:"to,optional"`
+	Actor  string `form:"actor,optional"`
+	Action string `form:"action,optional"`
+	Target string `form:"target,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type CallRecordDetailReq struct {
+	RequestID string `path:"request_id"`
+}
+
+type CallRecordDetailResp struct {
+	Record          CallRecordItem    `json:"record"`
+	UsageEventFound bool              `json:"usage_event_found"`
+	UsageEvent      UsageEventLocator `json:"usage_event"`
+}
+
+type CallRecordItem struct {
+	RequestID     string                 `json:"request_id"`
+	ProjectID     string                 `json:"project_id"`
+	APIKeyID      string                 `json:"api_key_id"`
+	Endpoint      string                 `json:"endpoint"`
+	Stream        bool                   `json:"stream"`
+	Model         *string                `json:"model"`
+	HTTPStatus    int                    `json:"http_status"`
+	ErrorCode     *string                `json:"error_code"`
+	ErrorMessage  *string                `json:"error_message"`
+	LatencyMs     int                    `json:"latency_ms"`
+	TTFTMs        *int                   `json:"ttft_ms"`
+	Metered       bool                   `json:"metered"`
+	UsageNote     *string                `json:"usage_note"`
+	TokenSnapshot map[string]interface{} `json:"token_snapshot"`
+	UpstreamError map[string]interface{} `json:"upstream_error"`
+	RecordedAt    string                 `json:"recorded_at"`
+}
+
+type CallRecordListResp struct {
+	Items      []CallRecordItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type CallRecordsQuery struct {
+	Project   string `form:"project,optional"`
+	Key       string `form:"key,optional"`
+	Model     string `form:"model,optional"`
+	Status    string `form:"status,optional"`
+	ErrorCode string `form:"error_code,optional"`
+	RequestID string `form:"request_id,optional"`
+	From      string `form:"from,optional"`
+	To        string `form:"to,optional"`
+	Limit     int    `form:"limit,optional"`
+	Cursor    string `form:"cursor,optional"`
+	Sort      string `form:"sort,optional"`
+}
+
+type ChangePasswordReq struct {
+	CurrentPassword string `json:"current_password" validate:"required"`
+	NewPassword     string `json:"new_password" validate:"required"`
+}
+
+type ClientErrorReq struct {
+	Route     string `json:"route" validate:"required"`
+	Message   string `json:"message" validate:"required"`
+	Stack     string `json:"stack,optional"`
+	RequestID string `json:"request_id,optional"`
+	UserAgent string `json:"user_agent,optional"`
+}
+
+type CreateExportReq struct {
+	Granularity string `json:"granularity,optional"`
+	Project     string `json:"project,optional"`
+	Key         string `json:"key,optional"`
+	Model       string `json:"model,optional"`
+	From        string `json:"from" validate:"required"`
+	To          string `json:"to" validate:"required"`
+}
+
+type CreateInvitationReq struct {
+	Email string `json:"email" validate:"required,email"`
+	Role  string `json:"role" validate:"required"`
+}
+
+type CreateKeyReq struct {
+	ID        string  `path:"id"`
+	Name      string  `json:"name" validate:"required"`
+	ExpiresAt *string `json:"expires_at,optional"`
+}
+
+type CreateProjectReq struct {
+	Name string `json:"name" validate:"required"`
+}
+
+type DeleteProjectReq struct {
+	ID       string `path:"id"`
+	Password string `json:"password" validate:"required"`
+}
+
+type ErrorField struct {
+	Message   string  `json:"message"`
+	Type      string  `json:"type"`
+	Param     *string `json:"param"`
+	Code      string  `json:"code"`
+	RequestID *string `json:"request_id"`
+}
+
+type ErrorResponse struct {
+	Error ErrorField `json:"error"`
+}
+
+type ExportIDReq struct {
+	ID string `path:"id"`
+}
+
+type ExportJobResp struct {
+	ID          string  `json:"id"`
+	Status      string  `json:"status"`
+	DownloadURL *string `json:"download_url"`
+	RowCount    *int64  `json:"row_count"`
+	Error       *string `json:"error"`
+	CreatedAt   string  `json:"created_at"`
+	CompletedAt *string `json:"completed_at"`
+}
+
+type ForgotPasswordReq struct {
+	Email string `json:"email" validate:"required,email"`
+}
+
 type HealthResp struct {
+	Status string `json:"status"`
+}
+
+type InvitationCreatedResp struct {
+	Invitation InvitationItem `json:"invitation"`
+	InviteLink string         `json:"invite_link"`
+	Token      string         `json:"token"`
+}
+
+type InvitationIDReq struct {
+	ID string `path:"id"`
+}
+
+type InvitationItem struct {
+	ID        string `json:"id"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	Status    string `json:"status"`
+	ExpiresAt string `json:"expires_at"`
+	InvitedBy string `json:"invited_by"`
+	CreatedAt string `json:"created_at"`
+}
+
+type InvitationListResp struct {
+	Items      []InvitationItem `json:"items"`
+	NextCursor *string          `json:"next_cursor"`
+}
+
+type InvitationPreviewResp struct {
+	Status     string `json:"status"`
+	OrgName    string `json:"org_name"`
+	Inviter    string `json:"inviter"`
+	Role       string `json:"role"`
+	Email      string `json:"email"`
+	HasAccount bool   `json:"has_account"`
+	ExpiresAt  string `json:"expires_at"`
+}
+
+type InvitationTokenReq struct {
+	Token string `path:"token"`
+}
+
+type KeyEventsReq struct {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type KeyIDReq struct {
+	ID string `path:"id"`
+}
+
+type ListKeysReq struct {
+	ID     string `path:"id"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type ListQuery struct {
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+type LoginReq struct {
+	Email    string `json:"email" validate:"required,email"`
+	Password string `json:"password" validate:"required"`
+}
+
+type LoginResp struct {
+	User         UserItem     `json:"user"`
+	Orgs         []OrgSummary `json:"orgs"`
+	CurrentOrgID string       `json:"current_org_id"`
+	CSRFToken    string       `json:"csrf_token"`
+}
+
+type MemberIDReq struct {
+	ID       string `path:"id"`
+	Password string `json:"password" validate:"required"`
+}
+
+type MemberItem struct {
+	ID          string  `json:"id"`
+	UserID      string  `json:"user_id"`
+	Email       string  `json:"email"`
+	Role        string  `json:"role"`
+	Status      string  `json:"status"`
+	JoinedAt    string  `json:"joined_at"`
+	LastLoginAt *string `json:"last_login_at,omitempty"`
+}
+
+type MemberListResp struct {
+	Items      []MemberItem `json:"items"`
+	NextCursor *string      `json:"next_cursor"`
+}
+
+type ModelItem struct {
+	ID              string         `json:"id"`
+	ModelName       string         `json:"model_name"`
+	Provider        string         `json:"provider"`
+	Modalities      []string       `json:"modalities"`
+	ContextWindow   int            `json:"context_window"`
+	MaxOutputTokens int            `json:"max_output_tokens"`
+	Status          string         `json:"status"`
+	DeprecatedAt    *string        `json:"deprecated_at"`
+	Price           ModelPriceItem `json:"price"`
+	BillingUnit     string         `json:"billing_unit"`
+	Created         int64          `json:"created"`
+}
+
+type ModelListResp struct {
+	Items      []ModelItem `json:"items"`
+	NextCursor *string     `json:"next_cursor"`
+}
+
+type ModelPriceItem struct {
+	InputPrice     int64   `json:"input_price"`
+	OutputPrice    int64   `json:"output_price"`
+	CacheReadPrice *int64  `json:"cache_read_price"`
+	EffectiveFrom  string  `json:"effective_from"`
+	EffectiveTo    *string `json:"effective_to"`
+}
+
+type OrgItem struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	CreatedAt string `json:"created_at"`
+}
+
+type OrgSummary struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+type PatchKeyReq struct {
+	ID   string `path:"id"`
+	Name string `json:"name" validate:"required"`
+}
+
+type PatchMemberReq struct {
+	ID       string `path:"id"`
+	Role     string `json:"role" validate:"required"`
+	Password string `json:"password,optional"`
+}
+
+type PatchOrgReq struct {
+	Name string `json:"name" validate:"required"`
+}
+
+type PatchProjectReq struct {
+	ID   string `path:"id"`
+	Name string `json:"name" validate:"required"`
+}
+
+type ProjectIDReq struct {
+	ID string `path:"id"`
+}
+
+type ProjectItem struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	CreatedAt  string  `json:"created_at"`
+	UpdatedAt  string  `json:"updated_at"`
+	ArchivedAt *string `json:"archived_at"`
+}
+
+type ProjectListResp struct {
+	Items      []ProjectItem `json:"items"`
+	NextCursor *string       `json:"next_cursor"`
+}
+
+type QuotaPeak struct {
+	Requests int64 `json:"requests"`
+	Tokens   int64 `json:"tokens"`
+}
+
+type QuotaResp struct {
+	RPM               int       `json:"rpm"`
+	TPM               int64     `json:"tpm"`
+	Concurrency       int       `json:"concurrency"`
+	MonthlyTokenQuota int64     `json:"monthly_token_quota"`
+	Peak30d           QuotaPeak `json:"peak_30d"`
+}
+
+type ResetPasswordReq struct {
+	Token       string `json:"token" validate:"required"`
+	NewPassword string `json:"new_password" validate:"required"`
+}
+
+type ResetTokenReq struct {
+	Token string `path:"token"`
+}
+
+type ResetTokenResp struct {
+	Valid bool `json:"valid"`
+}
+
+type SessionResp struct {
+	User       UserItem     `json:"user"`
+	CurrentOrg OrgItem      `json:"current_org"`
+	Role       string       `json:"role"`
+	CSRFToken  string       `json:"csrf_token"`
+	Orgs       []OrgSummary `json:"orgs"`
+}
+
+type StatusResp struct {
+	Status string `json:"status"`
+}
+
+type SwitchOrgReq struct {
+	OrgID string `json:"org_id" validate:"required"`
+}
+
+type SwitchOrgResp struct {
+	CurrentOrgID string `json:"current_org_id"`
+	Role         string `json:"role"`
+}
+
+type UsageBucket struct {
+	BucketStart         string `json:"bucket_start"`
+	DimensionValue      string `json:"dimension_value"`
+	ProjectID           string `json:"project_id"`
+	APIKeyID            string `json:"api_key_id"`
+	ModelID             string `json:"model_id"`
+	Requests            int64  `json:"requests"`
+	InputTokens         int64  `json:"input_tokens"`
+	OutputTokens        int64  `json:"output_tokens"`
+	CacheReadTokens     int64  `json:"cache_read_tokens"`
+	TotalTokens         int64  `json:"total_tokens"`
+	InterruptedRequests int64  `json:"interrupted_requests"`
+	EstimatedEvents     int64  `json:"estimated_events"`
+}
+
+type UsageEventLocator struct {
+	RequestID string `json:"request_id"`
+	Found     bool   `json:"found"`
+	Status    string `json:"status"`
+}
+
+type UsageQuery struct {
+	Granularity string `form:"granularity,optional"`
+	Dimension   string `form:"dimension,optional"`
+	Project     string `form:"project,optional"`
+	Key         string `form:"key,optional"`
+	Model       string `form:"model,optional"`
+	From        string `form:"from,optional"`
+	To          string `form:"to,optional"`
+}
+
+type UsageResp struct {
+	Granularity string        `json:"granularity"`
+	Dimension   string        `json:"dimension"`
+	Buckets     []UsageBucket `json:"buckets"`
+}
+
+type UsageSeriesPoint struct {
+	BucketStart string  `json:"bucket_start"`
+	Requests    int64   `json:"requests"`
+	TotalTokens int64   `json:"total_tokens"`
+	ErrorRate   float64 `json:"error_rate"`
+}
+
+type UsageSummaryQuery struct {
+	Range string `form:"range,optional"`
+}
+
+type UsageSummaryResp struct {
+	Requests     int64              `json:"requests"`
+	TotalTokens  int64              `json:"total_tokens"`
+	ErrorRate    float64            `json:"error_rate"`
+	AvgLatencyMs int64              `json:"avg_latency_ms"`
+	Series       []UsageSeriesPoint `json:"series"`
+}
+
+type UserItem struct {
+	ID     string `json:"id"`
+	Email  string `json:"email"`
 	Status string `json:"status"`
 }

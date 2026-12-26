@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "Cannot demote or remove the last active owner.",
+    "type": "invalid_request_error",
+    "param": null,
+    "code": "last_owner",
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B"
+  }
+}

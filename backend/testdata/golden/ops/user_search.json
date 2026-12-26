@@ -1,0 +1,7 @@
+{
+  "user_id": "usr_01HZY4V7CQ3G8K5N2M9T1R6S5B",
+  "email": "owner@example.com",
+  "status": "active",
+  "last_login_at": "2026-01-01T00:00:00Z",
+  "orgs": [{"org_id": "org_01HZY4V7CQ3G8K5N2M9T1R6S5C", "org_name": "Acme", "role": "owner", "status": "active"}]
+}

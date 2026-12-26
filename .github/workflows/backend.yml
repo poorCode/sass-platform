@@ -27,6 +27,18 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           goctl --version
 
+      # backend/deploy tests shell out to helm lint/template for the IMP-18
+      # manifest invariants (docs/operations/deployment.md §9).
+      - name: Install Helm v4.3.3
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
+      - name: goctl api validate (contracts)
+        run: |
+          goctl api validate -api backend/console-api/console-api.api
+          goctl api validate -api backend/ops-api/ops-api.api
+
       - name: gofmt (fail if any file needs formatting)
         working-directory: backend
         run: |
@@ -55,7 +67,18 @@ jobs:
           TEST_REDIS_ADDR: 127.0.0.1:16379
         run: |
           go test -race -coverprofile=coverage.out ./...
+          # Critical package list: scripts/ci/coverage-packages.txt (single
+          # source of truth, shared with `make coverage-gate`).
           ../scripts/ci/check-coverage.sh coverage.out
+
+      - name: Upload coverage profile (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/coverage.out
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stop test compose
         if: always()

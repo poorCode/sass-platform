@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "id": "gpt-x",
+      "model_name": "gpt-x",
+      "provider": "openai",
+      "modalities": ["text"],
+      "context_window": 128000,
+      "max_output_tokens": 4096,
+      "status": "active",
+      "deprecated_at": null,
+      "price": {
+        "input_price": 1000000,
+        "output_price": 2000000,
+        "cache_read_price": 250000,
+        "effective_from": "2026-01-01T00:00:00Z",
+        "effective_to": null
+      },
+      "billing_unit": "per_1m_tokens",
+      "created": 1730000000
+    }
+  ],
+  "next_cursor": null
+}

@@ -1,0 +1,26 @@
+{
+  "record": {
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B",
+    "project_id": "prj_01HZY4V7CQ3G8K5N2M9T1R6S5G",
+    "api_key_id": "key_01HZY4V7CQ3G8K5N2M9T1R6S5E",
+    "endpoint": "/v1/chat/completions",
+    "stream": true,
+    "model": "gpt-x",
+    "http_status": 200,
+    "error_code": null,
+    "error_message": null,
+    "latency_ms": 1200,
+    "ttft_ms": 350,
+    "metered": true,
+    "usage_note": null,
+    "token_snapshot": {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+    "upstream_error": null,
+    "recorded_at": "2026-01-01T00:00:00Z"
+  },
+  "usage_event_found": true,
+  "usage_event": {
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B",
+    "found": true,
+    "status": "success"
+  }
+}

@@ -1,0 +1,20 @@
+{{- if .Values.tls.certManager.enabled }}
+# TLS certificate for the three environment domains (deployment.md §2.2, §3.2).
+# Referenced by the HTTPS listeners of both Gateways via tls.secretName.
+# When cert-manager is disabled the Secret is created manually from the
+# SOPS-encrypted certificate (deploy/secrets/<env>.enc.yaml, deploy/secrets/README.md).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.tls.secretName }}
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.tls.secretName }}
+  dnsNames:
+    - {{ .Values.domains.api }}
+    - {{ .Values.domains.console }}
+    - {{ .Values.domains.ops }}
+  issuerRef:
+    {{- toYaml .Values.tls.certManager.issuerRef | nindent 4 }}
+{{- end }}

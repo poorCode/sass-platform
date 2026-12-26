@@ -1,0 +1,235 @@
+# Values for the sass-platform chart (docs/operations/deployment.md).
+# Non-sensitive configuration only; secrets come from deploy/secrets/<env>.enc.yaml
+# (SOPS + age) decrypted to a values fragment with `secrets.data` at deploy
+# time (deploy/secrets/README.md, deployment.md §3).
+# Environment overrides: values-staging.yaml (namespace sass-platform-staging)
+# and values-prod.yaml (namespace sass-platform).
+
+# Image coordinates: ghcr.io/poorcode/sass-platform/{gateway,console-api,usage,ops-api,web}.
+# image.tag is the git short SHA (immutable); set at deploy time via
+# `--set image.tag=<sha>` (deployment.md §6.1). Empty falls back to appVersion.
+image:
+  registry: ghcr.io
+  repository: poorcode/sass-platform
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Full hostnames per environment (placeholders in values.yaml; real values in
+# values-<env>.yaml): api.<domain>, console.<domain>, ops.<domain>.
+domains:
+  api: api.example.com
+  console: console.example.com
+  ops: ops.example.com
+
+# TLS certificate Secret referenced by the HTTPS listeners of both Gateways.
+# cert-manager may issue it (certManager.enabled) or it is created manually
+# from the SOPS-encrypted certificate (deployment.md §2.2, §3.2).
+tls:
+  secretName: sass-platform-tls
+  certManager:
+    enabled: false
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: letsencrypt
+
+# Higress Gateway API entry layer (deployment.md §2.2).
+gatewayApi:
+  # GatewayClass installed with Higress (cluster-scoped, not created here).
+  gatewayClassName: higress-gateway
+  controllerName: higress.io/gateway-controller
+  # HTTPRoute timeouts.request for api.<domain>: covers the gateway's 30min
+  # total stream cap (deployment.md §2.2). No retry is configured on purpose:
+  # retrying POST would double-meter and double-call upstream.
+  apiRequestTimeout: 35m
+  public:
+    # Public Gateway (sass-platform-gw): platform public LB. Annotations go to
+    # Gateway.spec.infrastructure.annotations (Higress creates the LB Service).
+    annotations: {}
+    # Optional static addresses (Gateway.spec.addresses); normally the LB assigns one.
+    addresses: []
+  internal:
+    # Internal Gateway (sass-platform-internal-gw): internal LB or ClusterIP +
+    # VPN entry; MUST NOT be assigned a public IP. Set the cloud-specific
+    # internal LB annotation here (e.g. service.beta.kubernetes.io/aws-load-balancer-scheme: internal).
+    annotations: {}
+
+# NetworkPolicies (deployment.md §5): metrics :6060 reachable only from the
+# monitoring namespace; workload ports reachable only from their callers.
+networkPolicy:
+  enabled: true
+  # Namespace where Higress runs (source of public/internal Gateway traffic).
+  ingressNamespace: higress-system
+  # Namespace where Prometheus / OTel Collector / Tempo run.
+  monitoringNamespace: monitoring
+  egress:
+    otelPort: 4317
+    # CIDRs allowed as egress destinations for the Go services (managed PG,
+    # Redis, Router endpoints). Narrow per environment in values-<env>.yaml.
+    allowedCIDRs:
+      - 0.0.0.0/0
+
+# Secrets (deployment.md §3.2). `secrets.data` is populated from the
+# SOPS-decrypted fragment deploy/secrets/<env>.enc.yaml:
+#   helm upgrade ... -f values-<env>.yaml -f <(sops -d deploy/secrets/<env>.enc.yaml)
+# When existingSecret is set (pre-created Kubernetes Secret), it is referenced
+# instead and the chart does not create the Secret.
+secrets:
+  create: true
+  existingSecret: ""
+  data: {}
+  # Inventory (deployment.md §3.2):
+  #   DATABASE_URL             PostgreSQL DSN (per-environment instance)
+  #   REDIS_ADDR               Redis host:port (per-environment instance)
+  #   REDIS_PASSWORD           Redis password (empty when auth disabled)
+  #   X-Platform-Service-Token gateway -> Router internal credential
+  #   SESSION_SECRET           console-api session/CSRF derivation key
+  #   OPS_SESSION_SECRET       ops-api session/CSRF derivation key (distinct)
+  #   ALERTMANAGER_WEBHOOK     on-call IM group webhook (monitoring only)
+  #   TLS_CERT / TLS_KEY       manual certificate (when cert-manager is off)
+
+# Non-sensitive configuration from values-<env>.yaml (deployment.md §3.2).
+config:
+  # OTel Collector (in-cluster otlpgrpc 4317, monitoring namespace).
+  otelEndpoint: http://otel-collector.monitoring.svc.cluster.local:4317
+  # prod 0.1, staging/local 1.0 (deployment.md §3.2).
+  otelSamplingRatio: "1.0"
+  # Static Router endpoints for gateway forwarding and usage daily probe
+  # (ROUTER_ENDPOINTS). Non-sensitive; changes go through a redeploy (ADR-0012).
+  routerEndpoints:
+    - http://router.example.internal:9000
+  # Redis Set name / carrier for the per-Project canary list (deployment.md §6.2).
+  # Initial membership is empty; runtime opsctl canary add|remove|list maintains it.
+  canaryProjects: canary:projects
+  # RETIRE_NOTICE_DAYS for ops-api (model retirement notice, default 30).
+  retireNoticeDays: "30"
+  # Support email / link shown in the console (observability.md §7.4).
+  supportEmail: support@example.com
+  supportLink: https://example.com/docs
+  # go-zero DevServer metrics port / pprof switch (deployment.md §4).
+  metricsPort: "6060"
+  enablePprof: "false"
+  # EmptyDir mount path inside the gateway container (metering spool).
+  meteringSpoolDir: /var/lib/sass/spool
+
+# ---------------------------------------------------------------------------
+# Workloads (deployment.md §2.1, §5). Requests/limits below are the §5 table.
+# ---------------------------------------------------------------------------
+
+gateway:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  terminationGracePeriodSeconds: 75
+  # Stable gateway → gateway-canary Service (deployment.md §6.2); set when
+  # the canary Deployment is enabled.
+  canaryGatewayEndpoints: []
+
+consoleApi:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  terminationGracePeriodSeconds: 75
+
+usage:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 75
+
+opsApi:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  terminationGracePeriodSeconds: 75
+
+web:
+  replicaCount: 2
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+  podDisruptionBudget:
+    enabled: false
+    minAvailable: 1
+  terminationGracePeriodSeconds: 75
+
+# gateway-canary Deployment + Service (deployment.md §6.2): created for a
+# per-Project canary rollout with canary.image.tag = the new short SHA and
+# CANARY_MODE=true; removed (enabled=false) once promoted or rolled back.
+canary:
+  enabled: false
+  replicaCount: 1
+  image:
+    tag: ""
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  terminationGracePeriodSeconds: 75
+
+# Helm pre-install/pre-upgrade hook Job running `migrate` (advisory lock,
+# forward-compatible migrations; deployment.md §7). Uses the console-api image
+# (same short SHA) which bundles /app/migrate.
+migrate:
+  enabled: true
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  hookDeletePolicy: before-hook-creation
+
+# Post-install/post-upgrade hook Job running `seed-catalog` (idempotent
+# import of configs/models.yaml; writes ops_audit_events actor=system,
+# deployment.md §7).
+seedCatalog:
+  enabled: true
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  hookDeletePolicy: before-hook-creation

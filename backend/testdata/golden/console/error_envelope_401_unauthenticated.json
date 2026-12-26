@@ -1,0 +1,9 @@
+{
+  "error": {
+    "message": "Not authenticated or the session has expired.",
+    "type": "authentication_error",
+    "param": null,
+    "code": "unauthenticated",
+    "request_id": "req_01HZY4V7CQ3G8K5N2M9T1R6S5B"
+  }
+}
