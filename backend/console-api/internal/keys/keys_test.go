@@ -20,6 +20,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -53,6 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	db, _ := dbtest.TempDB(t)
 	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	seedAuditPartitions(t, db, now)
 	f := &fixture{
 		t:      t,
 		db:     db,
@@ -780,8 +782,10 @@ func TestKeyEvents_ReturnsOnlyThatKeysAuditsWithCursor(t *testing.T) {
 		if it.TargetType != "api_key" || it.TargetID != keyID {
 			t.Errorf("unexpected item target %s/%s", it.TargetType, it.TargetID)
 		}
-		if !it.CreatedAt.After(time.Now().Add(-time.Hour)) {
-			t.Errorf("created_at not near now: %v", it.CreatedAt)
+		// Audit rows use the service's injected clock (review A19), so the
+		// created_at is anchored at the fake clock, not wall time.
+		if !it.CreatedAt.After(f.clk.Now().Add(-time.Hour)) || it.CreatedAt.After(f.clk.Now().Add(time.Hour)) {
+			t.Errorf("created_at not near the injected clock: %v (fake now %v)", it.CreatedAt, f.clk.Now())
 		}
 	}
 	if page.Items[1].IP == "" || page.Items[1].UserAgent != "ua-events" {
@@ -825,6 +829,22 @@ func TestAudit_KeyWhitelistNeverEmitsSecret(t *testing.T) {
 	for _, v := range out {
 		if strings.Contains(strings.TrimSpace(v.(string)), "sk-") {
 			t.Fatalf("whitelist emitted secret: %v", out)
+		}
+	}
+}
+
+// seedAuditPartitions provisions the audit monthly partitions for the fake
+// clock month used by the fixtures: with the audit writer now following the
+// injected clock (review A19), rows land in the fixed fake-clock month and
+// must have a partition (the real current month's partitions are created by
+// the migrations for every brand-new TempDB, but the fixtures pin 2026-06-01).
+func seedAuditPartitions(t *testing.T, db *sql.DB, now time.Time) {
+	t.Helper()
+	for i := 0; i < 4; i++ {
+		for _, table := range []string{"audit_events", "ops_audit_events"} {
+			if _, err := partition.EnsureMonth(context.Background(), db, table, now.AddDate(0, i, 0)); err != nil {
+				t.Fatalf("ensure %s partition: %v", table, err)
+			}
 		}
 	}
 }

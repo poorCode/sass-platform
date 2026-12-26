@@ -162,7 +162,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
-	return &Service{db: db, rds: rds, clk: clk, audit: audit.NewWriter(db)}
+	return &Service{db: db, rds: rds, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now)}
 }
 
 // lockedProject is the project row locked during a key write.

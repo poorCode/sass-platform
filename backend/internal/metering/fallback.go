@@ -137,7 +137,9 @@ func (e *FallbackEnqueuer) Enqueue(ctx context.Context, ev Event) error {
 }
 
 func (e *FallbackEnqueuer) observe(s Signal) {
-	s.Time = time.Now().UTC()
+	if s.Time.IsZero() {
+		s.Time = time.Now().UTC()
+	}
 	e.cfg.Observer.Observe(s)
 }
 
@@ -322,7 +324,9 @@ func (r *SpoolReplayer) Replay(ctx context.Context) (SpoolReplayReport, error) {
 }
 
 func (r *SpoolReplayer) observe(ctx context.Context, s Signal) {
-	s.Time = time.Now().UTC()
+	if s.Time.IsZero() {
+		s.Time = time.Now().UTC()
+	}
 	r.observer.Observe(s)
 	if s.Kind == SignalReplayFailed {
 		logc.Errorw(ctx, "metering: spool replay failed", logc.Field("request_id", s.RequestID), logc.Field("detail", s.Detail))

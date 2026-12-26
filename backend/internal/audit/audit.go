@@ -184,11 +184,35 @@ func MaskEmail(s string) string {
 
 // Writer inserts audit events.
 type Writer struct {
-	db *sql.DB
+	db  *sql.DB
+	now func() time.Time
 }
 
 // NewWriter returns a Writer backed by db.
 func NewWriter(db *sql.DB) *Writer { return &Writer{db: db} }
+
+// NewWriterWithNow returns a Writer whose default CreatedAt (when an Event
+// omits it) comes from now — typically a service's injected clock
+// (docs/operations/testing-strategy.md §2.3: non-hot-path logic uses the
+// injected Clock). nil falls back to time.Now.
+func NewWriterWithNow(db *sql.DB, now func() time.Time) *Writer {
+	if now == nil {
+		now = time.Now
+	}
+	return &Writer{db: db, now: now}
+}
+
+// createdAt resolves the event time: Event.CreatedAt when set, otherwise the
+// writer's clock (time.Now by default).
+func (w *Writer) createdAt(ev Event) time.Time {
+	if !ev.CreatedAt.IsZero() {
+		return ev.CreatedAt
+	}
+	if w != nil && w.now != nil {
+		return w.now().UTC()
+	}
+	return time.Now().UTC()
+}
 
 // validateTenantEvent checks the scope and event of a tenant audit write:
 // the org comes from the tenant.Scope (ADR-0001); an Event.OrgID, when set,
@@ -263,7 +287,7 @@ type prepared struct {
 	userAgent any
 }
 
-func prepare(ev Event, prefix string) (prepared, error) {
+func prepare(ev Event, prefix string, createdAt time.Time) (prepared, error) {
 	before, err := marshalWhitelisted(ev.Action, ev.Before)
 	if err != nil {
 		return prepared{}, err
@@ -271,10 +295,6 @@ func prepare(ev Event, prefix string) (prepared, error) {
 	after, err := marshalWhitelisted(ev.Action, ev.After)
 	if err != nil {
 		return prepared{}, err
-	}
-	createdAt := ev.CreatedAt
-	if createdAt.IsZero() {
-		createdAt = time.Now().UTC()
 	}
 	return prepared{
 		id:        ids.Real(prefix),
@@ -295,7 +315,7 @@ func (w *Writer) WriteTenantTx(ctx context.Context, tx *sql.Tx, scope tenant.Sco
 	if err := validateTenantEvent(scope, ev); err != nil {
 		return err
 	}
-	pr, err := prepare(ev, "aev_")
+	pr, err := prepare(ev, "aev_", w.createdAt(ev))
 	if err != nil {
 		return err
 	}
@@ -336,7 +356,7 @@ func (w *Writer) WriteOpsTx(ctx context.Context, tx *sql.Tx, ev Event) error {
 	if err := validateOpsEvent(ev); err != nil {
 		return err
 	}
-	pr, err := prepare(ev, "oae_")
+	pr, err := prepare(ev, "oae_", w.createdAt(ev))
 	if err != nil {
 		return err
 	}

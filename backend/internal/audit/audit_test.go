@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 )
 
@@ -510,5 +512,60 @@ func TestAuditFailureMapsToInternalError(t *testing.T) {
 		if strings.Contains(string(b), "permission denied") {
 			t.Fatalf("internal detail leaked: %s", b)
 		}
+	}
+}
+
+// Review A19: when an Event omits CreatedAt, the writer stamps the time from
+// its injected clock (NewWriterWithNow) instead of wall time, so audit rows
+// stay consistent with the business rows written under a fake clock.
+func TestWriter_UsesInjectedClockForDefaultCreatedAt(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	fakeNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	// Ensure the audit partition for the fake-clock month exists.
+	if _, err := partition.EnsureMonth(ctx, db, "audit_events", fakeNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := partition.EnsureMonth(ctx, db, "ops_audit_events", fakeNow); err != nil {
+		t.Fatal(err)
+	}
+	w := audit.NewWriterWithNow(db, func() time.Time { return fakeNow })
+	if err := w.WriteTenant(ctx, scopeA, audit.Event{
+		Actor: "usr_1", Action: "project.created", TargetType: "project", TargetID: "prj_1",
+	}); err != nil {
+		t.Fatalf("WriteTenant: %v", err)
+	}
+	var createdAt time.Time
+	if err := db.QueryRow(`SELECT created_at FROM audit_events`).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if !createdAt.UTC().Equal(fakeNow) {
+		t.Fatalf("created_at = %v, want injected clock %v", createdAt.UTC(), fakeNow)
+	}
+	// An explicit Event.CreatedAt still wins over the writer's clock.
+	explicit := time.Date(2026, 6, 2, 8, 0, 0, 0, time.UTC)
+	if err := w.WriteTenant(ctx, scopeA, audit.Event{
+		Actor: "usr_1", Action: "project.created", TargetType: "project", TargetID: "prj_2", CreatedAt: explicit,
+	}); err != nil {
+		t.Fatalf("WriteTenant explicit: %v", err)
+	}
+	if err := db.QueryRow(`SELECT created_at FROM audit_events WHERE target_id = 'prj_2'`).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if !createdAt.UTC().Equal(explicit) {
+		t.Fatalf("explicit created_at = %v, want %v", createdAt.UTC(), explicit)
+	}
+	// Ops writes follow the same writer clock.
+	if err := w.WriteOps(ctx, audit.Event{
+		Actor: "system", Action: "model.created", TargetType: "model", TargetID: "mdl_1",
+	}); err != nil {
+		t.Fatalf("WriteOps: %v", err)
+	}
+	if err := db.QueryRow(`SELECT created_at FROM ops_audit_events`).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
+	if !createdAt.UTC().Equal(fakeNow) {
+		t.Fatalf("ops created_at = %v, want injected clock %v", createdAt.UTC(), fakeNow)
 	}
 }

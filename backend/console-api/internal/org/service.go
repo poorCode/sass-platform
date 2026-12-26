@@ -63,7 +63,7 @@ func NewService(db *sql.DB, clk clock.Clock, cfg Config) *Service {
 		clk = clock.System{}
 	}
 	cfg.SiteOrigin = strings.TrimRight(cfg.SiteOrigin, "/")
-	return &Service{db: db, clk: clk, cfg: cfg, audit: audit.NewWriter(db)}
+	return &Service{db: db, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
 }
 
 // callerMembership loads the caller's live active membership in the session's

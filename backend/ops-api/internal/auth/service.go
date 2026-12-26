@@ -102,7 +102,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		rds:   rds,
 		clk:   clk,
 		cfg:   cfg,
-		audit: audit.NewWriter(db),
+		audit: audit.NewWriterWithNow(db, clk.Now),
 		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL, fallbackHook: cfg.SessionFallbackHook},
 	}
 }

@@ -264,7 +264,7 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 			Observer: func(m probe.Mismatch) {
 				r.cfg.Observer.Observe(metering.Signal{
 					Kind: metering.SignalCatalogMismatch, RequestID: m.ModelID,
-					Detail: m.Reason, Count: int64(m.HTTPStatus), Time: time.Now().UTC(),
+					Detail: m.Reason, Count: int64(m.HTTPStatus), Time: r.cfg.Clock.Now().UTC(),
 				})
 			},
 		})

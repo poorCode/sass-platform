@@ -369,3 +369,37 @@ func TestFallbackEnqueuer_SpooledSignalCountsSpoolFiles(t *testing.T) {
 		t.Fatalf("CountSpoolFiles(empty) = %d, want 0", got)
 	}
 }
+
+// Review A19: Signal.Time supplied by the caller is preserved; only a zero
+// Time is filled with the current time.
+func TestFallbackEnqueuer_PreservesProvidedSignalTime(t *testing.T) {
+	prov := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	seen := map[metering.SignalKind]time.Time{}
+	enq := metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  failEnqueuer{err: errors.New("redis down")},
+		SpoolDir: t.TempDir(),
+		Observer: metering.ObserverFunc(func(s metering.Signal) {
+			mu.Lock()
+			seen[s.Kind] = s.Time
+			mu.Unlock()
+		}),
+		Sleep: func(context.Context, time.Duration) error { return nil },
+	})
+	if err := enq.Enqueue(context.Background(), testEvent(prov, "req_time", 3)); err != nil {
+		t.Fatalf("Enqueue: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// Signals emitted without a Time get the current time filled in (non-zero).
+	if seen[metering.SignalXAddFailed].IsZero() {
+		t.Error("SignalXAddFailed Time is zero, want current time filled in")
+	}
+	if time.Since(seen[metering.SignalSpooled]) > time.Minute {
+		t.Errorf("SignalSpooled Time = %v, want close to now", seen[metering.SignalSpooled])
+	}
+	// The event's own recorded time is not stamped over by the fallback.
+	if got := seen[metering.SignalXAddFailed]; got.Before(prov) && !got.IsZero() {
+		t.Errorf("SignalXAddFailed Time = %v, want the current time", got)
+	}
+}

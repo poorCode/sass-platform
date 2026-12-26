@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/auth"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -38,6 +40,7 @@ func seedOpsAdmin(t *testing.T) *fixture {
 	db, _ := dbtest.TempDB(t)
 	rds := newTestRedis(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	seedAuditPartitions(t, db, now)
 	suffix := strings.ToLower(ids.Real("t_"))
 	f := &fixture{
 		db:     db,
@@ -75,4 +78,20 @@ func (f *fixture) svcWith(maxFailures int, window time.Duration) *auth.Service {
 		LoginMaxFailures: maxFailures,
 		LoginWindow:      window,
 	})
+}
+
+// seedAuditPartitions provisions the audit monthly partitions for the fake
+// clock month used by the fixtures: with the audit writer now following the
+// injected clock (review A19), rows land in the fixed fake-clock month and
+// must have a partition (the real current month's partitions are created by
+// the migrations for every brand-new TempDB, but the fixtures pin 2026-06-01).
+func seedAuditPartitions(t *testing.T, db *sql.DB, now time.Time) {
+	t.Helper()
+	for i := 0; i < 4; i++ {
+		for _, table := range []string{"audit_events", "ops_audit_events"} {
+			if _, err := partition.EnsureMonth(context.Background(), db, table, now.AddDate(0, i, 0)); err != nil {
+				t.Fatalf("ensure %s partition: %v", table, err)
+			}
+		}
+	}
 }
