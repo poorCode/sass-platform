@@ -188,7 +188,7 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.error_detail_request_id);
 
     // Status filter writes ?status=4xx and narrows to the 400 call.
-    await page.getByLabel("状态码类").click();
+    await page.locator("[aria-label='状态码类']").click();
     await page.getByRole("option", { name: "4xx 客户端错误" }).click();
     await expect(page).toHaveURL(/status=4xx/);
     await expect(table).toContainText(seed.error_detail_request_id);
@@ -199,7 +199,7 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.detail_request_id);
 
     // request_id search box writes ?request_id_filter=.
-    await page.getByLabel("request_id").fill(seed.estimated_request_id);
+    await page.getByRole("searchbox", { name: "request_id", exact: true }).fill(seed.estimated_request_id);
     await page.getByRole("button", { name: "搜索", exact: true }).click();
     await expect(page).toHaveURL(/request_id_filter=/);
     await expect(table).toContainText(seed.estimated_request_id);
@@ -210,14 +210,22 @@ test.describe("logs page", () => {
     await expect(page).toHaveURL(new RegExp(`request_id=${seed.estimated_request_id}`));
     const sheet = page.getByRole("dialog", { name: "调用详情" });
     await expect(sheet).toBeVisible();
-    // Desktop right sheet (520px) vs mobile full-screen (390px wide, full height).
-    const box = await sheet.boundingBox();
+    // Desktop right sheet (520px docked right) vs mobile full-screen (390x844).
+    // Poll because the sheet slides in on open.
     if (isDesktop({ viewport: page.viewportSize() })) {
-      expect(box?.width).toBe(520);
-      expect(Math.round(box?.x ?? 0)).toBe(1440 - 520);
+      await expect
+        .poll(async () => {
+          const box = await sheet.boundingBox();
+          return box ? [Math.round(box.width), Math.round(box.x)] : null;
+        })
+        .toEqual([520, 1440 - 520]);
     } else {
-      expect(Math.round(box?.width ?? 0)).toBe(390);
-      expect(Math.round(box?.height ?? 0)).toBe(844);
+      await expect
+        .poll(async () => {
+          const box = await sheet.boundingBox();
+          return box ? [Math.round(box.x), Math.round(box.width), Math.round(box.height)] : null;
+        })
+        .toEqual([0, 390, 844]);
     }
     // Error explanation from the catalog + duration/TTFT/token snapshot/metered/usage_note/upstream summary/UsageEvent locator.
     await expect(sheet).toContainText("upstream_error");

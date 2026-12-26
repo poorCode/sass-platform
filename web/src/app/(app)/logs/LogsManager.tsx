@@ -12,8 +12,8 @@ import {
   showErrorToast,
 } from "@/components/ui";
 import { formatTime, formatDuration, formatTokens } from "@/lib/format";
+import { buildQueryString } from "@/lib/query";
 import {
-  buildCallRecordsQuery,
   buildTroubleshootingText,
   usageNoteLabel,
 } from "@/lib/consoleModel";
@@ -104,7 +104,9 @@ export function LogsManager({
   const [fromInput, setFromInput] = useState(from ? isoToLocalInput(from) : "");
   const [toInput, setToInput] = useState(to ? isoToLocalInput(to) : "");
 
-  const baseQuery = (updates: {
+  // URL query params: the list filter is `request_id_filter` (so `request_id`
+  // is reserved for the detail drawer deep link). The API receives `request_id`.
+  const buildUrlQuery = (updates: {
     key?: string;
     model?: string;
     status?: string;
@@ -116,21 +118,22 @@ export function LogsManager({
     cursor?: string;
     request_id?: string;
   }) =>
-    buildCallRecordsQuery({
+    buildQueryString({
       project: project?.id,
       key: updates.key ?? keyFilter,
       model: updates.model ?? modelFilter,
       status: updates.status ?? status,
       error_code: updates.error_code ?? errorCode,
-      request_id: updates.request_id_filter ?? requestIdFilter,
+      request_id_filter: updates.request_id_filter ?? requestIdFilter,
       from: updates.from ?? from,
       to: updates.to ?? to,
       sort: updates.sort ?? sort,
       cursor: updates.cursor ?? "",
+      request_id: updates.request_id ?? "",
     });
 
-  const navigate = (updates: Parameters<typeof baseQuery>[0]) => {
-    const query = baseQuery(updates);
+  const navigate = (updates: Parameters<typeof buildUrlQuery>[0]) => {
+    const query = buildUrlQuery(updates);
     router.push(query ? `/logs?${query}` : "/logs");
   };
 
@@ -147,8 +150,7 @@ export function LogsManager({
 
   const closeDetail = () => {
     // Drop ?request_id= while keeping the list filters/cursor.
-    const query = baseQuery({});
-    router.push(query ? `/logs?${query}` : "/logs");
+    navigate({ request_id: "" });
   };
 
   const hasFilters = Boolean(keyFilter || modelFilter || status || errorCode || requestIdFilter || from || to);
