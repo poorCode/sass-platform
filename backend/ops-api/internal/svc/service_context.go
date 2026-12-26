@@ -87,7 +87,7 @@ func NewServiceContextWithClock(c config.Config, db *sql.DB, rds *redis.Redis, c
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
 	ctx.LogMiddleware = obslog.Middleware(obslog.ServiceOpsAPI, obslog.WithOnFinish(func(sum obslog.Summary) {
-		reg.ConsoleRequest(sum.Endpoint, sum.HTTPStatus)
+		reg.OpsRequest(sum.Endpoint, sum.HTTPStatus)
 	}))
 	return ctx
 }

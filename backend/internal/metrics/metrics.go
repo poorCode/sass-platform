@@ -92,6 +92,7 @@ type Registry struct {
 
 	// Control plane (console-api / ops-api).
 	ConsoleRequests         *prometheus.CounterVec // endpoint, class
+	OpsRequests             *prometheus.CounterVec // endpoint, class
 	ConsoleLoginFailures    prometheus.Counter
 	ConsoleLoginSuccesses   prometheus.Counter
 	ConsoleSessionFallbacks prometheus.Counter
@@ -188,6 +189,10 @@ func NewRegistry(reg prometheus.Registerer) *Registry {
 			Name: "console_api_requests_total",
 			Help: "Control-plane requests by endpoint and status class.",
 		}, []string{"endpoint", "class"}),
+		OpsRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "ops_api_requests_total",
+			Help: "Ops backoffice API requests by endpoint and status class.",
+		}, []string{"endpoint", "class"}),
 		ConsoleLoginFailures: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "console_login_failures_total",
 			Help: "Console login failures.",
@@ -220,7 +225,7 @@ func NewRegistry(reg prometheus.Registerer) *Registry {
 		m.RouterRequests, m.RouterRequestDuration, m.RouterBreakerState,
 		m.MeteringStreamLength, m.MeteringConsumerLag, m.MeteringXADDFailures,
 		m.MeteringSpoolFiles, m.MeteringDeadLetters, m.MeteringReconcileDiff,
-		m.ConsoleRequests, m.ConsoleLoginFailures, m.ConsoleLoginSuccesses,
+		m.ConsoleRequests, m.OpsRequests, m.ConsoleLoginFailures, m.ConsoleLoginSuccesses,
 		m.ConsoleSessionFallbacks, m.ConsoleClientErrors,
 		m.InfraDependencyUp, m.InfraPGPoolConnections,
 	)
@@ -398,6 +403,16 @@ func (m *Registry) ConsoleRequest(endpoint string, status int) {
 		return
 	}
 	m.ConsoleRequests.WithLabelValues(normEndpoint(endpoint), StatusClass(status)).Inc()
+}
+
+// OpsRequest counts an ops-backoffice request by endpoint and status class
+// (separate from console_api_requests_total so the console 5xx-rate alert
+// never sees ops-api traffic; observability.md §3.4).
+func (m *Registry) OpsRequest(endpoint string, status int) {
+	if m == nil {
+		return
+	}
+	m.OpsRequests.WithLabelValues(normEndpoint(endpoint), StatusClass(status)).Inc()
 }
 
 func (m *Registry) LoginFailure() {

@@ -51,6 +51,7 @@ func TestNewRegistry_ExposesAllSpecifiedBusinessMetrics(t *testing.T) {
 	m.SetDeadLetterLength(0)
 	m.SetDailyReconciliationDiff(0.25)
 	m.ConsoleRequest("/console/api/keys", 500)
+	m.OpsRequest("/ops/api/models", 200)
 	m.LoginFailure()
 	m.LoginSuccess()
 	m.SessionRedisFallback()
@@ -72,7 +73,7 @@ func TestNewRegistry_ExposesAllSpecifiedBusinessMetrics(t *testing.T) {
 		"metering_stream_length", "metering_consumer_lag", "metering_xadd_failures_total",
 		"metering_spool_files", "metering_dead_letter_length", "metering_daily_reconciliation_diff",
 		// control plane
-		"console_api_requests_total", "console_login_failures_total", "console_login_successes_total",
+		"console_api_requests_total", "ops_api_requests_total", "console_login_failures_total", "console_login_successes_total",
 		"console_session_redis_fallbacks_total", "console_client_errors_total",
 		// infra
 		"infra_dependency_up", "infra_pg_pool_connections",
@@ -391,5 +392,28 @@ func TestDefaultMetricsServedByPromHTTPHandler(t *testing.T) {
 		if !strings.Contains(body, name) {
 			t.Errorf("/metrics missing %q", name)
 		}
+	}
+}
+
+// Review A22: ops-api requests are counted in their own metric so
+// console_api_requests_total stays control-plane only (observability §3.4).
+func TestOpsRequest_IsSeparateFromConsoleRequests(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := metrics.NewRegistry(reg)
+	m.OpsRequest("/ops/api/models", 200)
+	m.OpsRequest("/ops/api/models", 200)
+	m.OpsRequest("/ops/api/auth/login", 401)
+	if got := testutil.ToFloat64(m.OpsRequests.WithLabelValues("/ops/api/models", "2xx")); got != 2 {
+		t.Errorf("ops 2xx = %v, want 2", got)
+	}
+	if got := testutil.ToFloat64(m.OpsRequests.WithLabelValues("/ops/api/auth/login", "4xx")); got != 1 {
+		t.Errorf("ops 4xx = %v, want 1", got)
+	}
+	names := gatherNames(t, reg)
+	if names["console_api_requests_total"] {
+		t.Error("console_api_requests_total appeared after ops requests; want it untouched")
+	}
+	if !names["ops_api_requests_total"] {
+		t.Error("ops_api_requests_total missing")
 	}
 }

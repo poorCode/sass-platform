@@ -80,9 +80,10 @@ func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock
 	srv.Use(httpmw.RequestID)
 	srv.Use(otelx.Middleware(obslog.ServiceUsage))
 	srv.Use(otelx.RequestIDAttr())
-	srv.Use(obslog.Middleware(obslog.ServiceUsage, obslog.WithOnFinish(func(sum obslog.Summary) {
-		reg.ConsoleRequest(sum.Endpoint, sum.HTTPStatus)
-	})))
+	// usage is not the control plane: its /healthz + /readyz probes must not
+	// pollute console_api_requests_total (observability.md §3.3/§3.4);
+	// go-zero DevServer native HTTP metrics cover its own port.
+	srv.Use(obslog.Middleware(obslog.ServiceUsage))
 	srv.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: svc.healthz},
 		{Method: http.MethodGet, Path: "/readyz", Handler: svc.readyz},

@@ -9,8 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/zeromicro/go-zero/core/logx"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
@@ -148,4 +150,20 @@ func readAllBody(t *testing.T, resp *http.Response) []byte {
 		t.Fatal(err)
 	}
 	return b.Bytes()
+}
+
+// Review A22: ops-api requests are counted in ops_api_requests_total, not in
+// console_api_requests_total (ops-api is not the control plane).
+func TestOBS_OpsRequestsUseOwnMetric(t *testing.T) {
+	e, _ := startServer(t)
+	consoleBefore := testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/healthz", "2xx"))
+	resp := e.do(http.MethodGet, "/healthz", nil, nil, nil)
+	_ = readAllBody(t, resp)
+	consoleAfter := testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/healthz", "2xx"))
+	if consoleAfter != consoleBefore {
+		t.Fatalf("console_api_requests_total changed by ops-api request: %v -> %v", consoleBefore, consoleAfter)
+	}
+	if got := testutil.ToFloat64(metrics.Default().OpsRequests.WithLabelValues("/healthz", "2xx")); got < 1 {
+		t.Fatalf("ops_api_requests_total{/healthz,2xx} = %v, want >= 1", got)
+	}
 }

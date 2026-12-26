@@ -16,12 +16,14 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/usage/internal/config"
 	"github.com/poorCode/sass-platform/backend/usage/internal/consumer"
 	"github.com/poorCode/sass-platform/backend/usage/internal/server"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/proc"
 	"github.com/zeromicro/go-zero/core/service"
@@ -229,4 +231,25 @@ func spanNames(stubs []tracetest.SpanStub) []string {
 		out[i] = s.Name
 	}
 	return out
+}
+
+// Review A22: usage's /healthz + /readyz probes are not control-plane
+// requests: they must not increment console_api_requests_total.
+func TestOBS_UsageProbesDoNotIncrementConsoleRequests(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	base := startUsage(t, db, rds, strings.ToLower(ids.Real("u_obs_m_")))
+	before := testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/readyz", "2xx")) +
+		testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/healthz", "2xx"))
+	if code, _ := get(t, base+"/readyz"); code != http.StatusOK {
+		t.Fatalf("readyz = %d", code)
+	}
+	if code, _ := get(t, base+"/healthz"); code != http.StatusOK {
+		t.Fatalf("healthz = %d", code)
+	}
+	after := testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/readyz", "2xx")) +
+		testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/healthz", "2xx"))
+	if after != before {
+		t.Fatalf("console_api_requests_total changed by usage probes: %v -> %v", before, after)
+	}
 }
