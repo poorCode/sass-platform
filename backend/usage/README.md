@@ -159,7 +159,7 @@ Integration tests use the shared Compose stack (`TEST_DATABASE_URL`,
 `dbtest.TempDB(t)`, namespace Redis streams/keys per test (never `FLUSHDB`)
 and inject `internal/clock` fake clocks for the daily jobs. Coverage gate:
 `internal/metering`, `usage/internal/{consumer,cost,jobs,probe,rebuild,retention,server}`
-(≥80%, see `.github/workflows/backend.yml`).
+(≥80%, see `scripts/ci/coverage-packages.txt`).
 
 Endpoints and the event/stream wire format: `API.md`.
 

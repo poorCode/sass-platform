@@ -7,14 +7,30 @@
 #
 # Each listed package (module-relative import path, e.g. internal/redact) must
 # have >= 80% statement coverage or the script exits non-zero. With no package
-# arguments the script only prints the overall coverage summary. The critical
-# package list is grown per ticket (IMP-02 named migrations, internal/partition,
-# internal/catalog and cmd/migrate; IMP-03 added the shared libraries listed in
-# docs/implementation-plan.md §3 IMP-03; later tickets add their own).
+# arguments the critical package list is read from
+# scripts/ci/coverage-packages.txt (next to this script) — the single source
+# of truth shared by .github/workflows/backend.yml and `make coverage-gate`;
+# a package in the list missing from the profile fails the gate.
 set -euo pipefail
 
 profile="${1:-coverage.out}"
 shift || true
+
+if [[ "$#" -eq 0 ]]; then
+  list_file="$(cd "$(dirname "$0")" && pwd)/coverage-packages.txt"
+  if [[ ! -f "$list_file" ]]; then
+    echo "coverage package list not found: $list_file" >&2
+    exit 1
+  fi
+  # One package per line; ignore blank lines and # comments. (A while-read
+  # loop instead of mapfile: macOS ships bash 3.2.)
+  while IFS= read -r pkg || [[ -n "$pkg" ]]; do
+    pkg="${pkg%%#*}"
+    pkg="$(printf '%s' "$pkg" | tr -d '[:space:]')"
+    [[ -z "$pkg" ]] && continue
+    set -- "$@" "$pkg"
+  done < "$list_file"
+fi
 
 if [[ ! -f "$profile" ]]; then
   echo "coverage profile not found: $profile" >&2
@@ -23,12 +39,6 @@ fi
 
 module="$(go list -m)"
 threshold="${COVERAGE_THRESHOLD:-80}"
-
-if [[ "$#" -eq 0 ]]; then
-  echo "no critical packages configured yet; printing summary only"
-  go tool cover -func="$profile" | tail -n 1
-  exit 0
-fi
 
 failed=0
 for pkg in "$@"; do

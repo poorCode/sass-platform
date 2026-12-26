@@ -1,0 +1,69 @@
+# Critical packages for the >=80% line-coverage gate
+# (docs/operations/testing-strategy.md §5.1). Read by
+# scripts/ci/check-coverage.sh (no package args), which both
+# .github/workflows/backend.yml and `make coverage-gate` call.
+#
+# One module-relative package per line (e.g. internal/redact). Keys are
+# matched against `go list -m` + "/" + package. Add a package in the same
+# change that introduces it; a package never covered fails the gate.
+#
+migrations
+internal/partition
+internal/catalog
+cmd/migrate
+internal/redact
+internal/tenant
+internal/audit
+internal/estimator
+internal/apperror
+internal/httpmw
+internal/errorcatalog
+internal/errorcatalog/cataloggen
+internal/token
+internal/clientinfo
+internal/pagination
+internal/ids
+internal/clock
+internal/reqid
+internal/password
+internal/validate
+internal/rbac
+console-api/internal/auth
+console-api/internal/middleware
+console-api/internal/org
+console-api/internal/server
+internal/ratelimit
+ops-api/internal/auth
+ops-api/internal/ops
+ops-api/internal/server
+cmd/opsctl
+internal/apikey
+internal/idempotency
+console-api/internal/access
+console-api/internal/projects
+console-api/internal/keys
+internal/metering
+gateway/internal/auth
+gateway/internal/canary
+gateway/internal/catalog
+gateway/internal/httpmw
+gateway/internal/proxy
+gateway/internal/server
+gateway/internal/tracing
+usage/internal/consumer
+usage/internal/cost
+usage/internal/jobs
+usage/internal/probe
+usage/internal/rebuild
+usage/internal/retention
+usage/internal/server
+console-api/internal/timeparams
+console-api/internal/quota
+console-api/internal/catalog
+console-api/internal/audit
+console-api/internal/callrecords
+console-api/internal/usage
+console-api/internal/clienterrors
+internal/obslog
+internal/otelx
+internal/metrics

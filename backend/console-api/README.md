@@ -128,7 +128,7 @@ keys; never `FLUSHDB`). HTTP tests live in `internal/server` and run serially
 (no `t.Parallel`) because go-zero's server registry and `proc.Shutdown()` are
 process-global. `goctl api validate -api console-api.api` and the
 `internal/contract` golden tests guard the contract. Coverage gate:
-`.github/workflows/backend.yml` (`console-api/internal/...`, ≥80%).
+`scripts/ci/coverage-packages.txt` (`console-api/internal/...`, ≥80%).
 
 ## Observability (IMP-17)
 

@@ -197,4 +197,4 @@ keys; never `FLUSHDB`) and `clock.Fake` for TTLs/retire windows. HTTP tests in
 registry and `proc.Shutdown()` are process-global. `goctl api validate -api
 ops-api.api`, the `internal/contract` fixtures and `TestHTTP_GoldenOpsEnvelopesMatchFixtures`
 guard the contract; `go run ./cmd/opsctl` is covered by `cmd/opsctl` tests.
-Coverage gate: `.github/workflows/backend.yml` (`ops-api/internal/...`, ≥80%).
+Coverage gate: `scripts/ci/coverage-packages.txt` (`ops-api/internal/...`, ≥80%).
