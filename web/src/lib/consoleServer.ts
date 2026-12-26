@@ -12,19 +12,19 @@ import { userFacingError } from "./errors";
 import { serverApiFetch } from "./session";
 
 export type PageFailure =
-  | { ok: false; kind: "forbidden"; message: string; requestId: string | null }
-  | { ok: false; kind: "error"; message: string; requestId: string | null };
+  | { ok: false; kind: "forbidden"; status: number; message: string; requestId: string | null }
+  | { ok: false; kind: "error"; status: number; message: string; requestId: string | null };
 
 export type PageResult<T> = { ok: true; data: T } | PageFailure;
 
 /** Maps any error to a page-level failure; 401 is handled separately. */
 export function toPageFailure(error: unknown): PageFailure {
   const info = userFacingError(error);
-  const status = error instanceof ApiError ? error.status : null;
+  const status = error instanceof ApiError ? error.status : 0;
   if (status === 403) {
-    return { ok: false, kind: "forbidden", message: info.message, requestId: info.requestId };
+    return { ok: false, kind: "forbidden", status, message: info.message, requestId: info.requestId };
   }
-  return { ok: false, kind: "error", message: info.message, requestId: info.requestId };
+  return { ok: false, kind: "error", status, message: info.message, requestId: info.requestId };
 }
 
 /**
