@@ -143,6 +143,10 @@ test.describe("403, 401 and error states", () => {
     // isolated org. (console-pages uses slot 0, console-actions 1-3.)
     const org = oneTimeSlot(seed.console_orgs, testInfo, 4);
 
+    // Log in while the org is still active: a suspended org rejects fresh
+    // logins (only existing sessions stay valid for GET /session + logout).
+    await login(page, org.owner);
+
     // Suspend the console org through the real ops-api as the ops admin.
     const opsContext = await browser.newContext();
     const opsPage = await opsContext.newPage();
@@ -165,7 +169,6 @@ test.describe("403, 401 and error states", () => {
     try {
       // The owner session stays valid (GET /session is allowed) but page
       // fetches get 403 organization_suspended → the no-permission card.
-      await login(page, org.owner);
       await page.goto("/projects");
       const card = page.getByTestId("forbidden-card");
       await expect(card).toBeVisible();

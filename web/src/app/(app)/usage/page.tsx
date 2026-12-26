@@ -44,7 +44,7 @@ export default async function UsagePage({
     if (isForbiddenFailure(projectsRes)) {
       return (
         <PageContainer width="wide">
-          <ForbiddenCard />
+          <ForbiddenCard message={projectsRes.message} requestId={projectsRes.requestId} />
         </PageContainer>
       );
     }
@@ -104,7 +104,7 @@ export default async function UsagePage({
   if (!usageRes.ok && isForbiddenFailure(usageRes)) {
     return (
       <PageContainer width="wide">
-        <ForbiddenCard />
+        <ForbiddenCard message={usageRes.message} requestId={usageRes.requestId} />
       </PageContainer>
     );
   }

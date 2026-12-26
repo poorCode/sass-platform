@@ -44,7 +44,7 @@ export default async function LogsPage({
     if (isForbiddenFailure(projectsRes)) {
       return (
         <PageContainer width="wide">
-          <ForbiddenCard />
+          <ForbiddenCard message={projectsRes.message} requestId={projectsRes.requestId} />
         </PageContainer>
       );
     }
@@ -101,7 +101,7 @@ export default async function LogsPage({
   if (!recordsRes.ok && isForbiddenFailure(recordsRes)) {
     return (
       <PageContainer width="wide">
-        <ForbiddenCard />
+        <ForbiddenCard message={recordsRes.message} requestId={recordsRes.requestId} />
       </PageContainer>
     );
   }

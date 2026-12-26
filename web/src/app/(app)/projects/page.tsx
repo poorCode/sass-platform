@@ -24,7 +24,7 @@ export default async function ProjectsPage() {
     if (isForbiddenFailure(result)) {
       return (
         <PageContainer width="narrow">
-          <ForbiddenCard />
+          <ForbiddenCard message={result.message} requestId={result.requestId} />
         </PageContainer>
       );
     }

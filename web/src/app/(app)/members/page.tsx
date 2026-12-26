@@ -36,7 +36,7 @@ export default async function MembersPage() {
     if (isForbiddenFailure(firstFailure)) {
       return (
         <PageContainer width="narrow">
-          <ForbiddenCard />
+          <ForbiddenCard message={firstFailure.message} requestId={firstFailure.requestId} />
         </PageContainer>
       );
     }

@@ -36,7 +36,7 @@ export default async function KeysPage({
     if (isForbiddenFailure(projectsRes)) {
       return (
         <PageContainer width="wide">
-          <ForbiddenCard />
+          <ForbiddenCard message={projectsRes.message} requestId={projectsRes.requestId} />
         </PageContainer>
       );
     }
@@ -81,7 +81,7 @@ export default async function KeysPage({
   if (!keysRes.ok && isForbiddenFailure(keysRes)) {
     return (
       <PageContainer width="wide">
-        <ForbiddenCard />
+        <ForbiddenCard message={keysRes.message} requestId={keysRes.requestId} />
       </PageContainer>
     );
   }
