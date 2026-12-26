@@ -16,7 +16,12 @@ export TEST_DATABASE_URL TEST_REDIS_ADDR
 bootstrap:
 	git submodule update --init --depth 1
 
-## test: backend unit + contract + integration tests (expects the test stack)
+## test: backend unit + contract + integration tests (expects the test stack).
+## Runs the same go test command as CI but NOT the coverage gate
+## (scripts/ci/check-coverage.sh with the package list in
+## .github/workflows/backend.yml) and requires Helm v4.3.3 on PATH for
+## backend/deploy's helm lint/template manifest tests; see
+## docs/operations/testing-strategy.md §5 and `make helm-lint`.
 test:
 	cd backend && go test -race ./...
 
