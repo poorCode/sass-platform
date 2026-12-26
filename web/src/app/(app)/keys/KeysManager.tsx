@@ -19,7 +19,6 @@ import {
   ConsoleErrorCard,
   OneTimeSecretModal,
   StatusChip,
-  useConsoleAction,
   type OneTimeSecret,
 } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
@@ -79,6 +78,7 @@ export function KeysManager({
   error,
 }: KeysManagerProps) {
   const router = useRouter();
+  const { csrfToken } = useSession();
   const writable = canWriteKeys(role);
   const archived = project?.status === "archived";
 
@@ -88,6 +88,16 @@ export function KeysManager({
   const [status, setStatus] = useState(initialStatus || "");
   const [createOpen, setCreateOpen] = useState(false);
   const [secret, setSecret] = useState<OneTimeSecret | null>(null);
+  const [activeKey, setActiveKey] = useState<{
+    key: APIKeyItem;
+    dialog: "rotate" | "revoke" | "rename" | "events";
+  } | null>(null);
+  const [rowError, setRowError] = useState<{
+    keyId: string;
+    message: string;
+    requestId: string | null;
+  } | null>(null);
+  const [pendingToggle, setPendingToggle] = useState<string | null>(null);
 
   const navigate = (updates: { q?: string; status?: string; cursor?: string }) => {
     if (!project) return;
@@ -283,8 +293,15 @@ export function KeysManager({
                           apiKey={apiKey}
                           role={role}
                           writable={writable && !archived}
-                          onSecret={setSecret}
-                          onChanged={() => router.refresh()}
+                          error={rowError?.keyId === apiKey.id ? rowError : null}
+                          onAction={(key, dialog) => {
+                            setRowError(null);
+                            if (dialog === "disable" || dialog === "enable") {
+                              toggleKeyEnabled(key);
+                              return;
+                            }
+                            setActiveKey({ key, dialog });
+                          }}
                         />
                       ))}
                     </Table.Body>
@@ -336,9 +353,75 @@ export function KeysManager({
         }}
       />
 
+      {activeKey && (activeKey.dialog === "rotate" || activeKey.dialog === "revoke") ? (
+        <KeyConfirmDialog
+          key={`${activeKey.key.id}:${activeKey.dialog}:${activeKey.key.status}`}
+          apiKey={activeKey.key}
+          kind={activeKey.dialog}
+          onClose={() => setActiveKey(null)}
+          onError={(err) => setRowError({ keyId: activeKey.key.id, ...err })}
+          onSecret={setSecret}
+          onChanged={() => router.refresh()}
+        />
+      ) : null}
+
+      {activeKey?.dialog === "rename" ? (
+        <RenameKeyDialog
+          key={`${activeKey.key.id}:${activeKey.key.name}`}
+          apiKey={activeKey.key}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setActiveKey(null);
+          }}
+          onRenamed={() => {
+            showSuccessToast("API Key 已重命名");
+            setActiveKey(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {activeKey?.dialog === "events" ? (
+        <KeyEventsDialog
+          key={activeKey.key.id}
+          apiKey={activeKey.key}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setActiveKey(null);
+          }}
+        />
+      ) : null}
+
       <OneTimeSecretModal secret={secret} onClose={() => setSecret(null)} />
     </div>
   );
+
+  function toggleKeyEnabled(key: APIKeyItem) {
+    if (pendingToggle) return;
+    setPendingToggle(key.id);
+    setRowError(null);
+    void (async () => {
+      const path = key.status === "active" ? "disable" : "enable";
+      try {
+        await requestJson<APIKeyItem>(`/keys/${encodeURIComponent(key.id)}/${path}`, {
+          method: "POST",
+          csrfToken,
+        });
+        showSuccessToast(path === "disable" ? "API Key 已禁用" : "API Key 已启用");
+        router.refresh();
+      } catch (err) {
+        if (isUnauthorized(err)) {
+          router.replace("/login");
+          router.refresh();
+          return;
+        }
+        const info = consoleActionError(err);
+        setRowError({ keyId: key.id, message: info.message, requestId: info.requestId });
+      } finally {
+        setPendingToggle(null);
+      }
+    })();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -349,64 +432,20 @@ function KeyRow({
   apiKey,
   role,
   writable,
-  onSecret,
-  onChanged,
+  error,
+  onAction,
 }: {
   apiKey: APIKeyItem;
   role: string;
   writable: boolean;
-  onSecret: (secret: OneTimeSecret) => void;
-  onChanged: () => void;
+  error: { message: string; requestId: string | null } | null;
+  onAction: (
+    key: APIKeyItem,
+    dialog: "rotate" | "revoke" | "rename" | "events" | "disable" | "enable",
+  ) => void;
 }) {
-  const { csrfToken } = useSession();
-  const action = useConsoleAction();
-  const [confirm, setConfirm] = useState<"rotate" | "revoke" | null>(null);
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [eventsOpen, setEventsOpen] = useState(false);
   const canSeeEvents = role === "owner" || role === "admin";
   const revoked = apiKey.status === "revoked";
-
-  const rotate = async () => {
-    let ok = false;
-    ok = await action.run(async () => {
-      const resp = await requestJson<APIKeySecretResp>(
-        `/keys/${encodeURIComponent(apiKey.id)}/rotate`,
-        { method: "POST", csrfToken },
-      );
-      onSecret({
-        title: "API Key 已轮换",
-        label: "新 API Key 明文",
-        secret: resp.secret,
-        note: `旧 Key「${apiKey.name}」已立即吊销，新 Key 与旧 Key 同名且过期时间不变。请立即保存新明文。`,
-      });
-      showSuccessToast("API Key 已轮换");
-      setConfirm(null);
-      onChanged();
-    });
-    return ok;
-  };
-
-  const revoke = async () => {
-    const ok = await action.run(async () => {
-      await requestJson(`/keys/${encodeURIComponent(apiKey.id)}`, { method: "DELETE", csrfToken });
-      showSuccessToast("API Key 已吊销");
-      setConfirm(null);
-      onChanged();
-    });
-    return ok;
-  };
-
-  const toggleEnabled = async () => {
-    await action.run(async () => {
-      const path = apiKey.status === "active" ? "disable" : "enable";
-      await requestJson<APIKeyItem>(`/keys/${encodeURIComponent(apiKey.id)}/${path}`, {
-        method: "POST",
-        csrfToken,
-      });
-      showSuccessToast(path === "disable" ? "API Key 已禁用" : "API Key 已启用");
-      onChanged();
-    });
-  };
 
   return (
     <Table.Row id={apiKey.id}>
@@ -434,87 +473,126 @@ function KeyRow({
         <div className="flex flex-wrap items-center justify-end gap-1">
           {writable && !revoked ? (
             <>
-              <Button size="sm" variant="tertiary" onPress={() => setConfirm("rotate")}>
+              <Button size="sm" variant="tertiary" onPress={() => onAction(apiKey, "rotate")}>
                 轮换
               </Button>
               <Button
                 size="sm"
                 variant="tertiary"
-                onPress={() => void toggleEnabled()}
-                isDisabled={action.pending}
+                onPress={() => onAction(apiKey, apiKey.status === "active" ? "disable" : "enable")}
               >
                 {apiKey.status === "active" ? "禁用" : "启用"}
               </Button>
-              <Button size="sm" variant="tertiary" onPress={() => setRenameOpen(true)}>
+              <Button size="sm" variant="tertiary" onPress={() => onAction(apiKey, "rename")}>
                 重命名
               </Button>
-              <Button size="sm" variant="danger-soft" onPress={() => setConfirm("revoke")}>
+              <Button size="sm" variant="danger-soft" onPress={() => onAction(apiKey, "revoke")}>
                 吊销
               </Button>
             </>
           ) : null}
           {canSeeEvents ? (
-            <Button size="sm" variant="ghost" onPress={() => setEventsOpen(true)}>
+            <Button size="sm" variant="ghost" onPress={() => onAction(apiKey, "events")}>
               事件
             </Button>
           ) : null}
         </div>
-        {action.error && confirm === null && !renameOpen ? (
+        {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
-
-      <AlertDialog
-        isOpen={confirm !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirm(null);
-        }}
-        title={
-          confirm === "rotate"
-            ? `确认轮换 API Key「${apiKey.name}」？`
-            : `确认吊销 API Key「${apiKey.name}」？`
-        }
-        confirmLabel={confirm === "rotate" ? "确认轮换" : "确认吊销"}
-        confirmVariant="danger"
-        status="danger"
-        onConfirm={async () => {
-          const ok = confirm === "rotate" ? await rotate() : await revoke();
-          if (!ok) throw new Error("action failed");
-        }}
-      >
-        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
-          {confirm === "rotate" ? (
-            <p>
-              轮换会原子地创建一把同名的全新 Key 并立即吊销旧 Key（无宽限期）。新 Key 明文仅显示一次，旧 Key 会立刻失效。
-            </p>
-          ) : (
-            <p>
-              吊销后该 Key 立即失效且<strong className="text-foreground">不可恢复</strong>。请确认没有线上服务仍在使用它。
-            </p>
-          )}
-          {action.error ? (
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
-          ) : null}
-        </div>
-      </AlertDialog>
-
-      <RenameKeyDialog
-        apiKey={apiKey}
-        isOpen={renameOpen}
-        onOpenChange={setRenameOpen}
-        onRenamed={() => {
-          showSuccessToast("API Key 已重命名");
-          setRenameOpen(false);
-          onChanged();
-        }}
-      />
-
-      {canSeeEvents ? (
-        <KeyEventsDialog apiKey={apiKey} isOpen={eventsOpen} onOpenChange={setEventsOpen} />
-      ) : null}
     </Table.Row>
+  );
+}
+
+function KeyConfirmDialog({
+  apiKey,
+  kind,
+  onClose,
+  onError,
+  onSecret,
+  onChanged,
+}: {
+  apiKey: APIKeyItem;
+  kind: "rotate" | "revoke";
+  onClose: () => void;
+  onError: (error: { message: string; requestId: string | null }) => void;
+  onSecret: (secret: OneTimeSecret) => void;
+  onChanged: () => void;
+}) {
+  const { csrfToken } = useSession();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const isRotate = kind === "rotate";
+
+  const confirm = async () => {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      if (isRotate) {
+        const resp = await requestJson<APIKeySecretResp>(
+          `/keys/${encodeURIComponent(apiKey.id)}/rotate`,
+          { method: "POST", csrfToken },
+        );
+        onSecret({
+          title: "API Key 已轮换",
+          label: "新 API Key 明文",
+          secret: resp.secret,
+          note: `旧 Key「${apiKey.name}」已立即吊销，新 Key 与旧 Key 同名且过期时间不变。请立即保存新明文。`,
+        });
+        showSuccessToast("API Key 已轮换");
+      } else {
+        await requestJson(`/keys/${encodeURIComponent(apiKey.id)}`, { method: "DELETE", csrfToken });
+        showSuccessToast("API Key 已吊销");
+      }
+      onClose();
+      onChanged();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        onClose();
+        return;
+      }
+      const info = consoleActionError(err);
+      setError(info);
+      onError(info);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <AlertDialog
+      isOpen
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+      title={
+        isRotate
+          ? `确认轮换 API Key「${apiKey.name}」？`
+          : `确认吊销 API Key「${apiKey.name}」？`
+      }
+      confirmLabel={isRotate ? "确认轮换" : "确认吊销"}
+      confirmVariant="danger"
+      status="danger"
+      onConfirm={confirm}
+    >
+      <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+        {isRotate ? (
+          <p>
+            轮换会原子地创建一把同名的全新 Key 并立即吊销旧 Key（无宽限期）。新 Key 明文仅显示一次，旧 Key 会立刻失效。
+          </p>
+        ) : (
+          <p>
+            吊销后该 Key 立即失效且<strong className="text-foreground">不可恢复</strong>。请确认没有线上服务仍在使用它。
+          </p>
+        )}
+        {pending ? <Spinner size="sm" label="提交中" /> : null}
+        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+      </div>
+    </AlertDialog>
   );
 }
 

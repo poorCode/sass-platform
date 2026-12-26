@@ -135,17 +135,23 @@ test.describe("console responsive and presentation", () => {
     await gotoAuthenticated(page, `/logs?request_id=${encodeURIComponent(seed.detail_request_id)}`);
     const sheet = page.getByRole("dialog", { name: "调用详情" });
     await expect(sheet).toBeVisible();
-    const box = await sheet.boundingBox();
+    // Poll because the sheet slides in on open.
     if (isDesktop({ viewport: page.viewportSize() })) {
       // Desktop right Sheet: 520px wide, flush with the right edge.
-      expect(Math.round(box?.width ?? 0)).toBe(520);
-      expect(Math.round(box?.x ?? 0)).toBe(1440 - 520);
+      await expect
+        .poll(async () => {
+          const box = await sheet.boundingBox();
+          return box ? [Math.round(box.width), Math.round(box.x)] : null;
+        })
+        .toEqual([520, 1440 - 520]);
     } else {
       // Mobile full-screen Sheet.
-      expect(Math.round(box?.x ?? -1)).toBe(0);
-      expect(Math.round(box?.y ?? -1)).toBe(0);
-      expect(Math.round(box?.width ?? 0)).toBe(390);
-      expect(Math.round(box?.height ?? 0)).toBe(844);
+      await expect
+        .poll(async () => {
+          const box = await sheet.boundingBox();
+          return box ? [Math.round(box.x), Math.round(box.y), Math.round(box.width), Math.round(box.height)] : null;
+        })
+        .toEqual([0, 0, 390, 844]);
     }
   });
 

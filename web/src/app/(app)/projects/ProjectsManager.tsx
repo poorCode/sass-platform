@@ -12,7 +12,7 @@ import {
   TitledCard,
   showSuccessToast,
 } from "@/components/ui";
-import { ConsoleErrorCard, StatusChip, useConsoleAction } from "@/components/console";
+import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { formatTime } from "@/lib/format";
@@ -39,8 +39,47 @@ export function ProjectsManager({
   projects: ProjectItem[];
   nextCursor: string | null;
 }) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
   const writable = canManageProjects(role);
   const [createOpen, setCreateOpen] = useState(false);
+  const [active, setActive] = useState<{
+    project: ProjectItem;
+    dialog: "rename" | "archive" | "delete";
+  } | null>(null);
+  const [rowError, setRowError] = useState<{
+    projectId: string;
+    message: string;
+    requestId: string | null;
+  } | null>(null);
+  const [pendingArchive, setPendingArchive] = useState(false);
+
+  const toggleArchive = async (project: ProjectItem) => {
+    if (pendingArchive) return;
+    setPendingArchive(true);
+    setRowError(null);
+    try {
+      const archived = project.status === "archived";
+      const path = archived ? "unarchive" : "archive";
+      await requestJson<ProjectItem>(`/projects/${encodeURIComponent(project.id)}/${path}`, {
+        method: "POST",
+        csrfToken,
+      });
+      showSuccessToast(archived ? "项目已恢复" : "项目已归档");
+      setActive(null);
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      const info = consoleActionError(err);
+      setRowError({ projectId: project.id, message: info.message, requestId: info.requestId });
+    } finally {
+      setPendingArchive(false);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -89,6 +128,11 @@ export function ProjectsManager({
                         key={project.id}
                         project={project}
                         writable={writable}
+                        error={rowError?.projectId === project.id ? rowError : null}
+                        onAction={(p, dialog) => {
+                          setRowError(null);
+                          setActive({ project: p, dialog });
+                        }}
                       />
                     ))}
                   </Table.Body>
@@ -100,32 +144,107 @@ export function ProjectsManager({
       </TitledCard>
 
       <CreateProjectDialog isOpen={createOpen} onOpenChange={setCreateOpen} />
+
+      {active?.dialog === "archive" ? (
+        <ProjectArchiveDialog
+          key={`${active.project.id}:${active.project.status}`}
+          project={active.project}
+          pending={pendingArchive}
+          error={rowError?.projectId === active.project.id ? rowError : null}
+          onClose={() => setActive(null)}
+          onConfirm={() => void toggleArchive(active.project)}
+        />
+      ) : null}
+
+      {active?.dialog === "rename" ? (
+        <RenameProjectDialog
+          key={`${active.project.id}:${active.project.name}`}
+          project={active.project}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) setActive(null);
+          }}
+          onRenamed={() => {
+            showSuccessToast("项目已改名");
+            setActive(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {active?.dialog === "delete" ? (
+        <DeleteProjectDialog
+          key={active.project.id}
+          project={active.project}
+          onOpenChange={(open) => {
+            if (!open) setActive(null);
+          }}
+          onDeleted={() => {
+            showSuccessToast("项目已删除");
+            setActive(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-function ProjectRow({ project, writable }: { project: ProjectItem; writable: boolean }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
-  const action = useConsoleAction();
-  const [archiveConfirm, setArchiveConfirm] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
+function ProjectArchiveDialog({
+  project,
+  pending,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  project: ProjectItem;
+  pending: boolean;
+  error: { message: string; requestId: string | null } | null;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
   const archived = project.status === "archived";
+  return (
+    <AlertDialog
+      isOpen
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+      title={archived ? `确认恢复项目「${project.name}」？` : `确认归档项目「${project.name}」？`}
+      confirmLabel={archived ? "确认恢复" : "确认归档"}
+      confirmVariant="primary"
+      status={archived ? "accent" : "warning"}
+      onConfirm={async () => {
+        onConfirm();
+      }}
+    >
+      <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+        {archived ? (
+          <p>恢复后项目重新可调用，其下未吊销的 API Key 会重新生效。</p>
+        ) : (
+          <p>
+            归档后项目变为<strong className="text-foreground">只读</strong>，其下 API Key 立即无法调用；可随时恢复。
+          </p>
+        )}
+        {pending ? <Spinner size="sm" label="提交中" /> : null}
+        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+      </div>
+    </AlertDialog>
+  );
+}
 
-  const toggleArchive = async () => {
-    await action.run(async () => {
-      const path = archived ? "unarchive" : "archive";
-      await requestJson<ProjectItem>(`/projects/${encodeURIComponent(project.id)}/${path}`, {
-        method: "POST",
-        csrfToken,
-      });
-      showSuccessToast(archived ? "项目已恢复" : "项目已归档");
-      setArchiveConfirm(false);
-      router.refresh();
-    });
-  };
-
+function ProjectRow({
+  project,
+  writable,
+  error,
+  onAction,
+}: {
+  project: ProjectItem;
+  writable: boolean;
+  error: { message: string; requestId: string | null } | null;
+  onAction: (project: ProjectItem, dialog: "rename" | "archive" | "delete") => void;
+}) {
+  const archived = project.status === "archived";
   return (
     <Table.Row id={project.id}>
       <Table.Cell className="font-medium">{project.name}</Table.Cell>
@@ -136,10 +255,7 @@ function ProjectRow({ project, writable }: { project: ProjectItem; writable: boo
             tone={archived ? "warning" : "success"}
           />
           {archived ? (
-            <span
-              data-testid="archived-readonly-badge"
-              className="text-xs text-muted"
-            >
+            <span data-testid="archived-readonly-badge" className="text-xs text-muted">
               已归档 · 只读
             </span>
           ) : null}
@@ -150,23 +266,14 @@ function ProjectRow({ project, writable }: { project: ProjectItem; writable: boo
         <div className="flex flex-wrap items-center justify-end gap-1">
           {writable ? (
             <>
-              <Button size="sm" variant="tertiary" onPress={() => setRenameOpen(true)}>
+              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "rename")}>
                 改名
               </Button>
-              <Button
-                size="sm"
-                variant="tertiary"
-                onPress={() => setArchiveConfirm(true)}
-                isDisabled={action.pending}
-              >
+              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "archive")}>
                 {archived ? "恢复" : "归档"}
               </Button>
               {!archived ? (
-                <Button
-                  size="sm"
-                  variant="danger-soft"
-                  onPress={() => setDeleteOpen(true)}
-                >
+                <Button size="sm" variant="danger-soft" onPress={() => onAction(project, "delete")}>
                   删除
                 </Button>
               ) : null}
@@ -175,61 +282,12 @@ function ProjectRow({ project, writable }: { project: ProjectItem; writable: boo
             <span className="text-xs text-muted">只读</span>
           )}
         </div>
-        {action.error && !archiveConfirm && !deleteOpen && !renameOpen ? (
+        {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
-
-      <AlertDialog
-        isOpen={archiveConfirm}
-        onOpenChange={setArchiveConfirm}
-        title={archived ? `确认恢复项目「${project.name}」？` : `确认归档项目「${project.name}」？`}
-        confirmLabel={archived ? "确认恢复" : "确认归档"}
-        confirmVariant="primary"
-        status={archived ? "accent" : "warning"}
-        onConfirm={async () => {
-          await toggleArchive();
-          if (action.error) throw new Error("action failed");
-        }}
-      >
-        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
-          {archived ? (
-            <p>恢复后项目重新可调用，其下未吊销的 API Key 会重新生效。</p>
-          ) : (
-            <p>
-              归档后项目变为<strong className="text-foreground">只读</strong>，其下 API Key 立即无法调用；可随时恢复。
-            </p>
-          )}
-          {action.error ? (
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
-          ) : null}
-        </div>
-      </AlertDialog>
-
-      <RenameProjectDialog
-        project={project}
-        isOpen={renameOpen}
-        onOpenChange={setRenameOpen}
-        onRenamed={() => {
-          showSuccessToast("项目已改名");
-          setRenameOpen(false);
-          router.refresh();
-        }}
-      />
-
-      {deleteOpen ? (
-        <DeleteProjectDialog
-          project={project}
-          onOpenChange={setDeleteOpen}
-          onDeleted={() => {
-            showSuccessToast("项目已删除");
-            setDeleteOpen(false);
-            router.refresh();
-          }}
-        />
-      ) : null}
     </Table.Row>
   );
 }

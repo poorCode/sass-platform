@@ -80,6 +80,44 @@ export function MembersManager({
   const canSeeLogin = canSeeLastLogin(role);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [secret, setSecret] = useState<OneTimeSecret | null>(null);
+  const [memberDialog, setMemberDialog] = useState<
+    | { member: MemberItem; kind: "remove" }
+    | { member: MemberItem; kind: "role"; role: string }
+    | null
+  >(null);
+  const [rowError, setRowError] = useState<{
+    memberId: string;
+    message: string;
+    requestId: string | null;
+  } | null>(null);
+  const [pendingRoleChange, setPendingRoleChange] = useState<string | null>(null);
+  const { csrfToken } = useSession();
+  const router = useRouter();
+
+  const changeMemberRole = async (member: MemberItem, nextRole: string) => {
+    if (pendingRoleChange) return;
+    setPendingRoleChange(member.id);
+    setRowError(null);
+    try {
+      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
+        method: "PATCH",
+        csrfToken,
+        body: { role: nextRole },
+      });
+      showSuccessToast("成员角色已更新");
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      const info = consoleActionError(err);
+      setRowError({ memberId: member.id, message: info.message, requestId: info.requestId });
+    } finally {
+      setPendingRoleChange(null);
+    }
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -131,6 +169,21 @@ export function MembersManager({
                         canSeeLogin={canSeeLogin}
                         canManage={canManage}
                         canManageOwner={canManageOwner(role)}
+                        pending={pendingRoleChange !== null}
+                        error={rowError?.memberId === member.id ? rowError : null}
+                        onRoleChange={(m, nextRole) => {
+                          setRowError(null);
+                          if (m.role === "owner" || nextRole === "owner") {
+                            // Owner-role changes (grant or revoke) require the current password.
+                            setMemberDialog({ member: m, kind: "role", role: nextRole });
+                          } else {
+                            void changeMemberRole(m, nextRole);
+                          }
+                        }}
+                        onRemove={(m) => {
+                          setRowError(null);
+                          setMemberDialog({ member: m, kind: "remove" });
+                        }}
                       />
                     ))}
                   </Table.Body>
@@ -171,6 +224,58 @@ export function MembersManager({
               note: `请自行将邀请链接发送给 ${resp.invitation.email}（平台不会发送邮件）。链接仅显示这一次。`,
             });
             showSuccessToast("邀请已创建");
+          }}
+        />
+      ) : null}
+
+      {memberDialog?.kind === "remove" ? (
+        <ConfirmWithPasswordDialog
+          key={`remove:${memberDialog.member.id}`}
+          title={`移除成员 ${memberDialog.member.email}？`}
+          description="移除后该成员将立即失去当前组织的访问权限；请输入当前密码确认。"
+          confirmLabel="确认移除"
+          onOpenChange={(open) => {
+            if (!open) setMemberDialog(null);
+          }}
+          onSubmit={async (password) => {
+            await requestJson(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
+              method: "DELETE",
+              csrfToken,
+              body: { password },
+            });
+            showSuccessToast("成员已移除");
+            setMemberDialog(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {memberDialog?.kind === "role" ? (
+        <ConfirmWithPasswordDialog
+          key={`role:${memberDialog.member.id}:${memberDialog.role}`}
+          title={
+            memberDialog.role === "owner"
+              ? `将 ${memberDialog.member.email} 设为所有者？`
+              : `变更所有者角色：${memberDialog.member.email}`
+          }
+          description={
+            memberDialog.role === "owner"
+              ? "所有者拥有组织全部权限（含授予/撤销所有者）；请输入当前密码确认。"
+              : `将该所有者降级为「${roleLabel(memberDialog.role)}」；请输入当前密码确认。`
+          }
+          confirmLabel="确认变更"
+          onOpenChange={(open) => {
+            if (!open) setMemberDialog(null);
+          }}
+          onSubmit={async (password) => {
+            await requestJson<MemberItem>(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
+              method: "PATCH",
+              csrfToken,
+              body: { role: memberDialog.role, password },
+            });
+            showSuccessToast("成员角色已更新");
+            setMemberDialog(null);
+            router.refresh();
           }}
         />
       ) : null}
@@ -358,19 +463,21 @@ function MemberRow({
   canSeeLogin,
   canManage,
   canManageOwner,
+  pending,
+  error,
+  onRoleChange,
+  onRemove,
 }: {
   member: MemberItem;
   session: SessionResponse;
   canSeeLogin: boolean;
   canManage: boolean;
   canManageOwner: boolean;
+  pending: boolean;
+  error: { message: string; requestId: string | null } | null;
+  onRoleChange: (member: MemberItem, nextRole: string) => void;
+  onRemove: (member: MemberItem) => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
-  const action = useConsoleAction();
-  const [removeOpen, setRemoveOpen] = useState(false);
-  const [demoteOpen, setDemoteOpen] = useState(false);
-  const [pendingRole, setPendingRole] = useState<string | null>(null);
   const isSelf = member.user_id === session.user.id;
   const options = memberRoleOptions(session.role).filter(
     (r) => r !== "owner" || canManageOwner,
@@ -378,24 +485,14 @@ function MemberRow({
   // Non-owner role changes are Owner/Admin; granting/revoking Owner is Owner-only.
   const selectable = options.length > 0 && (member.role !== "owner" || canManageOwner);
 
-  const changeRole = async (nextRole: string) => {
-    setPendingRole(null);
-    await action.run(async () => {
-      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
-        method: "PATCH",
-        csrfToken,
-        body: { role: nextRole },
-      });
-      showSuccessToast("成员角色已更新");
-      router.refresh();
-    });
-  };
-
   return (
     <Table.Row id={member.id}>
       <Table.Cell>
         <span className="flex items-center gap-2">
-          <InitialsAvatar initials={member.email.slice(0, 1).toUpperCase()} tone={avatarToneForEmail(member.email)} />
+          <InitialsAvatar
+            initials={member.email.slice(0, 1).toUpperCase()}
+            tone={avatarToneForEmail(member.email)}
+          />
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium text-foreground">
               {member.email}
@@ -410,18 +507,12 @@ function MemberRow({
             className="w-[120px]"
             aria-label={`角色：${member.email}`}
             selectedKey={member.role}
-            isDisabled={action.pending || pendingRole !== null}
+            isDisabled={pending}
             onSelectionChange={(key) => {
               if (key === null) return;
               const next = String(key);
               if (next === member.role) return;
-              if (member.role === "owner" || next === "owner") {
-                // Owner-role changes require the current password.
-                setPendingRole(next);
-                setDemoteOpen(true);
-              } else {
-                void changeRole(next);
-              }
+              onRoleChange(member, next);
             }}
           >
             <Label className="sr-only">角色</Label>
@@ -445,7 +536,10 @@ function MemberRow({
         )}
       </Table.Cell>
       <Table.Cell>
-        <StatusChip label={memberStatusLabel(member.status)} tone={member.status === "active" ? "success" : "default"} />
+        <StatusChip
+          label={memberStatusLabel(member.status)}
+          tone={member.status === "active" ? "success" : "default"}
+        />
       </Table.Cell>
       <Table.Cell className="text-sm text-muted">{formatTime(member.joined_at)}</Table.Cell>
       {canSeeLogin ? (
@@ -456,65 +550,19 @@ function MemberRow({
       <Table.Cell>
         <div className="flex items-center justify-end gap-1">
           {canManage && !isSelf ? (
-            <Button size="sm" variant="danger-soft" onPress={() => setRemoveOpen(true)}>
+            <Button size="sm" variant="danger-soft" onPress={() => onRemove(member)}>
               移除
             </Button>
           ) : (
             <span className="text-xs text-muted">{isSelf ? "当前账号" : "只读"}</span>
           )}
         </div>
-        {action.error && !removeOpen && !demoteOpen ? (
+        {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
-
-      {removeOpen ? (
-        <ConfirmWithPasswordDialog
-          title={`移除成员 ${member.email}？`}
-          description="移除后该成员将立即失去当前组织的访问权限；请输入当前密码确认。"
-          confirmLabel="确认移除"
-          onOpenChange={setRemoveOpen}
-          onSubmit={async (password) => {
-            await requestJson(`/members/${encodeURIComponent(member.id)}`, {
-              method: "DELETE",
-              csrfToken,
-              body: { password },
-            });
-            showSuccessToast("成员已移除");
-            setRemoveOpen(false);
-            router.refresh();
-          }}
-        />
-      ) : null}
-
-      {demoteOpen && pendingRole ? (
-        <ConfirmWithPasswordDialog
-          title={pendingRole === "owner" ? `将 ${member.email} 设为所有者？` : `变更所有者角色：${member.email}`}
-          description={
-            pendingRole === "owner"
-              ? "所有者拥有组织全部权限（含授予/撤销所有者）；请输入当前密码确认。"
-              : `将该所有者降级为「${roleLabel(pendingRole)}」；请输入当前密码确认。`
-          }
-          confirmLabel="确认变更"
-          onOpenChange={(open) => {
-            setDemoteOpen(open);
-            if (!open) setPendingRole(null);
-          }}
-          onSubmit={async (password) => {
-            await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
-              method: "PATCH",
-              csrfToken,
-              body: { role: pendingRole, password },
-            });
-            showSuccessToast("成员角色已更新");
-            setDemoteOpen(false);
-            setPendingRole(null);
-            router.refresh();
-          }}
-        />
-      ) : null}
     </Table.Row>
   );
 }
@@ -624,7 +672,68 @@ function InvitationsCard({
   invitations: InvitationItem[];
   onResend: (resp: InvitationCreatedResp) => void;
 }) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
+  const [revokeTarget, setRevokeTarget] = useState<InvitationItem | null>(null);
+  const [rowError, setRowError] = useState<{
+    invitationId: string;
+    message: string;
+    requestId: string | null;
+  } | null>(null);
+  const [pendingResend, setPendingResend] = useState<string | null>(null);
+  const [pendingRevoke, setPendingRevoke] = useState(false);
+
+  const resend = async (invitation: InvitationItem) => {
+    if (pendingResend) return;
+    setPendingResend(invitation.id);
+    setRowError(null);
+    try {
+      const resp = await requestJson<InvitationCreatedResp>(
+        `/invitations/${encodeURIComponent(invitation.id)}/resend`,
+        { method: "POST", csrfToken },
+      );
+      onResend(resp);
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      const info = consoleActionError(err);
+      setRowError({ invitationId: invitation.id, message: info.message, requestId: info.requestId });
+    } finally {
+      setPendingResend(null);
+    }
+  };
+
+  const confirmRevoke = async () => {
+    if (!revokeTarget || pendingRevoke) return;
+    setPendingRevoke(true);
+    setRowError(null);
+    try {
+      await requestJson(`/invitations/${encodeURIComponent(revokeTarget.id)}`, {
+        method: "DELETE",
+        csrfToken,
+      });
+      showSuccessToast("邀请已撤销");
+      setRevokeTarget(null);
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        setRevokeTarget(null);
+        return;
+      }
+      const info = consoleActionError(err);
+      setRowError({ invitationId: revokeTarget.id, message: info.message, requestId: info.requestId });
+      throw new Error("revoke failed");
+    } finally {
+      setPendingRevoke(false);
+    }
+  };
+
   return (
+    <>
     <TitledCard title={`邀请${invitations.length > 0 ? `（${invitations.length}）` : ""}`}>
       {invitations.length === 0 ? (
         <Card.Content>
@@ -652,7 +761,13 @@ function InvitationsCard({
                       invitation={inv}
                       canManage={canManage}
                       canManageOwner={canManageOwner}
-                      onResend={onResend}
+                      pending={pendingResend === inv.id}
+                      error={rowError?.invitationId === inv.id ? rowError : null}
+                      onResend={() => void resend(inv)}
+                      onRevoke={() => {
+                        setRowError(null);
+                        setRevokeTarget(inv);
+                      }}
                     />
                   ))}
                 </Table.Body>
@@ -662,6 +777,28 @@ function InvitationsCard({
         </Card.Content>
       )}
     </TitledCard>
+    {revokeTarget ? (
+      <AlertDialog
+        isOpen
+        onOpenChange={(open) => {
+          if (!open && !pendingRevoke) setRevokeTarget(null);
+        }}
+        title={`确认撤销对 ${revokeTarget.email} 的邀请？`}
+        confirmLabel="确认撤销"
+        confirmVariant="danger"
+        status="danger"
+        onConfirm={confirmRevoke}
+      >
+        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+          <p>撤销后该邀请链接立即失效，如需再次邀请请重新创建。</p>
+          {pendingRevoke ? <Spinner size="sm" label="提交中" /> : null}
+          {rowError ? (
+            <ConsoleErrorCard message={rowError.message} requestId={rowError.requestId} />
+          ) : null}
+        </div>
+      </AlertDialog>
+    ) : null}
+    </>
   );
 }
 
@@ -669,44 +806,22 @@ function InvitationRow({
   invitation,
   canManage,
   canManageOwner,
+  pending,
+  error,
   onResend,
+  onRevoke,
 }: {
   invitation: InvitationItem;
   canManage: boolean;
   canManageOwner: boolean;
-  onResend: (resp: InvitationCreatedResp) => void;
+  pending: boolean;
+  error: { message: string; requestId: string | null } | null;
+  onResend: () => void;
+  onRevoke: () => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
-  const action = useConsoleAction();
-  const [revokeOpen, setRevokeOpen] = useState(false);
-  const pending = invitation.status === "pending";
+  const isPending = invitation.status === "pending";
   const ownerInvite = invitation.role === "owner";
-  const canAct = canManage && pending && (!ownerInvite || canManageOwner);
-
-  const resend = async () => {
-    await action.run(async () => {
-      const resp = await requestJson<InvitationCreatedResp>(
-        `/invitations/${encodeURIComponent(invitation.id)}/resend`,
-        { method: "POST", csrfToken },
-      );
-      onResend(resp);
-      router.refresh();
-    });
-  };
-
-  const revoke = async () => {
-    const ok = await action.run(async () => {
-      await requestJson(`/invitations/${encodeURIComponent(invitation.id)}`, {
-        method: "DELETE",
-        csrfToken,
-      });
-      showSuccessToast("邀请已撤销");
-      setRevokeOpen(false);
-      router.refresh();
-    });
-    if (!ok) throw new Error("revoke failed");
-  };
+  const canAct = canManage && isPending && (!ownerInvite || canManageOwner);
 
   return (
     <Table.Row id={invitation.id}>
@@ -730,10 +845,10 @@ function InvitationRow({
           <div className="flex flex-wrap items-center justify-end gap-1">
             {canAct ? (
               <>
-                <Button size="sm" variant="tertiary" isDisabled={action.pending} onPress={() => void resend()}>
+                <Button size="sm" variant="tertiary" isDisabled={pending} onPress={onResend}>
                   重发
                 </Button>
-                <Button size="sm" variant="danger-soft" onPress={() => setRevokeOpen(true)}>
+                <Button size="sm" variant="danger-soft" onPress={onRevoke}>
                   撤销
                 </Button>
               </>
@@ -741,30 +856,13 @@ function InvitationRow({
               <span className="text-xs text-muted">—</span>
             )}
           </div>
-          {action.error && !revokeOpen ? (
+          {error ? (
             <div className="mt-2">
-              <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+              <ConsoleErrorCard message={error.message} requestId={error.requestId} />
             </div>
           ) : null}
         </Table.Cell>
       ) : null}
-
-      <AlertDialog
-        isOpen={revokeOpen}
-        onOpenChange={setRevokeOpen}
-        title={`确认撤销对 ${invitation.email} 的邀请？`}
-        confirmLabel="确认撤销"
-        confirmVariant="danger"
-        status="danger"
-        onConfirm={revoke}
-      >
-        <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
-          <p>撤销后该邀请链接立即失效，如需再次邀请请重新创建。</p>
-          {action.error ? (
-            <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
-          ) : null}
-        </div>
-      </AlertDialog>
     </Table.Row>
   );
 }

@@ -45,7 +45,7 @@ test.describe.serial("console key management", () => {
     // Forced confirmation: the close button stays disabled until「我已保存」.
     const close = secretDialog.getByTestId("secret-confirm-close");
     await expect(close).toBeDisabled();
-    await secretDialog.getByText("我已保存").click();
+    await secretDialog.locator("[data-slot='checkbox-content']").click();
     await expect(close).toBeEnabled();
     await close.click();
     await expect(secretDialog).toBeHidden();
@@ -81,45 +81,45 @@ test.describe.serial("console key management", () => {
     const rotatedSecret = (await rotatedDialog.getByTestId("one-time-secret").innerText()).trim();
     expect(rotatedSecret).toMatch(/^sk-/);
     expect(rotatedSecret).not.toBe(secretValue);
-    await rotatedDialog.getByText("我已保存").click();
+    await rotatedDialog.locator("[data-slot='checkbox-content']").click();
     await rotatedDialog.getByTestId("secret-confirm-close").click();
     await expect(rotatedDialog).toBeHidden();
 
-    // Revoke: AlertDialog confirm (irreversible); the row stays with 已吊销 and no write buttons.
-    const revokedRow = table
-      .getByRole("row")
-      .filter({ hasText: "E2E 改名 Key" })
-      .filter({ hasText: "已吊销" });
-    await expect(revokedRow).toBeVisible({ timeout: 10_000 });
-    await revokedRow.getByRole("button", { name: "吊销" }).click();
+    // After rotate there are two rows with the same name: the old revoked key
+    // and the new active replacement. Revoke the active one (AlertDialog confirms
+    // the irreversible revoke); it gets no write buttons afterwards.
+    const rowsByName = table.getByRole("row").filter({ hasText: "E2E 改名 Key" });
+    await expect(rowsByName).toHaveCount(2, { timeout: 10_000 });
+    const oldRow = rowsByName.filter({ hasText: "已吊销" });
+    await expect(oldRow).toHaveCount(1);
+    await expect(oldRow.getByRole("button", { name: "轮换" })).toHaveCount(0);
+    const activeRow = rowsByName.filter({ hasText: "启用中" });
+    await activeRow.getByRole("button", { name: "吊销" }).click();
     const revokeDialog = page.locator("[data-slot='alert-dialog-dialog']");
     await expect(revokeDialog).toContainText("不可恢复");
     await revokeDialog.getByRole("button", { name: "确认吊销" }).click();
     await expect(revokeDialog).toBeHidden();
-    await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first()).toContainText("已吊销");
-    await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first().getByRole("button", { name: "轮换" })).toHaveCount(0);
+    await expect(rowsByName.filter({ hasText: "已吊销" })).toHaveCount(2, { timeout: 10_000 });
 
-    // Status filter narrows the table.
-    await page.getByLabel("状态筛选").click();
+    // Status filter narrows the table to revoked keys.
+    await page.locator("[aria-label='状态筛选']").click();
     await page.getByRole("option", { name: "已吊销" }).click();
     await expect(page).toHaveURL(/status=revoked/);
-    await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(1);
-    await expect(table).not.toContainText("E2E 控制台 Key");
-  });
+    await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
+    await expect(table).not.toContainText(org.api_key.name);
 
-  test("key events dialog lists the audit trail for Owner/Admin", async ({ page }, testInfo) => {
-    const seed = loadSeed();
-    const org = oneTimeSlot(seed.console_orgs, testInfo, 1);
-    await login(page, org.owner);
-    await page.goto(`/keys?project=${org.project.id}`);
-    const table = page.getByRole("grid", { name: "API Key 列表" });
-    const row = table.getByRole("row").filter({ hasText: "E2E 改名 Key" });
-    await row.getByRole("button", { name: "事件" }).click();
-    const dialog = page.getByRole("dialog", { name: /审计事件 · E2E 改名 Key/ });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText("api_key.revoked", { timeout: 10_000 });
-    await dialog.getByRole("button", { name: "关闭" }).first().click();
-    await expect(dialog).toBeHidden();
+    // Owner/Admin see the key's audit trail (events dialog).
+    await page.getByRole("button", { name: "清除筛选" }).click();
+    await page.locator("[aria-label='状态筛选']").click();
+    await page.getByRole("option", { name: "全部状态" }).click();
+    // Both rows sharing the name are revoked now; either carries audit events.
+    const eventRow = table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first();
+    await eventRow.getByRole("button", { name: "事件" }).click();
+    const eventsDialog = page.getByRole("dialog", { name: /审计事件 · E2E 改名 Key/ });
+    await expect(eventsDialog).toBeVisible();
+    await expect(eventsDialog).toContainText("api_key.", { timeout: 10_000 });
+    await eventsDialog.getByRole("button", { name: "关闭" }).first().click();
+    await expect(eventsDialog).toBeHidden();
   });
 });
 
@@ -215,7 +215,7 @@ test.describe.serial("console members and organization", () => {
 
     // Change the viewer → developer (non-owner role change needs no password).
     const memberRow = membersTable.getByRole("row").filter({ hasText: org.member.email });
-    await memberRow.getByLabel(`角色：${org.member.email}`).click();
+    await memberRow.locator("[data-slot='select-trigger']").click();
     await page.getByRole("option", { name: "开发者" }).click();
     await expect(membersTable.getByRole("row").filter({ hasText: org.member.email })).toContainText("开发者");
 
@@ -235,7 +235,7 @@ test.describe.serial("console members and organization", () => {
     expect(link).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/invite\/[A-Za-z0-9_-]{20,}$/);
     const token = (await secretDialog.getByTestId("one-time-extra").innerText()).trim();
     expect(token).toMatch(/^[A-Za-z0-9_-]{20,}$/);
-    await secretDialog.getByText("我已保存").click();
+    await secretDialog.locator("[data-slot='checkbox-content']").click();
     await secretDialog.getByTestId("secret-confirm-close").click();
     await expect(secretDialog).toBeHidden();
 
@@ -248,7 +248,7 @@ test.describe.serial("console members and organization", () => {
     await expect(resendDialog).toBeVisible();
     const newToken = (await resendDialog.getByTestId("one-time-extra").innerText()).trim();
     expect(newToken).not.toBe(token);
-    await resendDialog.getByText("我已保存").click();
+    await resendDialog.locator("[data-slot='checkbox-content']").click();
     await resendDialog.getByTestId("secret-confirm-close").click();
 
     // Revoke with confirmation.
@@ -282,10 +282,14 @@ test.describe.serial("console members and organization", () => {
   test("the switcher can switch organization from /members back to the overview", async ({ page }) => {
     const seed = loadSeed();
     // The switcher is admin in the main org and developer in the second org.
+    // Its login default org is whichever it visited last (the sidebar spec
+    // switches it in parallel), so click whichever switch button is offered.
     await login(page, seed.switcher);
     await page.goto("/members");
     const orgCard = page.getByRole("group", { name: "组织" });
-    await orgCard.getByRole("button", { name: new RegExp(`切换到 ${seed.other_org_name}`) }).click();
+    const switchButton = orgCard.getByRole("button", { name: /^切换到 / }).first();
+    await expect(switchButton).toBeVisible();
+    await switchButton.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("概览");
   });

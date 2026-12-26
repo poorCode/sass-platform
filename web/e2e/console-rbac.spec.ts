@@ -109,7 +109,7 @@ test.describe("admin role", () => {
     await expect(ownerRow.locator("[data-slot='select-trigger']")).toHaveCount(0);
     // Non-owner rows expose a Select without the 所有者 option.
     const viewerRow = membersTable.getByRole("row").filter({ hasText: seed.viewer.email });
-    await viewerRow.getByLabel(`角色：${seed.viewer.email}`).click();
+    await viewerRow.locator("[data-slot='select-trigger']").click();
     await expect(page.getByRole("option", { name: "开发者" })).toBeVisible();
     await expect(page.getByRole("option", { name: "所有者" })).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -127,7 +127,7 @@ test.describe("owner role", () => {
     await page.goto("/members");
     const membersTable = page.getByRole("grid", { name: "成员列表" });
     const viewerRow = membersTable.getByRole("row").filter({ hasText: seed.viewer.email });
-    await viewerRow.getByLabel(`角色：${seed.viewer.email}`).click();
+    await viewerRow.locator("[data-slot='select-trigger']").click();
     await expect(page.getByRole("option", { name: "所有者" })).toBeVisible();
     await page.keyboard.press("Escape");
   });
