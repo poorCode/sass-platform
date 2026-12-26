@@ -3,6 +3,7 @@ import { AppShell } from "@/components/shell/AppShell";
 import { SessionProvider } from "@/components/session/SessionProvider";
 import { displayUserFromSession, normaliseProjectList, type ProjectSummary } from "@/lib/sessionModel";
 import { requireSession, serverApiFetch } from "@/lib/session";
+import { resolveSupportConfig } from "@/lib/support";
 
 /**
  * The `(app)` shell reads the session at request time (cookies → console-api
@@ -35,9 +36,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     orgName: session.current_org.name,
   };
 
+  // 「需要帮助？」 footer entry (observability.md §7.4): SUPPORT_EMAIL /
+  // SUPPORT_LINK come from the Helm web Deployment; hidden when unset.
+  const support = resolveSupportConfig();
+
   return (
     <SessionProvider session={session}>
-      <AppShell user={user} projects={projects}>
+      <AppShell user={user} projects={projects} support={support}>
         {children}
       </AppShell>
     </SessionProvider>

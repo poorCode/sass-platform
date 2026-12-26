@@ -370,6 +370,20 @@ func TestWorkloadRolloutAndResourceInvariants(t *testing.T) {
 			if v, _ := envValue(webC, "OPS_API_URL"); !strings.Contains(v, "ops-api.") || !strings.Contains(v, ":8080") {
 				t.Errorf("web OPS_API_URL = %q, want http://ops-api.<ns>.svc.cluster.local:8080", v)
 			}
+			// Support entry (observability.md §7.4): SUPPORT_EMAIL/SUPPORT_LINK
+			// are consumed by web only (sidebar 「需要帮助？」); console-api does
+			// not read them (no dead env).
+			if v, _ := envValue(webC, "SUPPORT_EMAIL"); v == "" {
+				t.Errorf("web SUPPORT_EMAIL is empty, want the support email value")
+			}
+			if v, _ := envValue(webC, "SUPPORT_LINK"); v == "" {
+				t.Errorf("web SUPPORT_LINK is empty, want the support link value")
+			}
+			for _, name := range []string{"SUPPORT_EMAIL", "SUPPORT_LINK"} {
+				if _, ok := envValue(container(t, find(docs, "Deployment", "console-api")), name); ok {
+					t.Errorf("console-api must not inject unused %s", name)
+				}
+			}
 			// Gateway env wiring.
 			gwC := container(t, find(docs, "Deployment", "gateway"))
 			for _, name := range []string{

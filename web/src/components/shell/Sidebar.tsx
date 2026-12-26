@@ -4,10 +4,11 @@ import type React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Chip, Dropdown, Label, cn } from "@heroui/react";
-import { BuildingIcon, LogOutIcon, SettingsIcon, SwapIcon } from "@/components/icons";
+import { BuildingIcon, InfoIcon, LogOutIcon, SettingsIcon, SwapIcon } from "@/components/icons";
 import { InitialsAvatar, showErrorToast } from "@/components/ui";
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { formatRole } from "@/lib/format";
+import { hasSupportEntry, supportHref, type SupportConfig } from "@/lib/support";
 import {
   isNavItemActive,
   routesInGroup,
@@ -218,6 +219,33 @@ function UserBlock({ user, onNavigate }: { user: UserBlockUser; onNavigate?: () 
 }
 
 /**
+ * 「需要帮助？」 footer entry (observability.md §7.4): a mailto: link with a
+ * pre-filled subject (includes the request id when known) or the configured
+ * support page link. Hidden when neither SUPPORT_EMAIL nor SUPPORT_LINK is set.
+ */
+function SupportRow({ support }: { support?: SupportConfig }) {
+  if (!hasSupportEntry(support)) {
+    return null;
+  }
+  const target = supportHref(support);
+  if (!target) {
+    return null;
+  }
+  return (
+    <a
+      href={target.href}
+      {...(target.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      className={cn(ROW_CLASS, "mt-0.5")}
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center text-muted">
+        <InfoIcon />
+      </span>
+      <span className="truncate">需要帮助？</span>
+    </a>
+  );
+}
+
+/**
  * Sidebar: user block, main navigation group, and the footer group pinned to
  * the bottom. Everything navigational is derived from the Route Config.
  * Shared by the desktop sidebar and the mobile navigation sheet.
@@ -225,9 +253,12 @@ function UserBlock({ user, onNavigate }: { user: UserBlockUser; onNavigate?: () 
 export function Sidebar({
   user,
   onNavigate,
+  support,
 }: {
   user?: UserBlockUser;
   onNavigate?: () => void;
+  /** Support entry config (SUPPORT_EMAIL / SUPPORT_LINK); hidden when unset. */
+  support?: SupportConfig;
 }) {
   const { session, logout } = useSession();
   const pathname = usePathname();
@@ -272,6 +303,7 @@ export function Sidebar({
             onNavigate={onNavigate}
             onAction={onAction}
           />
+          <SupportRow support={support} />
         </div>
       ) : null}
     </div>

@@ -82,7 +82,7 @@
 | `CONSOLE_API_URL` | `web` | values-<env>.yaml | `web` 服务端 `rewrites` 目标（集群内 `http://console-api.<ns>.svc.cluster.local:8080`） |
 | `OPS_API_URL` | `web` | values-<env>.yaml | `web` 的 `/ops/api` 反代目标（集群内 `http://ops-api.<ns>.svc.cluster.local:8080`） |
 | `CANARY_PROJECTS`（Redis Set 名/初始名单） | `gateway` | values-<env>.yaml（初始为空） | 运行时由 `opsctl canary add|remove|list` 修改 Redis Set `canary:projects`；§6.2 |
-| 支持邮箱 / 支持链接 | `web`、`console-api` | values-<env>.yaml | #12 §7.4 |
+| `SUPPORT_EMAIL` / `SUPPORT_LINK` | `web` | values-<env>.yaml | 控制台侧栏「需要帮助？」入口（`mailto:` 预填主题 / 支持链接；#12 §7.4，`web/src/lib/support.ts`） |
 | `RETIRE_NOTICE_DAYS`（模型退役公告天数，默认 30） | `ops-api` | values-<env>.yaml | #19 |
 | 告警路由 webhook（IM 群） | Alertmanager | SOPS → Secret | 默认企业微信/钉钉/飞书通用 webhook；可选邮件 |
 | `PG`/`Redis` 备份位置与凭据 | 基础设施 | SOPS → Secret | §5 |

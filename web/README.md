@@ -73,6 +73,14 @@ host. The allowed host list is the comma-separated `OPS_ALLOWED_HOSTS` env var
 `domains.ops` for staging/prod; when unset (local dev, Vitest, E2E — console
 and ops share `127.0.0.1:3000`) all hosts are allowed.
 
+### Support entry (`SUPPORT_EMAIL` / `SUPPORT_LINK`)
+
+`(app)/layout.tsx` reads `SUPPORT_EMAIL` / `SUPPORT_LINK` (Helm web Deployment;
+`docs/operations/observability.md` §7.4) via `src/lib/support.ts` and passes
+`support` through `AppShell` to the Sidebar footer, which renders 「需要帮助？」
+as a `mailto:` link with a pre-filled subject (or the support page link). The
+entry is hidden when both variables are unset (local dev, Vitest, E2E).
+
 ## E2E (real console-api + ops-api + PostgreSQL + Redis)
 
 `pnpm test:e2e` runs Playwright (desktop 1440×900 + mobile 390×844, Chromium)

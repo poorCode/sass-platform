@@ -48,10 +48,9 @@ spec:
                   key: SESSION_SECRET
             - name: USAGE_EXPORT_DIR
               value: {{ .Values.config.usageExportDir | quote }}
-            - name: SUPPORT_EMAIL
-              value: {{ .Values.config.supportEmail | quote }}
-            - name: SUPPORT_LINK
-              value: {{ .Values.config.supportLink | quote }}
+# SUPPORT_EMAIL / SUPPORT_LINK are consumed by the web frontend only (the
+# sidebar 「需要帮助？」 entry, observability.md §7.4) and are injected into the
+# web Deployment; console-api does not read them.
           {{- include "sass-platform.goProbes" . | nindent 10 }}
           resources:
             {{- toYaml $svc.resources | nindent 12 }}

@@ -6,6 +6,7 @@ import { Sheet, cn } from "@heroui/react";
 import { AppHeader } from "@/components/shell/AppHeader";
 import { Sidebar, type UserBlockUser } from "@/components/shell/Sidebar";
 import type { ProjectSummary } from "@/lib/sessionModel";
+import type { SupportConfig } from "@/lib/support";
 
 export type { UserBlockUser };
 
@@ -20,10 +21,13 @@ export function AppShell({
   children,
   user,
   projects = [],
+  support,
 }: {
   children: ReactNode;
   user?: UserBlockUser;
   projects?: readonly ProjectSummary[];
+  /** Support entry config passed through to the Sidebar footer. */
+  support?: SupportConfig;
 }) {
   const pathname = usePathname();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -56,7 +60,7 @@ export function AppShell({
           sidebarCollapsed && "-translate-x-full",
         )}
       >
-        <Sidebar user={user} />
+        <Sidebar user={user} support={support} />
       </aside>
 
       <Sheet
@@ -70,7 +74,11 @@ export function AppShell({
               aria-label="导航"
               className="h-full w-full rounded-none p-0 shadow-none"
             >
-              <Sidebar user={user} onNavigate={() => setMobileNavOpen(false)} />
+              <Sidebar
+                user={user}
+                support={support}
+                onNavigate={() => setMobileNavOpen(false)}
+              />
             </Sheet.Dialog>
           </Sheet.Content>
         </Sheet.Backdrop>
