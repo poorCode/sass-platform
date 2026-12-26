@@ -174,6 +174,9 @@ func (s *service) startSpoolReplay() {
 			if rep.Replayed > 0 {
 				observeMeteringSignal(metering.Signal{Kind: metering.SignalReplayed, Count: int64(rep.Replayed)})
 			}
+			// The spool gauge is the live file count: refresh it after every
+			// replay pass so it drops back to 0 once files are drained.
+			s.metrics.SetSpoolFiles(metering.CountSpoolFiles(s.cfg.Metering.SpoolDir))
 		}
 		replay()
 		t := time.NewTicker(s.cfg.Metering.ReplayInterval)
@@ -254,10 +257,7 @@ func observeMeteringMetric(m *metrics.Registry, sig metering.Signal) {
 	case metering.SignalXAddFailed:
 		m.AddXADDFailure()
 	case metering.SignalSpooled:
-		// A spool file was written; the gauge is refreshed by the spool
-		// directory count when known.
-		m.SetSpoolFiles(int(sig.Count))
-	case metering.SignalPGDirectFailed:
+		// Count is the live spool file count at the time of the write.
 		m.SetSpoolFiles(int(sig.Count))
 	case metering.SignalDeadLetter:
 		m.SetDeadLetterLength(sig.Count)

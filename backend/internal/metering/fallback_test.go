@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -316,4 +317,55 @@ func TestFallbackEnqueuer_PGFailureRetriesSleepAndSpools(t *testing.T) {
 	cancel()
 	canceled := metering.NewFallbackEnqueuer(metering.FallbackConfig{DB: db, Retries: 2, SpoolDir: spool})
 	_ = canceled.Enqueue(ctx, testEvent(time.Now().UTC(), "req_cancel", 1))
+}
+
+// Review A5: SignalSpooled carries the live spool file count so the gateway's
+// metering_spool_files gauge reflects reality (observability.md §3.3/§4).
+func TestFallbackEnqueuer_SpooledSignalCountsSpoolFiles(t *testing.T) {
+	spool := t.TempDir()
+	var mu sync.Mutex
+	var counts []int64
+	enq := metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  failEnqueuer{err: errors.New("redis down")},
+		SpoolDir: spool,
+		Retries:  1,
+		Observer: metering.ObserverFunc(func(s metering.Signal) {
+			if s.Kind == metering.SignalSpooled {
+				mu.Lock()
+				counts = append(counts, s.Count)
+				mu.Unlock()
+			}
+		}),
+		Sleep: func(context.Context, time.Duration) error { return nil },
+	})
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for i := 0; i < 3; i++ {
+		if err := enq.Enqueue(context.Background(), testEvent(at, fmt.Sprintf("req_spool_%d", i), 5)); err != nil {
+			t.Fatalf("Enqueue %d: %v", i, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(counts) != 3 || counts[0] != 1 || counts[1] != 2 || counts[2] != 3 {
+		t.Fatalf("SignalSpooled counts = %v, want [1 2 3]", counts)
+	}
+	if got := metering.CountSpoolFiles(spool); got != 3 {
+		t.Fatalf("CountSpoolFiles = %d, want 3", got)
+	}
+	// Hidden temp files and non-JSON files are not counted.
+	if err := os.WriteFile(filepath.Join(spool, ".partial.tmp"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spool, "notes.txt"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := metering.CountSpoolFiles(spool); got != 3 {
+		t.Fatalf("CountSpoolFiles = %d after non-spool files, want 3", got)
+	}
+	if got := metering.CountSpoolFiles(filepath.Join(spool, "missing")); got != 0 {
+		t.Fatalf("CountSpoolFiles(missing) = %d, want 0", got)
+	}
+	if got := metering.CountSpoolFiles(""); got != 0 {
+		t.Fatalf("CountSpoolFiles(empty) = %d, want 0", got)
+	}
 }

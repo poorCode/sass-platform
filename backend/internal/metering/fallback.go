@@ -132,7 +132,7 @@ func (e *FallbackEnqueuer) Enqueue(ctx context.Context, ev Event) error {
 			logc.Field("request_id", ev.CallRecord.RequestID), logc.Field("error", err))
 		return fmt.Errorf("metering: spool event %s: %w", ev.CallRecord.RequestID, err)
 	}
-	e.observe(Signal{Kind: SignalSpooled, RequestID: ev.CallRecord.RequestID})
+	e.observe(Signal{Kind: SignalSpooled, RequestID: ev.CallRecord.RequestID, Count: int64(CountSpoolFiles(e.cfg.SpoolDir))})
 	return nil
 }
 
@@ -168,6 +168,27 @@ func (s *spooler) write(ev Event) error {
 		return err
 	}
 	return nil
+}
+
+// CountSpoolFiles returns the number of spool files awaiting replay in dir
+// (the same filter Replay uses: non-hidden *.json files). A missing or
+// unreadable directory counts as zero. The gateway uses it for the
+// metering_spool_files gauge (observability.md §3.3/§4).
+func CountSpoolFiles(dir string) int {
+	if dir == "" {
+		return 0
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") && !strings.HasPrefix(e.Name(), ".") {
+			n++
+		}
+	}
+	return n
 }
 
 func randomHex(n int) string {

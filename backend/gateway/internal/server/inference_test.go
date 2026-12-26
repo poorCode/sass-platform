@@ -15,8 +15,10 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/testutil/fakerouter"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -614,6 +616,17 @@ func TestHTTP_MeteringFallbackSpoolThenReplayTask(t *testing.T) {
 	if err != nil || len(entries) == 0 {
 		t.Fatalf("expected a spooled file, got %v (%v)", entries, err)
 	}
+	// Review A5: the metering_spool_files gauge reflects the spooled file.
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if testutil.ToFloat64(metrics.Default().MeteringSpoolFiles) > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("metering_spool_files gauge = %v after spooling, want > 0", testutil.ToFloat64(metrics.Default().MeteringSpoolFiles))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Restore the partition; the replay task picks the file up and removes it.
 	if _, err := e.db.Exec(fmt.Sprintf(`CREATE TABLE %s PARTITION OF usage_events FOR VALUES FROM ('%s') TO ('%s')`,
 		part, time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"),
@@ -644,6 +657,14 @@ func TestHTTP_MeteringFallbackSpoolThenReplayTask(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(spool); len(entries) != 0 {
 		t.Fatalf("spool not drained after replay: %v", entries)
+	}
+	// Review A5: after the replay pass drains the spool the gauge returns to 0.
+	deadline = time.Now().Add(2 * time.Second)
+	for testutil.ToFloat64(metrics.Default().MeteringSpoolFiles) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("metering_spool_files gauge = %v after replay, want 0", testutil.ToFloat64(metrics.Default().MeteringSpoolFiles))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
