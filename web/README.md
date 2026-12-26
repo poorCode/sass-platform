@@ -40,7 +40,11 @@ removed (IMP-01 / T-WEB-07).
   silent on failure.
 - **New UI primitives** in `src/components/ui`: `Modal`, `AlertDialog`, `Toast`,
   `Tooltip`, `Pagination`, `EmptyState`, `Skeleton`, `Spinner`, `CopyButton`,
-  `CodeBlock`, `FormField`.
+  `CodeBlock`, `FormField`, `RowActionButtons` (icon-only row actions with
+  Tooltip), `SearchCapsule` (debounced/Enter HeroUI `SearchField`), `FilterCapsule`
+  (HeroUI `Dropdown` single-select menu), `TimeRangeCapsule` (presets + custom
+  range), `DateRangeField` (HeroUI `DateRangePicker`), `ClearFiltersButton`
+  (docs/architecture/console-ia.md §7「列表交互约定」).
 
 ## Commands
 

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectCapsuleOption } from "./helpers";
 
 /**
  * T-WEB-04 (read-only pages): overview KPIs + usage curve + recent anomalies
@@ -134,8 +134,10 @@ test.describe("usage page", () => {
     // Granularity hour writes ?granularity=hour and shows hour buckets.
     await page.getByRole("tab", { name: "近 7 天" }).click();
     await expect(page).not.toHaveURL(/range=30d/);
-    await page.locator("[aria-label='粒度']").click();
-    await page.getByRole("menuitemradio", { name: "小时" }).click();
+    await selectCapsuleOption(
+      page.locator("[aria-label='粒度']"),
+      page.getByRole("menuitemradio", { name: "小时" }),
+    );
     await expect(page).toHaveURL(/granularity=hour/);
 
     // Custom range applies from/to.
@@ -146,8 +148,10 @@ test.describe("usage page", () => {
 
     // Key filter writes ?key=.
     await page.getByRole("tab", { name: "近 7 天" }).click();
-    await page.locator("[aria-label='Key 筛选']").click();
-    await page.getByRole("menuitemradio", { name: "E2E 主 Key" }).click();
+    await selectCapsuleOption(
+      page.locator("[aria-label='Key 筛选']"),
+      page.getByRole("menuitemradio", { name: "E2E 主 Key" }),
+    );
     await expect(page).toHaveURL(/key=/);
   });
 
@@ -186,9 +190,18 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.estimated_request_id);
     await expect(table).toContainText(seed.error_detail_request_id);
 
+    // Search capsule commits on its own 300ms after typing stops (no button).
+    await page.getByRole("searchbox", { name: "error_code", exact: true }).fill("upstream_error");
+    await expect(page).toHaveURL(/error_code=upstream_error/);
+    await expect(page).not.toHaveURL(/request_id_filter/);
+    await page.getByRole("button", { name: "清除筛选" }).first().click();
+    await expect(page).not.toHaveURL(/error_code/);
+
     // Status filter capsule writes ?status=4xx and narrows to the 400 call.
-    await page.locator("[aria-label='状态码类']").click();
-    await page.getByRole("menuitemradio", { name: "4xx 客户端错误" }).click();
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态码类']"),
+      page.getByRole("menuitemradio", { name: "4xx 客户端错误" }),
+    );
     await expect(page).toHaveURL(/status=4xx/);
     await expect(table).toContainText(seed.error_detail_request_id);
     await expect(table).not.toContainText(seed.detail_request_id);

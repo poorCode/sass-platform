@@ -171,6 +171,33 @@ export function KeysManager({
 
       {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
 
+      {project ? (
+        <div
+          role="search"
+          aria-label="搜索 API Key"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <SearchCapsule
+            label="搜索 Key 名称或后缀"
+            placeholder="输入名称或 sk-… 后四位"
+            value={initialQ}
+            onCommit={(next) => navigate({ q: next, cursor: "" }, { replace: true })}
+            inputClassName="w-[240px] max-w-full"
+          />
+          <FilterCapsule
+            name="状态"
+            ariaLabel="状态筛选"
+            value={initialStatus}
+            allLabel="全部状态"
+            options={STATUS_FILTERS}
+            onChange={(next) => navigate({ status: next, cursor: "" })}
+          />
+          {initialQ || initialStatus ? (
+            <ClearFiltersButton onClear={clearFilters} />
+          ) : null}
+        </div>
+      ) : null}
+
       <TitledCard
         title={`API Key${filtered.length > 0 ? `（${filtered.length}）` : ""}`}
         headerAction={
@@ -182,33 +209,6 @@ export function KeysManager({
         }
       >
         <Card.Content className="flex flex-col gap-3">
-          {project ? (
-            <div
-              role="search"
-              aria-label="搜索 API Key"
-              className="flex flex-wrap items-center gap-2"
-            >
-              <SearchCapsule
-                label="搜索 Key 名称或后缀"
-                placeholder="输入名称或 sk-… 后四位"
-                value={initialQ}
-                onCommit={(next) => navigate({ q: next, cursor: "" }, { replace: true })}
-                inputClassName="w-[240px] max-w-full"
-              />
-              <FilterCapsule
-                name="状态"
-                ariaLabel="状态筛选"
-                value={initialStatus}
-                allLabel="全部状态"
-                options={STATUS_FILTERS}
-                onChange={(next) => navigate({ status: next, cursor: "" })}
-              />
-              {initialQ || initialStatus ? (
-                <ClearFiltersButton onClear={clearFilters} />
-              ) : null}
-            </div>
-          ) : null}
-
           {!project ? (
             <EmptyState
               title="还没有可用的项目"

@@ -32,10 +32,7 @@ export type SearchCapsuleProps = {
   error?: string | null;
   /** Accessible name of the clear button (default "清除搜索"). */
   clearLabel?: string;
-  className?: string;
   inputClassName?: string;
-  /** Set false to keep leading/trailing whitespace (default trims). */
-  trim?: boolean;
 };
 
 /**
@@ -53,9 +50,7 @@ export function SearchCapsule({
   onClear,
   error,
   clearLabel = "清除搜索",
-  className,
   inputClassName,
-  trim = true,
 }: SearchCapsuleProps) {
   const [text, setText] = useState(value);
   const [committed, setCommitted] = useState(value);
@@ -87,11 +82,9 @@ export function SearchCapsule({
     };
   }, []);
 
-  const normalize = (raw: string) => (trim ? raw.trim() : raw);
-
   const commit = (raw: string) => {
     debouncer.current?.cancel();
-    const next = normalize(raw);
+    const next = raw.trim();
     if (next === committed) return;
     setCommitted(next);
     onCommit(next);
@@ -99,7 +92,7 @@ export function SearchCapsule({
 
   const submit = () => {
     debouncer.current?.cancel();
-    const next = normalize(text);
+    const next = text.trim();
     if (mode === "enter") {
       // Exact lookups validate on every Enter, even with an unchanged value.
       setCommitted(next);
@@ -132,7 +125,6 @@ export function SearchCapsule({
       onSubmit={submit}
       onClear={clear}
       isInvalid={Boolean(error)}
-      className={className}
     >
       <Label className="sr-only">{label}</Label>
       <SearchField.Group>

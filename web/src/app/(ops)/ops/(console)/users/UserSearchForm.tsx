@@ -24,20 +24,20 @@ export function UserSearchForm({ email }: { email: string }) {
       return;
     }
     setError(null);
-    router.push(`/ops/users?email=${encodeURIComponent(value)}`);
+    router.replace(`/ops/users?email=${encodeURIComponent(value)}`);
   };
 
   return (
     <div role="search" aria-label="搜索用户" className="flex flex-wrap items-center gap-2">
       <SearchCapsule
         label="邮箱（精确匹配）"
-        placeholder="输入完整邮箱，回车搜索…"
+        placeholder="user@example.com"
         value={email}
         mode="enter"
         onCommit={onSubmit}
         onClear={() => {
           setError(null);
-          router.push("/ops/users");
+          router.replace("/ops/users");
         }}
         error={error}
         inputClassName="w-[320px] max-w-full"

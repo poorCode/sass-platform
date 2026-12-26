@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { loadSeed, loginAsOpsAdmin, oneTimeSlot } from "./helpers";
+import { loadSeed, loginAsOpsAdmin, oneTimeSlot, selectCapsuleOption } from "./helpers";
 
 /** The form's inline Alert (excludes Next.js's route announcer role="alert"). */
 function opsAlert(page: Page) {
@@ -107,12 +107,30 @@ test.describe.serial("ops models", () => {
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByText("输入 $1.00 / 输出 $2.00 / 1M tokens")).toBeVisible();
 
-    // Search capsule writes ?q= into the URL on Enter and the server re-fetches.
+    // Search capsule commits on its own 300ms after typing stops (no button).
     await page.getByLabel("搜索 model_name").fill("claude");
-    await page.getByLabel("搜索 model_name").press("Enter");
     await expect(page).toHaveURL(/\/ops\/models\?q=claude$/);
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByRole("link", { name: "gpt-x" })).toHaveCount(0);
+    // Enter commits immediately.
+    await page.getByLabel("搜索 model_name").press("Enter");
+    await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
+    await expect(table.getByRole("link", { name: "gpt-x" })).toHaveCount(0);
+
+    // Status filter capsule writes ?status= and narrows the list.
+    await page.getByLabel("搜索 model_name").fill("");
+    await page.getByLabel("搜索 model_name").press("Enter");
+    await expect(page).toHaveURL(/\/ops\/models$/);
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("menuitemradio", { name: "已弃用" }),
+    );
+    await expect(page).toHaveURL(/status=deprecated/);
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("menuitemradio", { name: "全部状态" }),
+    );
+    await expect(page).toHaveURL(/\/ops\/models$/);
 
     // Status filter via the URL: no retired models -> empty state.
     await page.goto("/ops/models?status=retired&q=no-such-model");

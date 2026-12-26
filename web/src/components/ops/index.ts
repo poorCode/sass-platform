@@ -5,6 +5,7 @@ export { OpsErrorAlert } from "./OpsErrorAlert";
 export { OpsStatusChip } from "./OpsStatusChip";
 export { OpsNavButton } from "./OpsNavButton";
 export { ModalitiesField } from "./ModalitiesField";
+export { OpsFilterRow, type OpsFilterRowProps } from "./OpsFilterRow";
 export { OpsListSkeleton } from "./OpsListSkeleton";
 export { useOpsAction, type OpsActionError } from "./useOpsAction";
 export { OneTimeSecret } from "./OneTimeSecret";

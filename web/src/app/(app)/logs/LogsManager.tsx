@@ -101,7 +101,9 @@ export function LogsManager({
 
   // URL query params: the list filter is `request_id_filter` (so `request_id`
   // is reserved for the detail drawer deep link). The API receives `request_id`.
-  // `range` carries the preset (24h/7d/30d) or `custom` with UTC from/to.
+  // `range` carries the preset (24h/7d/30d) or `custom` with UTC from/to; a
+  // preset is expressed by `range` alone (the page computes from/to per
+  // request), so `from`/`to` are written only for a custom range.
   const buildUrlQuery = (updates: {
     key?: string;
     model?: string;
@@ -114,21 +116,24 @@ export function LogsManager({
     sort?: string;
     cursor?: string;
     request_id?: string;
-  }) =>
-    buildQueryString({
+  }) => {
+    const nextRange = updates.range ?? range;
+    const isCustom = nextRange === "custom";
+    return buildQueryString({
       project: project?.id,
       key: updates.key ?? keyFilter,
       model: updates.model ?? modelFilter,
       status: updates.status ?? status,
       error_code: updates.error_code ?? errorCode,
       request_id_filter: updates.request_id_filter ?? requestIdFilter,
-      range: updates.range ?? range,
-      from: updates.from ?? from,
-      to: updates.to ?? to,
+      range: nextRange,
+      from: isCustom ? (updates.from ?? from) : "",
+      to: isCustom ? (updates.to ?? to) : "",
       sort: updates.sort ?? sort,
       cursor: updates.cursor ?? "",
       request_id: updates.request_id ?? "",
     });
+  };
 
   const navigate = (updates: Parameters<typeof buildUrlQuery>[0], opts: { replace?: boolean } = {}) => {
     const query = buildUrlQuery(updates);
@@ -142,7 +147,7 @@ export function LogsManager({
 
   const applyPreset = (next: string) => {
     // Presets write only `range`; the server computes from/to per request.
-    navigate({ range: next, from: "", to: "", cursor: "" });
+    navigate({ range: next, cursor: "" });
   };
 
   const applyCustom = (next: { from: string; to: string }): string | null => {
@@ -168,9 +173,9 @@ export function LogsManager({
 
   // The default 24h preset without filters is not a "filter"; range custom or
   // a non-default preset is.
-  const keyFilters = Boolean(keyFilter || modelFilter || status || errorCode || requestIdFilter || sort);
+  const otherFilters = Boolean(keyFilter || modelFilter || status || errorCode || requestIdFilter || sort);
   const rangeFilter = range !== "24h";
-  const hasFilters = keyFilters || rangeFilter;
+  const hasFilters = otherFilters || rangeFilter;
   const detailOpen = detailRequestId !== "" && detail !== null;
 
   return (
@@ -189,7 +194,7 @@ export function LogsManager({
       >
         <SearchCapsule
           label="error_code"
-          placeholder="搜索 error_code…"
+          placeholder="如 rate_limit_exceeded"
           value={errorCode}
           onCommit={(next) => navigate({ error_code: next, cursor: "" }, { replace: true })}
           inputClassName="w-[200px] max-w-full"

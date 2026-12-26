@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { Card, Table } from "@heroui/react";
+import NextLink from "next/link";
+import { Card, Link, Table } from "@heroui/react";
 import { EmptyState, Tooltip } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import { PencilIcon } from "@/components/icons";
@@ -90,7 +90,7 @@ export function OrgProjectsCard({
                               <Link
                                 href={`${baseHref}?project=${encodeURIComponent(project.id)}#quota-form`}
                                 aria-label="编辑配额"
-                                className="inline-flex size-8 items-center justify-center rounded-full bg-default text-foreground outline-none transition-colors hover:bg-default-hover focus-visible:ring-2 focus-visible:ring-focus"
+                                className="size-8 min-w-8 items-center justify-center rounded-full bg-default text-foreground no-underline outline-none transition-colors hover:bg-default-hover hover:no-underline focus-visible:ring-2 focus-visible:ring-focus"
                               >
                                 <PencilIcon className="size-4" />
                               </Link>
@@ -107,12 +107,12 @@ export function OrgProjectsCard({
         )}
         {nextCursor ? (
           <Card.Footer className="flex justify-end">
-            <Link
+            <NextLink
               href={`${baseHref}?cursor=${encodeURIComponent(nextCursor)}`}
               className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
             >
               下一页
-            </Link>
+            </NextLink>
           </Card.Footer>
         ) : null}
       </Card>

@@ -127,7 +127,7 @@
 - `routes.tsx`：换成本平台 8 条路由
 
 ### 新增（基于 `@heroui/react` 3.2.9 已装原语，封装到 `web/src/components/ui/`）
-- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`Pagination` / Load more、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）
+- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`Pagination` / Load more、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`ClearFiltersButton`（清除筛选）
 - 数据层：`lib/session.ts`（服务端取 session/redirect）、`lib/api.ts`（同源 fetch 封装 + 错误 envelope 解析 + request_id）、`SessionProvider`（client context 提供 CSRF token）
 - 认证页：`/login`、`/invite/[token]` 与 `(auth)` layout
 
@@ -148,7 +148,7 @@
 - **操作列**：所有列表的操作列使用图标按钮（32px 圆形，`Button isIconOnly` + `Tooltip`）；危险动作（吊销、删除、撤销邀请、移除成员）用 `danger-soft` 并排在最右，其余用 `tertiary`；`aria-label` 为中文动作名（与 Tooltip 一致）；「操作」表头保留。无权限时的「当前账号 / 只读」提示与成员角色 Select 保持文字形态；无操作列的列表不新增操作列。
 - **筛选行**：列表筛选行不包卡片，直接位于表格上方，由「搜索胶囊」（HeroUI `SearchField`，左侧放大镜、右侧清除 ×）与「筛选胶囊」（HeroUI `Dropdown` 单选菜单，图标 + 名称；已筛选时显示「名称：当前值」并以强调色文字高亮，菜单首项为「全部…」）组成；存在筛选时行尾显示「清除筛选」按钮。非时间筛选统一用漏斗图标，时间范围用日历图标；`aria-label` 沿用各筛选原有名称。
 - **搜索触发**：文本搜索防抖 300ms 后写入 URL（`router.replace`），Enter 与清空立即生效，中文输入法组合输入期间不触发；需要完整值的精确查找（如 `/ops/users` 邮箱、`request_id`）按 Enter 提交。筛选胶囊与时间范围选择用 `router.push`（可后退回上一筛选状态）。
-- **时间范围**：`/logs` 与 `/usage` 均用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 保留时间范围 `Tabs` 作为主切换。
+- **时间范围**：`/logs` 用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），`/usage` 用 `range=24h|7d|30d|90d|custom`（`custom` 携带 UTC `from`/`to`）；自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 保留时间范围 `Tabs` 作为主切换。
 - **组件优先**：以上组件优先使用已安装的 `@heroui/react` 3.2.9（`SearchField`、`Dropdown`、`Popover`/`DateRangePicker`、`Tabs`、`Button`、`Tooltip`），图标沿用 `web/src/components/icons.tsx` 自有描边图标集。
 
 ## 8. 响应式、本地化与主题

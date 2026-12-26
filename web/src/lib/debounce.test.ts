@@ -21,21 +21,12 @@ describe("createDebouncer", () => {
     expect(commits).toEqual(["ab"]);
   });
 
-  it("flush commits the pending value immediately and cancel drops it", () => {
+  it("cancel drops a pending value without committing", () => {
     const debouncer = createDebouncer<string>(300);
     const commits: string[] = [];
     debouncer.schedule("x", (v) => commits.push(v));
-    debouncer.flush();
-    expect(commits).toEqual(["x"]);
-    vi.advanceTimersByTime(400);
-    expect(commits).toEqual(["x"]);
-
-    debouncer.schedule("y", (v) => commits.push(v));
     debouncer.cancel();
     vi.advanceTimersByTime(400);
-    expect(commits).toEqual(["x"]);
-    // flush with nothing pending is a no-op.
-    debouncer.flush();
-    expect(commits).toEqual(["x"]);
+    expect(commits).toEqual([]);
   });
 });

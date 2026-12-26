@@ -5,7 +5,9 @@
  * minute granularity, 24-hour clock, hidden time zone).
  */
 import {
+  getLocalTimeZone,
   parseAbsoluteToLocal,
+  type DateValue,
   type ZonedDateTime,
 } from "@internationalized/date";
 
@@ -31,16 +33,14 @@ function safeParse(iso: string): ZonedDateTime | null {
   }
 }
 
-/** Formats a picker date/time as an RFC 3339 UTC string (seconds precision). */
-export function pickerValueToIso(value: ZonedDateTime | null | undefined): string {
+/**
+ * Formats a picker date/time as an RFC 3339 UTC string (seconds precision).
+ * ZonedDateTime (the picker's minute-granularity values) converts without a
+ * zone argument; plain dates fall back to the local zone.
+ */
+export function pickerValueToIso(value: DateValue | null | undefined): string {
   if (!value) return "";
-  const date = value.toDate();
+  const date = "timeZone" in value ? value.toDate() : value.toDate(getLocalTimeZone());
   if (Number.isNaN(date.getTime())) return "";
   return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-/** Converts a picker range to UTC `{from, to}`; empty strings when incomplete. */
-export function pickerRangeToIso(range: PickerRange): { from: string; to: string } {
-  if (!range) return { from: "", to: "" };
-  return { from: pickerValueToIso(range.start), to: pickerValueToIso(range.end) };
 }

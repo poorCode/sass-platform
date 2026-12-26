@@ -25,7 +25,6 @@ import {
   rankUsageByModel,
   resolveExportStatus,
   usageExportExpiresNote,
-  usageRangeToFromTo,
   usageTotals,
   buildUsageSeries,
   validateDateRange,
@@ -122,22 +121,21 @@ export function UsageManager({
     to?: string;
   }) => {
     const nextRange = updates.range ?? range;
-    let nextFrom = updates.from ?? "";
-    let nextTo = updates.to ?? "";
     const queryRange: string = nextRange;
-    if (nextRange !== "custom") {
-      const bounds = usageRangeToFromTo(nextRange as Exclude<UsageRange, "custom">, new Date());
-      nextFrom = bounds.from;
-      nextTo = bounds.to;
-    }
+    // A custom range keeps its current UTC bounds unless new ones are passed;
+    // presets are expressed by `range` alone (the page computes the bounds).
+    const keptFrom = customFrom || from;
+    const keptTo = customTo || to;
+    const nextFrom = nextRange === "custom" ? (updates.from ?? keptFrom) : "";
+    const nextTo = nextRange === "custom" ? (updates.to ?? keptTo) : "";
     const next = buildQueryString({
       project: project?.id ?? "",
       range: queryRange === "7d" ? "" : queryRange,
       granularity: (updates.granularity ?? granularity) === "day" ? "" : (updates.granularity ?? granularity),
       key: updates.key ?? keyFilter,
       model: updates.model ?? modelFilter,
-      from: nextRange === "custom" ? nextFrom : "",
-      to: nextRange === "custom" ? nextTo : "",
+      from: nextFrom,
+      to: nextTo,
     });
     router.push(next ? `/usage?${next}` : "/usage");
   };

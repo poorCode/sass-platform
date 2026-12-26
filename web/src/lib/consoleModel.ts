@@ -244,6 +244,17 @@ function isRfc3339Utc(value: string): boolean {
   return !Number.isNaN(new Date(value).getTime());
 }
 
+/** Validates custom UTC bounds (`from < to`); null when missing or invalid. */
+function customBounds(
+  from: string | null | undefined,
+  to: string | null | undefined,
+): { from: string; to: string } | null {
+  if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
+    return { from, to };
+  }
+  return null;
+}
+
 /**
  * Resolves the `?range=` URL value into the effective range. Unknown values
  * fall back to the default 7d; `custom` requires valid UTC `from`/`to` bounds
@@ -255,10 +266,8 @@ export function parseUsageRange(
   to: string | null | undefined,
 ): ParsedUsageRange {
   if (range === "custom") {
-    if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
-      return { range: "custom", from, to };
-    }
-    return { range: "7d" };
+    const bounds = customBounds(from, to);
+    return bounds ? { range: "custom", ...bounds } : { range: "7d" };
   }
   if (range === "24h" || range === "30d" || range === "90d" || range === "7d") {
     return { range };
@@ -292,18 +301,14 @@ export function parseLogsRange(
   to: string | null | undefined,
 ): ParsedLogsRange {
   if (range === "custom") {
-    if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
-      return { range: "custom", from, to };
-    }
-    return { range: "24h" };
+    const bounds = customBounds(from, to);
+    return bounds ? { range: "custom", ...bounds } : { range: "24h" };
   }
   if (range === "24h" || range === "7d" || range === "30d") {
     return { range };
   }
-  if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
-    return { range: "custom", from, to };
-  }
-  return { range: "24h" };
+  const bounds = customBounds(from, to);
+  return bounds ? { range: "custom", ...bounds } : { range: "24h" };
 }
 
 /** Effective RFC 3339 UTC bounds for a parsed /logs range. */

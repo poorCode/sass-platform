@@ -1,16 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { Button, Popover } from "@heroui/react";
+import { Button, Popover, ToggleButton, ToggleButtonGroup } from "@heroui/react";
 import { capsuleLabel } from "@/lib/consoleModel";
 import { CalendarIcon } from "@/components/icons";
+import { capsuleTriggerClassName } from "./FilterCapsule";
 import { DateRangeField } from "./DateRangeField";
 
 export type TimeRangePreset = { value: string; label: string };
 
 export type TimeRangeCapsuleProps = {
-  /** Filter name shown in the capsule (default "时间范围"). */
-  name?: string;
   /** Accessible name of the trigger button. */
   ariaLabel: string;
   /** Preset ranges shown at the top of the popover. */
@@ -28,12 +27,12 @@ export type TimeRangeCapsuleProps = {
 
 /**
  * Time range filter capsule (docs/architecture/console-ia.md §7
- * 「列表交互约定」): calendar + name / "时间范围：近 7 天" or "时间范围：自定义".
- * The popover holds the preset list (applied immediately) and the HeroUI
- * `DateRangePicker` for a custom UTC range with an「应用」button.
+ * 「列表交互约定」): calendar + name when the default preset is active, or
+ * "时间范围：近 7 天" / "时间范围：自定义" in accent text otherwise. The
+ * popover holds the preset `ToggleButtonGroup` (applied immediately) and the
+ * HeroUI `DateRangePicker` for a custom UTC range with an「应用」button.
  */
 export function TimeRangeCapsule({
-  name = "时间范围",
   ariaLabel,
   presets,
   range,
@@ -49,8 +48,11 @@ export function TimeRangeCapsule({
 
   const isCustom = range === "custom";
   const preset = presets.find((p) => p.value === range);
-  const text = capsuleLabel(name, isCustom ? "自定义" : (preset?.label ?? ""));
-  const active = isCustom || !preset || range !== presets[0]?.value;
+  // The first preset (24h) is the default view, not a filter.
+  const active = isCustom || range !== presets[0]?.value;
+  const text = active
+    ? capsuleLabel("时间范围", isCustom ? "自定义" : (preset?.label ?? ""))
+    : "时间范围";
 
   const onOpenChange = (next: boolean) => {
     if (next) {
@@ -68,40 +70,31 @@ export function TimeRangeCapsule({
         aria-label={ariaLabel}
         variant="tertiary"
         size="sm"
-        className={
-          active
-            ? "h-9 rounded-full bg-default px-3 text-accent [&>svg]:size-4"
-            : "h-9 rounded-full bg-default px-3 text-foreground [&>svg]:size-4"
-        }
+        className={capsuleTriggerClassName(active)}
       >
         <CalendarIcon className="size-4 text-accent" />
         <span className="text-sm font-medium">{text}</span>
       </Button>
       <Popover.Content placement="bottom start" className="w-[360px] max-w-[92vw]">
         <Popover.Dialog aria-label={ariaLabel} className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="快捷时间范围">
-            {presets.map((option) => {
-              const selected = range === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => {
-                    onPreset(option.value);
-                    setOpen(false);
-                  }}
-                  className={
-                    selected
-                      ? "h-8 rounded-full bg-default px-3 text-sm font-medium text-accent"
-                      : "h-8 rounded-full px-3 text-sm font-medium text-foreground hover:bg-default"
-                  }
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+          <ToggleButtonGroup
+            isDetached
+            selectionMode="single"
+            aria-label="快捷时间范围"
+            selectedKeys={preset ? [preset.value] : []}
+            onSelectionChange={(keys) => {
+              const next = Array.from(keys)[0];
+              if (next === undefined) return;
+              onPreset(String(next));
+              setOpen(false);
+            }}
+          >
+            {presets.map((option) => (
+              <ToggleButton key={option.value} id={option.value} size="sm">
+                {option.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
           <div className="flex flex-col gap-2 border-t border-separator pt-3">
             <span className="text-xs font-medium text-muted">自定义时间范围</span>
             <DateRangeField

@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { loadSeed, login, oneTimeSlot, selectOption } from "./helpers";
+import { loadSeed, login, oneTimeSlot, selectCapsuleOption, selectOption } from "./helpers";
 
 /**
  * T-WEB-04 (write interactions): isolated per-(viewport, retry) console
@@ -94,6 +94,9 @@ test.describe.serial("console key management", () => {
     await expect(oldRow).toHaveCount(1);
     await expect(oldRow.getByRole("button", { name: "轮换" })).toHaveCount(0);
     const activeRow = rowsByName.filter({ hasText: "启用中" });
+    // Row action icon buttons carry a tooltip with the action name.
+    await activeRow.getByRole("button", { name: "事件" }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("事件");
     await activeRow.getByRole("button", { name: "吊销" }).click();
     const revokeDialog = page.locator("[data-slot='alert-dialog-dialog']");
     await expect(revokeDialog).toContainText("不可恢复");
@@ -102,8 +105,10 @@ test.describe.serial("console key management", () => {
     await expect(rowsByName.filter({ hasText: "已吊销" })).toHaveCount(2, { timeout: 10_000 });
 
     // Status filter capsule narrows the table to revoked keys.
-    await page.locator("[aria-label='状态筛选']").click();
-    await page.getByRole("menuitemradio", { name: "已吊销" }).click();
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("menuitemradio", { name: "已吊销" }),
+    );
     await expect(page).toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
     await expect(table).not.toContainText(org.api_key.name);

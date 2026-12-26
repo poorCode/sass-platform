@@ -2,7 +2,7 @@
 
 import { DateField, DateRangePicker, Label, RangeCalendar } from "@heroui/react";
 import type { DateValue } from "@heroui/react";
-import { isoToPickerRange } from "@/lib/dateRange";
+import { isoToPickerRange, pickerValueToIso } from "@/lib/dateRange";
 
 export type DateRangeFieldProps = {
   /** Accessible name of the start field (default "开始时间"). */
@@ -18,7 +18,6 @@ export type DateRangeFieldProps = {
   onChange: (range: { from: string; to: string }) => void;
   /** Optional validation message shown under the group. */
   error?: string | null;
-  className?: string;
 };
 
 /**
@@ -36,22 +35,16 @@ export function DateRangeField({
   to,
   onChange,
   error,
-  className,
 }: DateRangeFieldProps) {
   const value = isoToPickerRange(from, to);
 
   const handleChange = (next: { start: DateValue; end: DateValue } | null) => {
     if (!next) return;
-    // Both ends are ZonedDateTime (granularity="minute") in the browser zone.
-    const start = next.start as DateValue & { toDate: () => Date };
-    const end = next.end as DateValue & { toDate: () => Date };
-    const fromIso = start.toDate().toISOString().replace(/\.\d{3}Z$/, "Z");
-    const toIso = end.toDate().toISOString().replace(/\.\d{3}Z$/, "Z");
-    onChange({ from: fromIso, to: toIso });
+    onChange({ from: pickerValueToIso(next.start), to: pickerValueToIso(next.end) });
   };
 
   return (
-    <div className={className} data-slot="date-range-field">
+    <div data-slot="date-range-field">
       <DateRangePicker
         value={value}
         onChange={handleChange}

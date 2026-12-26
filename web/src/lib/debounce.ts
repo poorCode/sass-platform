@@ -9,8 +9,6 @@ export type Debouncer<T> = {
   schedule: (value: T, commit: (value: T) => void) => void;
   /** Drops a pending call without committing. */
   cancel: () => void;
-  /** Runs a pending call immediately (no-op when nothing is pending). */
-  flush: () => void;
 };
 
 export function createDebouncer<T>(delayMs = 300): Debouncer<T> {
@@ -37,13 +35,5 @@ export function createDebouncer<T>(delayMs = 300): Debouncer<T> {
       }, delayMs);
     },
     cancel,
-    flush() {
-      if (timer === null) return;
-      clearTimeout(timer);
-      timer = null;
-      const next = pending;
-      pending = null;
-      if (next) next.commit(next.value);
-    },
   };
 }

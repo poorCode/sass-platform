@@ -1,6 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
 import { Button, Dropdown, Label } from "@heroui/react";
 import { capsuleLabel } from "@/lib/consoleModel";
 import { FilterIcon } from "@/components/icons";
@@ -24,14 +23,19 @@ export type FilterCapsuleProps = {
   onChange: (value: string) => void;
   /** Overrides the accent highlight (default: highlighted when value is set). */
   active?: boolean;
-  /** Leading icon; defaults to the funnel icon (time range passes a calendar). */
-  icon?: ReactNode;
 };
+
+/** Shared trigger look of the filter / time-range capsules (active = accent text). */
+export function capsuleTriggerClassName(active: boolean): string {
+  return active
+    ? "h-9 rounded-full bg-default px-3 text-accent [&>svg]:size-4"
+    : "h-9 rounded-full bg-default px-3 text-foreground [&>svg]:size-4";
+}
 
 /**
  * Filter capsule (docs/architecture/console-ia.md §7「列表交互约定」): a
- * round `Dropdown` single-select menu — icon + name when unfiltered, or
- * "名称：当前值" in accent text when a value is set. Selecting an item applies
+ * round `Dropdown` single-select menu — funnel icon + name when unfiltered,
+ * or "名称：当前值" in accent text when active. Selecting an item applies
  * immediately (the menu closes on select); the first item is "全部…" unless
  * the filter has no "all" option (e.g. granularity).
  */
@@ -43,11 +47,10 @@ export function FilterCapsule({
   options,
   onChange,
   active: activeOverride,
-  icon,
 }: FilterCapsuleProps) {
   const selected = options.find((option) => option.value === value);
-  const text = capsuleLabel(name, selected?.label ?? "");
   const active = activeOverride ?? value !== "";
+  const text = active ? capsuleLabel(name, selected?.label ?? "") : name;
 
   const items: readonly FilterCapsuleOption[] =
     allLabel !== undefined ? [{ value: "", label: allLabel }, ...options] : options;
@@ -58,14 +61,10 @@ export function FilterCapsule({
         aria-label={ariaLabel}
         variant="tertiary"
         size="sm"
-        className={
-          active
-            ? "h-9 rounded-full bg-default px-3 text-accent [&>svg]:size-4"
-            : "h-9 rounded-full bg-default px-3 text-foreground [&>svg]:size-4"
-        }
+        className={capsuleTriggerClassName(active)}
       >
         <span aria-hidden="true" className="inline-flex">
-          {icon ?? <FilterIcon className="size-4 text-accent" />}
+          <FilterIcon className="size-4 text-accent" />
         </span>
         <span className="text-sm font-medium">{text}</span>
       </Button>

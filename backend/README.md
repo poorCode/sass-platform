@@ -73,7 +73,7 @@ go run ./cmd/migrate partition                            # ensure next month, d
 
 Schema notes for later tickets:
 
-- 19 tables; tenant tables carry `org_id` (ADR-0001). Project-level tables (`api_keys`, `quotas`)
+- 22 tables; tenant tables carry `org_id` (ADR-0001). Project-level tables (`api_keys`, `quotas`)
   use the composite FK `(org_id, project_id) -> projects(org_id, id)`.
 - `usage_events`, `call_records`, `usage_aggregates`, `audit_events`, `ops_audit_events` are
   monthly `RANGE` partitioned by time. Partitions are provisioned by the migration for the current

@@ -26,7 +26,7 @@ backend/                Go 单模块（go-zero v1.11.0，goctl v1.11.0，toolcha
     errorcatalog/       错误码目录生成/校验
     fakerouter/         本地假上游 Router
   internal/             共享库（apperror、审计、计量、限流、可观测性等）
-  migrations/           内嵌 SQL 迁移（19 张表，月度分区）
+  migrations/           内嵌 SQL 迁移（22 张表，月度分区）
   docker-compose.test.yml  PostgreSQL 17 + Redis 7（测试/本地开发依赖）
 web/                    Next.js 16 控制台 + BFF（/console/api、/ops/api 反代，端口 3000）
 configs/models.yaml     初始模型目录种子
