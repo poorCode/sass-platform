@@ -12,7 +12,7 @@ metadata:
 spec:
   secretName: {{ .Values.tls.secretName }}
   dnsNames:
-    - {{ printf "api.%s" .Values.domains.api }}
+    - {{ .Values.domains.api }}
     - {{ .Values.domains.console }}
     - {{ .Values.domains.ops }}
   issuerRef:

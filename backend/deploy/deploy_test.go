@@ -605,6 +605,30 @@ func TestGatewayAPIInvariants(t *testing.T) {
 			if addrs := internal.list("spec", "addresses"); len(addrs) > 0 {
 				t.Errorf("internal Gateway must not have static public addresses: %v", addrs)
 			}
+			// Cert-manager Certificate: exactly the three environment hostnames,
+			// with no accidental "api." prefix duplication (values hold full hosts).
+			cert := find(docs, "Certificate", tlsSecret)
+			if cert == nil {
+				t.Fatalf("missing cert-manager Certificate %q (tls.certManager.enabled=true)", tlsSecret)
+			}
+			dnsNames := stringsOf(cert.get("spec", "dnsNames"))
+			wantDNS := []string{apiHost, consoleHost, opsHost}
+			if len(dnsNames) != len(wantDNS) {
+				t.Errorf("Certificate dnsNames = %v, want %v", dnsNames, wantDNS)
+			}
+			for _, w := range wantDNS {
+				if !hasString(dnsNames, w) {
+					t.Errorf("Certificate dnsNames = %v, missing %s", dnsNames, w)
+				}
+			}
+			for _, n := range dnsNames {
+				if strings.Contains(n, "api.api.") || n == "api."+apiHost {
+					t.Errorf("Certificate dnsNames contains malformed host %q", n)
+				}
+			}
+			if cert.str("spec", "secretName") != tlsSecret {
+				t.Errorf("Certificate secretName = %q, want %q", cert.str("spec", "secretName"), tlsSecret)
+			}
 
 			// HTTPRoutes: map by name and validate.
 			apiRoute := find(docs, "HTTPRoute", "api-v1")
