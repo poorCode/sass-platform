@@ -130,6 +130,11 @@ func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string
 	for _, opt := range opts {
 		opt(&c, e)
 	}
+	// Honour a Redis override from opts (e.g. closed port for /readyz tests).
+	if c.Redis.Host != dbtest.RedisAddr() {
+		rds = redis.MustNewRedis(c.Redis)
+		e.rds = rds
+	}
 
 	srv := server.NewWithClock(c, db, rds, e.clk)
 	done := make(chan struct{})
@@ -470,4 +475,99 @@ func TestHTTP_OpsAuthIsolationTenantCookieRejected(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	_ = csrf
+}
+
+// Review A8: unknown routes and wrong methods return the platform error
+// envelope with x-request-id (go-zero's 404/405 handlers run outside the
+// middleware chain; server.go registers explicit ones).
+func TestHTTP_NotFoundAndMethodNotAllowedEnvelopes(t *testing.T) {
+	e, _ := startServer(t)
+	resp := e.do(http.MethodGet, "/ops/api/no-such-route", nil, nil, nil)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", resp.StatusCode, body)
+	}
+	var env struct {
+		Error struct {
+			Type      string  `json:"type"`
+			Code      string  `json:"code"`
+			RequestID *string `json:"request_id"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("decode 404 envelope %s: %v", body, err)
+	}
+	if env.Error.Code != "not_found" || env.Error.Type != "not_found_error" {
+		t.Fatalf("404 envelope = %s", body)
+	}
+	rid := resp.Header.Get("x-request-id")
+	if rid == "" || env.Error.RequestID == nil || *env.Error.RequestID != rid {
+		t.Fatalf("404 x-request-id = %q, error.request_id = %v", rid, env.Error.RequestID)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("404 Content-Type = %q", ct)
+	}
+
+	resp = e.do(http.MethodGet, "/ops/api/auth/login", nil, nil, nil)
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405 (%s)", resp.StatusCode, body)
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("decode 405 envelope %s: %v", body, err)
+	}
+	if env.Error.Code != "method_not_allowed" || env.Error.Type != "invalid_request_error" {
+		t.Fatalf("405 envelope = %s", body)
+	}
+	if rid := resp.Header.Get("x-request-id"); rid == "" || env.Error.RequestID == nil || *env.Error.RequestID != rid {
+		t.Fatalf("405 x-request-id = %q, error.request_id = %v", rid, env.Error.RequestID)
+	}
+}
+
+// Review A7: /readyz returns 503 service_unavailable when PG or Redis is
+// unreachable and 200 {status:ready} when both are reachable.
+func TestHTTP_ReadyzChecksDependencies(t *testing.T) {
+	// Healthy: real PG + Redis.
+	e, _ := startServer(t)
+	resp := e.do(http.MethodGet, "/readyz", nil, nil, nil)
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ready"`) {
+		t.Fatalf("readyz healthy = %d %s", resp.StatusCode, body)
+	}
+
+	// Redis down: server whose Redis points at a closed port.
+	e2, _ := startServer(t, func(c *config.Config, _ *env) {
+		c.Redis = redis.RedisConf{Host: closedAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond}
+	})
+	resp = e2.do(http.MethodGet, "/readyz", nil, nil, nil)
+	body, _ = io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with redis down = %d %s, want 503", resp.StatusCode, body)
+	}
+	var env struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil || env.Error.Code != "service_unavailable" {
+		t.Fatalf("readyz redis down body = %s (%v)", body, err)
+	}
+	if resp.Header.Get("x-request-id") == "" {
+		t.Error("x-request-id missing on 503 readyz")
+	}
+}
+
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
 }

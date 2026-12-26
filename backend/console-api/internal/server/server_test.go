@@ -104,6 +104,10 @@ func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string
 		opt(&c, e)
 	}
 	e.db = db
+	// Honour a Redis override from opts (e.g. closed port for /readyz tests).
+	if c.Redis.Host != dbtest.RedisAddr() {
+		rds = redis.MustNewRedis(c.Redis)
+	}
 
 	srv := server.New(c, db, rds)
 	done := make(chan struct{})
@@ -551,4 +555,104 @@ func TestHTTP_Golden401EnvelopeMatchesFixture(t *testing.T) {
 	if len(liveErr) != len(wantErr) {
 		t.Errorf("error keys = %v, want same as golden %v", liveErr, wantErr)
 	}
+}
+
+// Review A8: unknown routes and wrong methods return the platform error
+// envelope with x-request-id (go-zero's 404/405 handlers run outside the
+// middleware chain; server.go registers explicit ones).
+func TestHTTP_NotFoundAndMethodNotAllowedEnvelopes(t *testing.T) {
+	e, _ := startServer(t)
+	// Unknown path -> 404 not_found envelope + x-request-id + JSON content type.
+	resp := e.do(http.MethodGet, "/console/api/no-such-route", nil, nil, nil)
+	body := readAll(t, resp)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", resp.StatusCode, body)
+	}
+	env := errorEnvelopeMap(t, body)
+	if env["code"] != "not_found" || env["type"] != "not_found_error" {
+		t.Fatalf("404 envelope = %v", env)
+	}
+	rid := resp.Header.Get("x-request-id")
+	if rid == "" || env["request_id"] != rid {
+		t.Fatalf("x-request-id = %q, error.request_id = %v", rid, env["request_id"])
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Fatalf("404 Content-Type = %q", ct)
+	}
+	// Wrong method on an existing route -> 405 method_not_allowed envelope.
+	resp = e.do(http.MethodGet, "/console/api/auth/login", nil, nil, nil)
+	body = readAll(t, resp)
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405 (%s)", resp.StatusCode, body)
+	}
+	env = errorEnvelopeMap(t, body)
+	if env["code"] != "method_not_allowed" || env["type"] != "invalid_request_error" {
+		t.Fatalf("405 envelope = %v", env)
+	}
+	if rid := resp.Header.Get("x-request-id"); rid == "" || env["request_id"] != rid {
+		t.Fatalf("405 x-request-id = %q, error.request_id = %v", rid, env["request_id"])
+	}
+}
+
+func readAll(t *testing.T, resp *http.Response) []byte {
+	t.Helper()
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func errorEnvelopeMap(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var env struct {
+		Error map[string]any `json:"error"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil {
+		t.Fatalf("decode envelope %s: %v", body, err)
+	}
+	if env.Error == nil {
+		t.Fatalf("missing error envelope: %s", body)
+	}
+	return env.Error
+}
+
+// Review A7: /readyz returns 503 service_unavailable when PG or Redis is
+// unreachable and 200 {status:ready} when both are reachable.
+func TestHTTP_ReadyzChecksDependencies(t *testing.T) {
+	// Healthy: real PG + Redis.
+	e, _ := startServer(t)
+	resp := e.do(http.MethodGet, "/readyz", nil, nil, nil)
+	body := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ready"`) {
+		t.Fatalf("readyz healthy = %d %s", resp.StatusCode, body)
+	}
+
+	// Redis down: start a server whose Redis points at a closed port.
+	e2, _ := startServer(t, func(c *config.Config, _ *env) {
+		c.Redis = redis.RedisConf{Host: closedAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond}
+	})
+	resp = e2.do(http.MethodGet, "/readyz", nil, nil, nil)
+	body = readAll(t, resp)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("readyz with redis down = %d %s, want 503", resp.StatusCode, body)
+	}
+	if env := errorEnvelopeMap(t, body); env["code"] != "service_unavailable" {
+		t.Fatalf("readyz redis down envelope = %v", env)
+	}
+	if resp.Header.Get("x-request-id") == "" {
+		t.Error("x-request-id missing on 503 readyz")
+	}
+}
+
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+	return addr
 }

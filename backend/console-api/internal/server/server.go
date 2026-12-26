@@ -6,6 +6,7 @@ package server
 
 import (
 	"database/sql"
+	"net/http"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/config"
@@ -30,12 +31,40 @@ func Init() {
 	httpx.SetValidator(validate.New())
 }
 
+// NotFoundHandler writes the platform 404 not_found envelope. go-zero
+// dispatches this handler outside the global middleware chain, so RequestID,
+// client info and the unified summary log are applied explicitly.
+func NotFoundHandler() http.Handler {
+	return handlerOutsideChain(func(w http.ResponseWriter, r *http.Request) {
+		apperror.Write(w, r, apperror.NotFound())
+	})
+}
+
+// NotAllowedHandler writes the platform 405 method_not_allowed envelope.
+func NotAllowedHandler() http.Handler {
+	return handlerOutsideChain(func(w http.ResponseWriter, r *http.Request) {
+		apperror.Write(w, r, apperror.New("method_not_allowed", ""))
+	})
+}
+
+// handlerOutsideChain wraps a 404/405 handler with RequestID + client info +
+// obslog (the global middleware chain does not run for these).
+func handlerOutsideChain(h http.HandlerFunc) http.Handler {
+	// RequestID runs first so the summary log and the envelope see the id
+	// (same ordering as the global middleware chain).
+	wrapped := obslog.Wrap(obslog.ServiceConsoleAPI, h)
+	return httpmw.RequestID(wrapped.ServeHTTP)
+}
+
 // New builds the rest.Server with all routes registered but not yet started.
 func New(c config.Config, db *sql.DB, rds *redis.Redis) *rest.Server {
 	Init()
 	obslog.ApplyLogConf(&c.Log, obslog.ServiceConsoleAPI)
 	obslog.DisableNativeRequestLogging(&c.RestConf)
-	server := rest.MustNewServer(c.RestConf)
+	server := rest.MustNewServer(c.RestConf,
+		rest.WithNotFoundHandler(NotFoundHandler()),
+		rest.WithNotAllowedHandler(NotAllowedHandler()),
+	)
 	ctx := svc.NewServiceContext(c, db, rds)
 	handler.RegisterHandlers(server, ctx)
 	obslog.AddServiceFields(obslog.ServiceConsoleAPI)
