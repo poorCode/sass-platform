@@ -32,6 +32,32 @@ goctl api go -api console-api.api -dir . --style go_zero
 go run . -f etc/console-api.yaml
 ```
 
+Quick start (local: PG/Redis from `backend/docker-compose.test.yml`, migration
+via `go run ./cmd/migrate migrate`; see `docs/operations/deployment.md` §1):
+
+```sh
+# health probes
+curl -sS http://localhost:8081/healthz
+curl -sS http://localhost:8081/readyz          # 200 {"status":"ready"} or 503 service_unavailable
+
+# login (writes the host-only __Host-session cookie; CSRF token in the JSON body)
+curl -sS -c cookies.txt -X POST http://localhost:8081/console/api/auth/login \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+  -d '{"email":"owner@example.com","password":"correct-horse-battery"}'
+
+# authenticated read
+curl -sS -b cookies.txt http://localhost:8081/console/api/session
+curl -sS -b cookies.txt http://localhost:8081/console/api/projects
+
+# write (cookie + session CSRF token + matching Origin)
+curl -sS -b cookies.txt -X POST http://localhost:8081/console/api/projects \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+  -H "X-CSRF-Token: $CSRF" -d '{"name":"demo"}'
+```
+
+Every response (including 404/405/5xx) carries `x-request-id` and a JSON error
+envelope (`docs/api/console-api.md` §5). `API.md` documents every endpoint.
+
 Test-only seed subcommand (E2E fixtures; `internal/seed`, never part of the
 server's default behaviour — docs/operations/testing-strategy.md §6):
 
@@ -76,10 +102,33 @@ console-api/
     org/            org/member/invitation business logic (IMP-06)
     projects/       project lifecycle business logic (IMP-07)
     keys/           API key lifecycle business logic (IMP-07)
+    quota/          project quota read (IMP-08)
+    usage/          usage summary/time series + async CSV export worker (IMP-08)
+    callrecords/    call-record list/detail with filters (IMP-08)
+    catalog/        model catalog + current prices (IMP-08)
+    audit/          tenant audit-event query (IMP-08)
+    clienterrors/   POST /client-errors whitelist + rate limit, no DB (IMP-08)
+    timeparams/     from/to time-range parsing (IMP-08)
+    seed/           test-only E2E fixture seeder (IMP-13)
     server/         server.New: routes + global middleware + httpx hooks
     svc/            ServiceContext
     types/          generated request/response types
 ```
+
+## Testing
+
+```sh
+# unit + integration (needs the Compose test stack: make compose-up from the repo root)
+go test -race ./console-api/...
+```
+
+Integration tests use `internal/dbtest` (`TEST_DATABASE_URL` /
+`TEST_REDIS_ADDR`, throwaway databases via `dbtest.TempDB(t)`, per-test Redis
+keys; never `FLUSHDB`). HTTP tests live in `internal/server` and run serially
+(no `t.Parallel`) because go-zero's server registry and `proc.Shutdown()` are
+process-global. `goctl api validate -api console-api.api` and the
+`internal/contract` golden tests guard the contract. Coverage gate:
+`.github/workflows/backend.yml` (`console-api/internal/...`, ≥80%).
 
 ## Observability (IMP-17)
 

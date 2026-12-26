@@ -14,8 +14,11 @@ checklist (IMP-19).
 
 ## Running
 
-Use k6 (preferred, `brew install k6`) against `deploy/docker-compose.local.yml`
-with `cmd/fakerouter` as the upstream Router:
+Use k6 (preferred, `brew install k6`) against the local stack: start PG/Redis
+with `docker compose -f backend/docker-compose.test.yml up -d --wait`, then run
+the Go services with `go run` (gateway on :8080, `cmd/fakerouter` as the
+upstream Router) and `web` with `pnpm dev` — see `docs/operations/deployment.md`
+§1 and `backend/README.md`:
 
 ```sh
 k6 run -e BASE_URL=http://localhost:8080 -e API_KEY=sk-... scripts/load/gateway-concurrency.js

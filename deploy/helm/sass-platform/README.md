@@ -96,3 +96,15 @@ GatewayClass `higress-gateway`; cert-manager or manual TLS Secret; the
 see `deploy/monitoring/`); an ingress namespace for Higress (NetworkPolicy
 `networkPolicy.ingressNamespace`); GHCR pull access for the private images
 (`image.pullSecrets`); the SOPS age key in the GitHub Environment secrets.
+
+## NetworkPolicy egress
+
+`templates/networkpolicy.yaml` selects every workload pod (`gateway`,
+`console-api`, `usage`, `ops-api`, `web`, and `gateway-canary` when
+`canary.enabled` — ingress from the stable gateway pods only). The Go services
+reach PG / Redis / Router through `networkPolicy.egress.allowedCIDRs`; the
+default `values.yaml` allows `0.0.0.0/0`, while `values-staging.yaml` and
+`values-prod.yaml` narrow it to private ranges (`10.0.0.0/8`, `172.16.0.0/12`,
+`192.168.0.0/16`) as placeholders — replace them with the environment's actual
+managed PG/Redis/Router CIDRs before the first deploy (never `0.0.0.0/0` in
+staging/prod).

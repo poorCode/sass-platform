@@ -50,7 +50,16 @@ make test              # go test -race ./... (expects the test stack; see make t
 make test-integration  # start PG+Redis, migrate, run tests, tear down
 make migrate           # apply migrations to the Compose test stack
 make build
+make helm-lint         # helm lint/template the chart for staging and prod
+make lint              # gofmt + go vet + goctl api validate + web lint
 ```
+
+`go test ./...` includes `backend/deploy` (`deploy_test.go`), which shells out
+to `helm lint`/`helm template` for `deploy/helm/sass-platform`; install Helm
+v4.3.3 locally (CI uses `azure/setup-helm@v4`) or run the package tests
+selectively. `make test` does not run the coverage gate (`scripts/ci/check-coverage.sh`
+with the package list from `.github/workflows/backend.yml`) — see
+`docs/operations/testing-strategy.md` §5; CI runs the same steps plus coverage.
 
 `cmd/migrate` subcommands (DSN from `-dsn`, `DATABASE_URL`, or `TEST_DATABASE_URL`):
 

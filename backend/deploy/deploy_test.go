@@ -517,6 +517,18 @@ func TestNetworkPolicyInvariants(t *testing.T) {
 				}
 			}
 			checkIngress("web", "sass-platform-gw", "sass-platform-internal-gw")
+			// Review A18: staging/prod narrow egress to private ranges (not
+			// 0.0.0.0/0) for the Go services (web has pod-selector egress).
+			for _, w := range []string{"gateway", "console-api", "usage", "ops-api"} {
+				np := find(docs, "NetworkPolicy", w)
+				eg, _ := json.Marshal(np.get("spec", "egress"))
+				if strings.Contains(string(eg), `"cidr":"0.0.0.0/0"`) {
+					t.Errorf("NetworkPolicy %s egress allows 0.0.0.0/0 in %s: %s", w, env, eg)
+				}
+				if !strings.Contains(string(eg), `10.0.0.0/8`) {
+					t.Errorf("NetworkPolicy %s egress missing narrowed allowedCIDRs in %s: %s", w, env, eg)
+				}
+			}
 			// Every policy allows metrics :6060 from monitoring only.
 			for _, np := range nps {
 				raw, _ := json.Marshal(np.get("spec", "ingress"))
@@ -865,6 +877,19 @@ func TestJobsAndCanaryInvariants(t *testing.T) {
 	}
 	if find(cdocs, "Service", "gateway-canary") == nil {
 		t.Error("missing gateway-canary Service")
+	}
+	// Review A18: gateway-canary is selected by its own NetworkPolicy (ingress
+	// from the stable gateway only) so the canary pod is not left unrestricted.
+	canaryNP := find(cdocs, "NetworkPolicy", "gateway-canary")
+	if canaryNP == nil {
+		t.Fatal("missing NetworkPolicy gateway-canary when canary.enabled=true")
+	}
+	canaryIng, _ := json.Marshal(canaryNP.get("spec", "ingress"))
+	if !strings.Contains(string(canaryIng), `app.kubernetes.io/component":"gateway"`) || strings.Contains(string(canaryIng), "sass-platform-gw") {
+		t.Errorf("gateway-canary NetworkPolicy ingress = %s, want stable gateway pods only", canaryIng)
+	}
+	if find(docs, "NetworkPolicy", "gateway-canary") != nil {
+		t.Error("gateway-canary NetworkPolicy must not render when canary.enabled=false")
 	}
 	gwEnv, _ := envValue(container(t, find(cdocs, "Deployment", "gateway")), "CANARY_GATEWAY_ENDPOINTS")
 	if !strings.Contains(gwEnv, "http://gateway-canary:8080") {

@@ -33,6 +33,7 @@
 - `backend/docker-compose.test.yml` 提供 `postgres`（含按版本号命名的测试库）与 `redis`；`make test-integration` 负责起停、等待就绪、跑 migration。
 - 测试从环境变量读连接地址：`TEST_DATABASE_URL`、`TEST_REDIS_ADDR`（本地默认值与 Compose 一致）；CI 与本地用同一文件，不硬编码地址。
 - 每个集成测试自建唯一租户（工厂函数生成 `org_...` / `project_...`），不共享状态、不依赖执行顺序、可并行（`t.Parallel()`）；migration 每套件跑一次。
+- **例外（记录在案）**：`console-api/internal/server` 与 `ops-api/internal/server` 的 HTTP 集成测试串行执行（不使用 `t.Parallel()`），因为 go-zero 的 `rest.Server` 注册表（`httpx` 错误处理器 / validator）与 `proc.Shutdown()` 是进程全局状态；各包内测试仍用 `dbtest.TempDB(t)` 隔离数据库与每测试 Redis key。
 
 ### 2.3 时间、ID、随机数
 

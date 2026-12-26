@@ -7,6 +7,9 @@
        usage:        no ingress (only monitoring scrape); egress PG/Redis/OTel/monitoring
        ops-api:      ingress from web only; egress PG/Redis/OTel/monitoring
        web:          ingress from public + internal Gateway; egress console-api/ops-api + OTel/monitoring
+       gateway-canary (when canary.enabled): ingress from the stable gateway
+                      pods only (same rules as gateway otherwise); egress
+                      PG/Redis/Router/OTel/monitoring
        All components accept metrics :6060 from the monitoring namespace only. */}}
 {{- $components := list
       (dict "name" "gateway" "ingress" (list "public-gateway"))
@@ -14,6 +17,9 @@
       (dict "name" "usage" "ingress" (list))
       (dict "name" "ops-api" "ingress" (list "web"))
       (dict "name" "web" "ingress" (list "public-gateway" "internal-gateway")) }}
+{{- if .Values.canary.enabled }}
+{{- $components = append $components (dict "name" "gateway-canary" "ingress" (list "stable-gateway")) }}
+{{- end }}
 {{- range $c := $components }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -59,6 +65,14 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "web") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- else if eq $src "stable-gateway" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "gateway") | nindent 14 }}
       ports:
         - protocol: TCP
           port: http

@@ -27,6 +27,15 @@ networkPolicy:
   # Placeholder ingress/monitoring namespaces; override to the staging cluster's values.
   ingressNamespace: higress-system
   monitoringNamespace: monitoring
+  # Narrowed egress allowlist (deployment.md §5 最小放行): RFC1918 private
+  # ranges only — replace with the real managed PG/Redis and Router
+  # endpoints/CIDRs for this environment (never 0.0.0.0/0 in staging/prod).
+  egress:
+    otelPort: 4317
+    allowedCIDRs:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
 
 gateway:
   replicaCount: 1

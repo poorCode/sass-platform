@@ -49,7 +49,7 @@ Non-sensitive configuration lives in `deploy/helm/sass-platform/values-<env>.yam
 (code-reviewed in the open): `ROUTER_ENDPOINTS`, `CANARY_GATEWAY_ENDPOINTS`,
 `CANARY_PROJECTS` (initial `canary:projects` Set name, list is empty),
 `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SAMPLING_RATIO` (prod 0.1, staging 1.0),
-`PROM_METRICS_PORT=6060`, `DEV_SERVER_PPROF=false`, `COOKIE_DOMAIN`/`SITE_ORIGIN`,
+`PROM_METRICS_PORT=6060`, `DEV_SERVER_PPROF=false`, `SITE_ORIGIN`,
 `CONSOLE_API_URL`, `OPS_API_URL`, `RETIRE_NOTICE_DAYS`, support email/link,
 domains and TLS secret name.
 

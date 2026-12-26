@@ -139,6 +139,33 @@ goctl api go -api ops-api.api -dir . --style go_zero
 go run . -f etc/ops-api.yaml
 ```
 
+Quick start (local; `/ops` is reachable only on the internal ops host in
+staging/prod — web's `OPS_ALLOWED_HOSTS` guard):
+
+```sh
+# health probes
+curl -sS http://localhost:8082/healthz
+curl -sS http://localhost:8082/readyz          # 200 {"status":"ready"} or 503 service_unavailable
+
+# ops login (writes __Host-ops_session; CSRF token in the JSON body)
+curl -sS -c ops-cookies.txt -X POST http://localhost:8082/ops/api/auth/login \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+  -d '{"email":"ops@example.com","password":"a-strong-password-123"}'
+
+# authenticated read
+curl -sS -b ops-cookies.txt http://localhost:8082/ops/api/models
+curl -sS -b ops-cookies.txt http://localhost:8082/ops/api/orgs
+
+# write (cookie + X-CSRF-Token from login + matching Origin)
+curl -sS -b ops-cookies.txt -X POST http://localhost:8082/ops/api/orgs \
+  -H 'Content-Type: application/json' -H 'Origin: http://localhost:3000' \
+  -H "X-CSRF-Token: $CSRF" -d '{"name":"Acme","owner_email":"owner@example.com"}'
+```
+
+Every response (including 404/405/5xx) carries `x-request-id` and the unified
+envelope (`docs/architecture/ops-console.md` §4.3); `API.md` lists every
+endpoint.
+
 ## Observability (IMP-17)
 
 - **Logs**: stdout JSON with the unified fields (`internal/obslog`); one
@@ -155,3 +182,19 @@ go run . -f etc/ops-api.yaml
   `console_login_{failures,successes}_total`,
   `console_session_redis_fallbacks_total`, `infra_dependency_up`,
   `infra_pg_pool_connections`).
+
+## Testing
+
+```sh
+# unit + integration (needs the Compose test stack: make compose-up from the repo root)
+go test -race ./ops-api/...
+```
+
+Integration tests use `internal/dbtest` (`TEST_DATABASE_URL` /
+`TEST_REDIS_ADDR`, throwaway databases via `dbtest.TempDB(t)`, per-test Redis
+keys; never `FLUSHDB`) and `clock.Fake` for TTLs/retire windows. HTTP tests in
+`internal/server` run serially (no `t.Parallel`) because go-zero's server
+registry and `proc.Shutdown()` are process-global. `goctl api validate -api
+ops-api.api`, the `internal/contract` fixtures and `TestHTTP_GoldenOpsEnvelopesMatchFixtures`
+guard the contract; `go run ./cmd/opsctl` is covered by `cmd/opsctl` tests.
+Coverage gate: `.github/workflows/backend.yml` (`ops-api/internal/...`, ≥80%).

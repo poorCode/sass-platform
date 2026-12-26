@@ -8,14 +8,14 @@
 
 | 环境 | 载体 | 依赖 | 域名 | 用途 |
 |---|---|---|---|---|
-| **local** | Docker Compose（`deploy/docker-compose.local.yml`）：PG、Redis、假 Router（`cmd/fakerouter`）、`gateway`、`console-api`、`usage`、`ops-api`、`web` | 容器本地实例 | `localhost:<port>`（`web` 3000、gateway 8080、console-api 8081、ops-api 8082） | 开发、单测/集成/E2E、负载脚本 |
+| **local** | 混合本地：`backend/docker-compose.test.yml` 仅起 PG/Redis（`127.0.0.1:15432` / `:16379`），其余进程本机运行（`go run` 启动 `gateway`/`console-api`/`usage`/`ops-api`，`pnpm dev` 启动 `web`，`cmd/fakerouter` 作上游 Router）；无整套栈的 Compose 文件 | 容器本地 PG/Redis + 本机进程 | `localhost:<port>`（`web` 3000、gateway 8080、console-api 8081、ops-api 8082、usage 8083） | 开发、单测/集成/E2E、负载脚本 |
 | **staging** | Kubernetes namespace `sass-platform-staging` + Helm | 独立 PG/Redis 实例（独立库/凭据） | `api.staging.<domain>`、`console.staging.<domain>`、`ops.staging.<domain>` | 预发验证、负载脚本（#17 §4）、prod 发布前必过 |
 | **prod** | Kubernetes namespace `sass-platform` + Helm | 独立 PG/Redis 实例（独立库/凭据） | `api.<domain>`、`console.<domain>`、`ops.<domain>` | 生产 |
 
 - 三环境之间**数据、密钥、Redis 完全隔离**，不共享任何 PG/Redis 实例、namespace、secret 或域名证书。
 - `<domain>` 为占位符，具体值由 `deploy/helm/sass-platform/values-<env>.yaml` 填入。staging 与 prod 同构，仅域名前缀、副本数、资源与采样率不同。
 - 发布顺序：`master` → 自动部署 staging → 验证通过后手动批准晋升 prod（§6）。
-- 本地 Compose 与测试 Compose（`backend/docker-compose.test.yml`）共享镜像定义与依赖版本，但用途分离：前者跑整套栈，后者只起 PG/Redis 供集成测试。
+- 本地开发只用 `backend/docker-compose.test.yml` 起 PG/Redis；服务进程本机 `go run` / `pnpm dev` 启动（见 `backend/README.md` 与 `web/README.md`），E2E 则由 `web/scripts/e2e-backend.mjs` 构建并启动真实 `console-api`/`ops-api`。
 
 ## 2. 拓扑与入口
 
@@ -76,7 +76,7 @@
 | `CANARY_GATEWAY_ENDPOINTS`（canary gateway 集群内地址） | `gateway` | values-<env>.yaml | 仅 gateway 灰度用（§6.2），非敏感 |
 | `SESSION_SECRET` / CSRF 派生密钥（控制台） | `console-api` | SOPS → Secret | 会话令牌为不透明随机值，不依赖签名密钥；保留用于 HMAC/派生 |
 | `OPS_SESSION_SECRET` / OPS CSRF 派生密钥 | `ops-api` | SOPS → Secret | 与租户控制台不同值，互不通用 |
-| `COOKIE_DOMAIN` / `SITE_ORIGIN` | `console-api`、`ops-api` | values-<env>.yaml | Origin/Referer 校验（CSRF 双校验） |
+| `SITE_ORIGIN` | `console-api`、`ops-api` | values-<env>.yaml | Origin/Referer 校验（CSRF 双校验）。会话 cookie 为 `__Host-` 前缀（仅主机名限定，不支持 `Domain`），不设 `COOKIE_DOMAIN` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_SAMPLING_RATIO` | 四 Go 服务 | values-<env>.yaml | prod 0.1、staging/local 1.0 |
 | `PROM_METRICS_PORT=6060`、`DEV_SERVER_PPROF=false` | 四 Go 服务 | values-<env>.yaml | §4 |
 | `CONSOLE_API_URL` | `web` | values-<env>.yaml | `web` 服务端 `rewrites` 目标（集群内 `http://console-api.<ns>.svc.cluster.local:8080`） |
@@ -118,7 +118,7 @@
 - 容量假设（#2、#5）：单区域、首批小客户、真实业务最小生产级；观察阈值（月请求 > 1 亿或汇总查询 P95 > 1s 再评估分析型存储）写进运行手册，不自动伸缩存储。
 - **PodDisruptionBudget**：`gateway`/`console-api`/`web` prod `minAvailable: 1`；`usage`/`ops-api` 单副本不设 PDB（接受短暂不可用，`usage` 由 Redis Streams 缓冲）。
 - **滚动策略**：`maxUnavailable: 25%`、`maxSurge: 25%`（与 #10 §9 的 25% 一致）；readiness 通过后再摘旧实例；`terminationGracePeriodSeconds: 75`（> 网关 60s 优雅关闭窗口，#10 §8）。
-- **NetworkPolicy**：`gateway` 只允许来自公网 Gateway 与到 PG/Redis/Router/monitoring；`console-api`/`ops-api` 只允许来自 `web` 与到 PG/Redis/OTel/monitoring；`usage` 只允许到 PG/Redis/OTel/monitoring；`ops-api` 额外只允许来自 `web`（内网 Gateway 的 `/ops` 流量经 `web`）。
+- **NetworkPolicy**：`gateway` 只允许来自公网 Gateway 与到 PG/Redis/Router/monitoring；`console-api`/`ops-api` 只允许来自 `web` 与到 PG/Redis/OTel/monitoring；`usage` 只允许到 PG/Redis/OTel/monitoring；`ops-api` 额外只允许来自 `web`（内网 Gateway 的 `/ops` 流量经 `web`）；`gateway-canary`（`canary.enabled=true` 时）仅允许来自稳定 `gateway` Pod 的入站与同 `gateway` 的出站。staging/prod 的 `networkPolicy.egress.allowedCIDRs` 收窄为私网网段占位（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`），首部署前替换为该环境实际 PG/Redis/Router CIDR。
 
 ## 6. 发布流水线、镜像与版本
 
