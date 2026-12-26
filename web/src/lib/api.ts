@@ -144,6 +144,8 @@ export type RequestJsonOptions = {
   fetchImpl?: typeof fetch;
   /** Forwarded as the Origin header (Server Component writes, e.g. logout). */
   origin?: string | null;
+  /** Extra headers merged after the standard ones (e.g. Idempotency-Key). */
+  headers?: Record<string, string>;
 };
 
 /**
@@ -174,6 +176,11 @@ export async function requestJson<T = unknown>(
   };
   if (options.body !== undefined && options.body !== null) {
     init.body = JSON.stringify(options.body);
+  }
+  if (options.headers) {
+    for (const [key, value] of Object.entries(options.headers)) {
+      headers.set(key, value);
+    }
   }
   if (options.origin && isWriteMethod(method)) {
     headers.set("origin", options.origin);
