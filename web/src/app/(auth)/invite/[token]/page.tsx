@@ -10,6 +10,12 @@ export const metadata: Metadata = {
   title: "接受邀请",
 };
 
+// Request-time page: route params, session cookie and the invitation preview
+// are read on every request, so navigation blocks. A layout's `instant = false`
+// does not cover child pages; opt this segment out of instant-navigation
+// validation itself.
+export const instant = false;
+
 type InvitePageProps = {
   params: Promise<{ token: string }>;
 };

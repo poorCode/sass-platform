@@ -11,6 +11,11 @@ export const metadata: Metadata = {
   title: getRouteById("projects")?.title,
 };
 
+// Request-time page: session cookie is read on every request, so navigation
+// blocks. A layout's `instant = false` does not cover child pages; opt this
+// segment out of instant-navigation validation itself.
+export const instant = false;
+
 /**
  * `/projects` — 项目 (console-ia §5.5): project table with status badges
  * (active / 已归档 · 只读), create, rename, archive/unarchive (confirm) and

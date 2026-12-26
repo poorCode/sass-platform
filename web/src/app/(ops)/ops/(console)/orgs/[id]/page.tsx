@@ -22,6 +22,12 @@ export const metadata: Metadata = {
   title: "Organization 详情",
 };
 
+// Request-time page: route params, ops session cookie and URL query are read
+// on every request, so navigation blocks. A layout's `instant = false` does
+// not cover child pages; opt this segment out of instant-navigation validation
+// itself.
+export const instant = false;
+
 type OrgDetailPageProps = {
   params: Promise<{ id: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;

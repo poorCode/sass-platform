@@ -34,6 +34,12 @@ export async function generateMetadata({ params }: ModelDetailPageProps): Promis
   return { title: model === "not_found" ? "模型不存在" : model.model_name };
 }
 
+// Request-time page: route params, ops session cookie and the model detail
+// are read on every request, so navigation blocks. A layout's `instant = false`
+// does not cover child pages; opt this segment out of instant-navigation
+// validation itself.
+export const instant = false;
+
 /**
  * `/ops/models/[id]` (ops-console §5): basic info edit (model_name read-only),
  * legal status transition buttons (confirmed for deprecated/retired with the

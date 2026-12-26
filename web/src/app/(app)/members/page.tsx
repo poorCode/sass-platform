@@ -15,6 +15,11 @@ export const metadata: Metadata = {
   title: getRouteById("members")?.title,
 };
 
+// Request-time page: session cookie and URL query are read on every request,
+// so navigation blocks. A layout's `instant = false` does not cover child
+// pages; opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
 /**
  * `/members` — 成员与组织 (console-ia §5.6): members table (role Select,
  * remove with the current password, last_login_at only for Owner/Admin),

@@ -15,6 +15,11 @@ export const metadata: Metadata = {
   title: getRouteById("overview")?.title,
 };
 
+// Request-time page: session cookie and URL query are read on every request,
+// so navigation blocks. A layout's `instant = false` does not cover child
+// pages; opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
 /**
  * `/` — 概览 (console-ia §5.1): 4 KPI cards (requests / tokens / error rate /
  * avg latency) for the selected range (24h / 7d / 30d, written to `?range=`),
