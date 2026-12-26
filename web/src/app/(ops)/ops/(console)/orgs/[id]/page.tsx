@@ -133,6 +133,7 @@ export default async function OpsOrgDetailPage({ params, searchParams }: OrgDeta
       <OrgProjectsCard
         orgId={org.id}
         projects={projectsWithQuota}
+        cursor={cursor}
         nextCursor={projects.next_cursor}
         selectedProjectId={selectedProjectId}
       />

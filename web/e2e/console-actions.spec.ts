@@ -141,6 +141,16 @@ test.describe.serial("console projects", () => {
     const table = page.getByRole("grid", { name: "项目列表" });
     await expect(table).toContainText(org.project.name);
 
+    // Search capsule filters server-side via ?q= after the 300ms debounce;
+    // clearing restores the full list.
+    await page.getByRole("searchbox", { name: "搜索项目名称" }).fill("空项目");
+    await expect(page).toHaveURL(/\/projects\?q=/);
+    await expect(table).toContainText(org.empty_project.name);
+    await expect(table).not.toContainText(org.project.name);
+    await page.getByRole("search", { name: "搜索项目" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/q=/);
+    await expect(table).toContainText(org.project.name);
+
     // Create.
     await page.getByRole("button", { name: "新建项目" }).click();
     const createDialog = page.getByRole("dialog", { name: "新建项目" });
@@ -198,6 +208,10 @@ test.describe.serial("console members and organization", () => {
   test("renames the org, changes a role, removes a member with password, invites/resends/revokes and leaves", async ({
     page,
   }, testInfo) => {
+    // Long serial flow (org rename, two searches, role change, invite /
+    // resend / revoke, password dialogs, leave); the mobile project runs it
+    // close to the default 30s budget.
+    test.slow();
     const seed = loadSeed();
     const org = oneTimeSlot(seed.console_orgs, testInfo, 3);
     await login(page, org.owner);
@@ -217,6 +231,15 @@ test.describe.serial("console members and organization", () => {
     await expect(membersTable).toContainText(org.owner.email);
     await expect(membersTable).toContainText(org.member.email);
     await expect(membersTable.getByRole("columnheader", { name: "最后登录" })).toBeVisible();
+
+    // Member search capsule filters server-side by email (?mq=); clearing restores.
+    await page.getByRole("searchbox", { name: "搜索成员邮箱" }).fill("console-member");
+    await expect(page).toHaveURL(/mq=console-member/);
+    await expect(membersTable).toContainText(org.member.email);
+    await expect(membersTable).not.toContainText(org.owner.email);
+    await page.getByRole("search", { name: "搜索成员" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/mq=/);
+    await expect(membersTable).toContainText(org.owner.email);
 
     // Change the viewer → developer (non-owner role change needs no password).
     const memberRow = membersTable.getByRole("row").filter({ hasText: org.member.email });
@@ -245,6 +268,15 @@ test.describe.serial("console members and organization", () => {
     await secretDialog.locator("[data-slot='checkbox-content']").click();
     await secretDialog.getByTestId("secret-confirm-close").click();
     await expect(secretDialog).toBeHidden();
+
+    // Invitation search capsule filters server-side by email (?iq=): a
+    // non-matching keyword shows the filtered empty state; clearing restores.
+    const inviteSearch = page.getByRole("searchbox", { name: "搜索邀请邮箱" });
+    await inviteSearch.fill("no-such-invitee");
+    await expect(page).toHaveURL(/iq=no-such-invitee/);
+    await expect(page.getByText("没有符合条件的邀请")).toBeVisible();
+    await page.getByRole("search", { name: "搜索邀请" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/iq=/);
 
     // Invitations table shows it pending; resend produces a fresh one-time link.
     const invitesTable = page.getByRole("grid", { name: "邀请列表" });

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Table } from "@heroui/react";
-import { EmptyState } from "@/components/ui";
+import { CursorPagination, EmptyState } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
@@ -111,26 +111,13 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
         </Table>
       )}
 
-      {nextHref ? (
-        <div className="flex justify-end">
-          <Link
-            href={nextHref}
-            className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            下一页
-          </Link>
-        </div>
-      ) : null}
-      {cursor ? (
-        <div className="flex justify-start">
-          <Link
-            href={`/ops/models${filterQuery ? `?${filterQuery}` : ""}`}
-            className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-          >
-            返回第一页
-          </Link>
-        </div>
-      ) : null}
+      <CursorPagination
+        hasPrev={cursor !== ""}
+        hasNext={nextHref !== null}
+        prevHref={`/ops/models${filterQuery ? `?${filterQuery}` : ""}`}
+        nextHref={nextHref ?? undefined}
+        ariaLabel="模型列表分页"
+      />
     </div>
   );
 }

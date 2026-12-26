@@ -30,8 +30,8 @@
 | `/keys` | API Key 管理 | `keys` | wide |
 | `/usage` | 用量查询 | `usage` | wide |
 | `/logs` | 调用记录 | `logs` | wide |
-| `/projects` | 项目 | `projects` | narrow |
-| `/members` | 成员与组织 | `members` | narrow |
+| `/projects` | 项目 | `projects` | wide |
+| `/members` | 成员与组织 | `members` | wide |
 | `/docs` | 接入文档与错误码 | `docs` | narrow |
 
 - Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
@@ -76,7 +76,7 @@
 
 ### 5.3 用量 `/usage`
 - 数据：`GET /usage`（granularity=hour|day，维度 project/key/model，时间范围）、`POST /usage/exports`、`GET /usage/exports/:id`。
-- 内容块：筛选条（时间范围预设 7d/30d/90d/自定义 ≤366 天 + 粒度 小时/天 + Key/模型筛选）+ KPI 行（请求数、输入/输出/缓存 tokens、错误率）+ 趋势图（MultiLineChart）+ 按模型排行（HorizontalBarChart）+ 明细表 + 「导出 CSV」按钮（异步导出：提交后显示进度，完成后出现下载链接）。
+- 内容块：筛选条（时间范围 `Tabs` 24h/7d/30d/90d/自定义 ≤366 天 + 粒度 小时/天 + Key/模型筛选）+ KPI 行（请求数、输入/输出/缓存 tokens、错误率）+ 趋势图（MultiLineChart）+ 按模型排行（HorizontalBarChart）+ 明细表 + 「导出 CSV」按钮（点击后提交异步导出并轮询，完成后浏览器直接下载 CSV，不展示 job id / 下载链接）。
 - 状态：空序列图表空态、加载骨架、导出失败 Toast。
 
 ### 5.4 调用记录 `/logs`
@@ -87,13 +87,13 @@
 
 ### 5.5 项目 `/projects`
 - 数据：`GET /projects`、`POST /projects`、`PATCH /projects/:id`、archive/unarchive、`DELETE /projects/:id`。
-- 内容块：项目表格/卡片（名称、状态徽章、创建时间）+ 「新建项目」按钮。
+- 内容块：搜索胶囊（按项目名称 `q` 子串搜索，服务端过滤）+ 项目表格（名称、状态徽章、创建时间、操作）+ 「新建项目」按钮 + 游标分页（`?q=&cursor=`）。
 - 主交互：新建（名称）、改名、**归档/恢复**确认、**删除**（要求输入当前密码，#8 二次确认）；归档项目显示「已归档 · 只读」徽标。
 - 权限：写操作 Owner/Admin；Developer/Viewer 只读。
 
 ### 5.6 成员与组织 `/members`
 - 数据：`GET /members`、`GET /invitations`、`PATCH/DELETE /members/:id`、`POST /members/leave`、 invitations CRUD、`GET/PATCH /org`、`POST /session/org`。
-- 内容块：Tab 或分节——**成员**（头像、姓名、邮箱、角色 Select、状态、加入时间、操作）+ **邀请**（邮箱、角色、状态、过期时间、重发/撤销）+ **组织**（名称编辑、当前组织切换）。
+- 内容块：分节——**组织**（名称编辑、当前组织切换）+ **成员**（搜索胶囊按邮箱 `?mq=` + 头像、姓名、邮箱、角色 Select、状态、加入时间、操作 + 游标分页 `?mcursor=`）+ **邀请**（搜索胶囊按邮箱 `?iq=` + 邮箱、角色、状态、过期时间、重发/撤销 + 游标分页 `?icursor=`）；两处搜索与分页状态互不影响。
 - 主交互：邀请弹窗（邮箱 + 角色）→ 成功后显示**邀请链接+一次性令牌**（复制按钮，说明需自行发给对方，不发邮件）；成员角色变更（Select，Owner 角色仅 Owner 可改）；移除成员确认（输当前密码）；退出组织确认；Org 改名。
 - 权限：成员/邀请/组织管理 Owner/Admin；Owner 角色授予/撤销仅 Owner。
 
@@ -127,7 +127,7 @@
 - `routes.tsx`：换成本平台 8 条路由
 
 ### 新增（基于 `@heroui/react` 3.2.9 已装原语，封装到 `web/src/components/ui/`）
-- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`Pagination` / Load more、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`ClearFiltersButton`（清除筛选）
+- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`CursorPagination`（游标分页条：返回第一页 / 下一页，client `onFirst`/`onNext` 与 server `prevHref`/`nextHref` 两种用法）、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`DateTimeField`（HeroUI `DatePicker` 封装，用于 Key 过期时间）、`ClearFiltersButton`（清除筛选）
 - 数据层：`lib/session.ts`（服务端取 session/redirect）、`lib/api.ts`（同源 fetch 封装 + 错误 envelope 解析 + request_id）、`SessionProvider`（client context 提供 CSRF token）
 - 认证页：`/login`、`/invite/[token]` 与 `(auth)` layout
 
@@ -147,8 +147,11 @@
 
 - **操作列**：所有列表的操作列使用图标按钮（32px 圆形，`Button isIconOnly` + `Tooltip`）；危险动作（吊销、删除、撤销邀请、移除成员）用 `danger-soft` 并排在最右，其余用 `tertiary`；`aria-label` 为中文动作名（与 Tooltip 一致）；「操作」表头保留。无权限时的「当前账号 / 只读」提示与成员角色 Select 保持文字形态；无操作列的列表不新增操作列。
 - **列表容器**：列表表格不使用 `TitledCard` 卡片外框（无白色底框与卡片标题），由 HeroUI `Table` 直接呈现在筛选行 / 页面标题下方；同一页有多个列表时用普通块标题（`h2`，如「成员（N）」「邀请（N）」「用量明细（N 条）」）区分；空态放在浅色 `bg-surface` 容器内；页面主操作（创建 API Key、新建项目、邀请成员）在筛选行或列表标题行靠右。
+- **页面宽度**：所有列表页（`/keys`、`/usage`、`/logs`、`/projects`、`/members`）统一用 `PageContainer width="wide"`（1200px 外层 / 1160px 内容），保证跨页切换时列表宽度一致；仅 `/docs` 静态文档保留 `narrow`。
+- **服务端搜索**：列表搜索走服务端 `q` 参数（`/members`、`/invitations`、`/projects`、`/models`：大小写不敏感子串），搜索胶囊防抖 300ms 后 `router.replace` 写入 URL 并丢弃 `cursor`，由 Server Component 重新请求；`/keys` 因单项目 Key 有限仍为客户端过滤当前页。
 - **筛选行**：列表筛选行不包卡片，直接位于表格上方，由「搜索胶囊」（HeroUI `SearchField`，左侧放大镜、右侧清除 ×）与「筛选胶囊」（HeroUI `Dropdown` 单选菜单，图标 + 名称；已筛选时显示「名称：当前值」并以强调色文字高亮，菜单首项为「全部…」）组成；存在筛选时行尾显示「清除筛选」按钮。非时间筛选统一用漏斗图标，时间范围用日历图标；`aria-label` 沿用各筛选原有名称。
 - **搜索触发**：文本搜索防抖 300ms 后写入 URL（`router.replace`），Enter 与清空立即生效，中文输入法组合输入期间不触发；需要完整值的精确查找（如 `/ops/users` 邮箱、`request_id`）按 Enter 提交。筛选胶囊与时间范围选择用 `router.push`（可后退回上一筛选状态）。
+- **游标分页**：所有列表使用共享 `CursorPagination`（返回第一页 / 下一页；`limit` 50、不透明 `cursor` / `next_cursor`，见 `docs/api/console-api.md` §4）；翻页保留当前搜索/筛选参数，修改搜索/筛选时丢弃 `cursor`；单页列表不渲染分页条。
 - **时间范围**：`/logs` 用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），`/usage` 用 `range=24h|7d|30d|90d|custom`（`custom` 携带 UTC `from`/`to`）；自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 保留时间范围 `Tabs` 作为主切换。
 - **组件优先**：以上组件优先使用已安装的 `@heroui/react` 3.2.9（`SearchField`、`Dropdown`、`Popover`/`DateRangePicker`、`Tabs`、`Button`、`Tooltip`），图标沿用 `web/src/components/icons.tsx` 自有描边图标集。
 

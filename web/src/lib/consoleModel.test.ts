@@ -18,7 +18,6 @@ import {
   parseUsageRange,
   projectStatusLabel,
   resolveExportStatus,
-  usageExportExpiresNote,
   usageRangeToFromTo,
   usageTotals,
   usageNoteLabel,
@@ -310,10 +309,6 @@ describe("export status helpers", () => {
     expect(resolveExportStatus("expired").label).toBe("已过期");
     expect(resolveExportStatus("completed").done).toBe(true);
     expect(resolveExportStatus("running").done).toBe(false);
-  });
-
-  it("explains the export expiry", () => {
-    expect(usageExportExpiresNote()).toContain("7 天");
   });
 });
 

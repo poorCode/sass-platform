@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Table } from "@heroui/react";
-import { EmptyState } from "@/components/ui";
+import { CursorPagination, EmptyState } from "@/components/ui";
 import { OpsStatusChip } from "@/components/ops";
 import { formatTime } from "@/lib/format";
 import {
@@ -125,28 +125,13 @@ export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
         </Table>
       )}
 
-      {nextHref || cursor ? (
-        <div className="flex items-center justify-between gap-3">
-          {cursor ? (
-            <Link
-              href={`/ops/orgs${filterQuery ? `?${filterQuery}` : ""}`}
-              className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-            >
-              返回第一页
-            </Link>
-          ) : (
-            <span />
-          )}
-          {nextHref ? (
-            <Link
-              href={nextHref}
-              className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              下一页
-            </Link>
-          ) : null}
-        </div>
-      ) : null}
+      <CursorPagination
+        hasPrev={cursor !== ""}
+        hasNext={nextHref !== null}
+        prevHref={`/ops/orgs${filterQuery ? `?${filterQuery}` : ""}`}
+        nextHref={nextHref ?? undefined}
+        ariaLabel="Organization 列表分页"
+      />
     </div>
   );
 }

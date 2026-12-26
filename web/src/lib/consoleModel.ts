@@ -135,22 +135,6 @@ export type CreateKeyFormValues = { name: string; expiresAt: string };
 
 const MAX_NAME_LENGTH = 64;
 
-function pad2(n: number): string {
-  return String(n).padStart(2, "0");
-}
-
-/**
- * Serialises a `datetime-local` value (local time, Asia/Shanghai treated as
- * the browser's local zone) to an RFC 3339 UTC timestamp; empty when invalid.
- */
-export function localDateTimeToRfc3339(value: string): string {
-  const trimmed = value.trim();
-  if (!trimmed) return "";
-  const date = new Date(trimmed);
-  if (Number.isNaN(date.getTime())) return "";
-  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}:${pad2(date.getUTCSeconds())}Z`;
-}
-
 export function validateCreateKeyForm(
   values: CreateKeyFormValues,
   now: Date = new Date(),
@@ -521,11 +505,6 @@ export function resolveExportStatus(status: string): ExportStatusView {
     failed: known === "failed" || known === "expired",
     terminal: known === "completed" || known === "failed" || known === "expired",
   };
-}
-
-/** Human explanation shown beside an export job (completion expiry). */
-export function usageExportExpiresNote(): string {
-  return "导出文件完成后保留 7 天，请及时下载。";
 }
 
 // ---------------------------------------------------------------------------

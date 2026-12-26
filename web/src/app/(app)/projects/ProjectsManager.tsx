@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
+  ClearFiltersButton,
+  CursorPagination,
   EmptyState,
   FormField,
   Modal,
   RowActionButtons,
+  SearchCapsule,
   Spinner,
   showSuccessToast,
 } from "@/components/ui";
@@ -16,6 +19,7 @@ import { ArchiveIcon, PencilIcon, RestoreIcon, TrashIcon } from "@/components/ic
 import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
+import { buildQueryString } from "@/lib/query";
 import { formatTime } from "@/lib/format";
 import {
   canManageProjects,
@@ -28,16 +32,22 @@ import {
 import type { ProjectItem } from "@/lib/consoleTypes";
 
 /**
- * 项目 client surface (console-ia §5.5): table with status badges, create,
- * rename, archive/unarchive (confirm) and delete (current password required,
- * §8). Developer/Viewer see a read-only view (`canManageProjects`).
+ * 项目 client surface (console-ia §5.5): search capsule (`?q=` on the project
+ * name), table with status badges, create, rename, archive/unarchive (confirm)
+ * and delete (current password required, §8), cursor pagination (`?cursor=`).
+ * Developer/Viewer see a read-only view (`canManageProjects`).
  */
 export function ProjectsManager({
   role,
   projects,
+  initialQ,
+  cursor,
+  nextCursor,
 }: {
   role: string;
   projects: ProjectItem[];
+  initialQ: string;
+  cursor: string;
   nextCursor: string | null;
 }) {
   const { csrfToken } = useSession();
@@ -54,6 +64,22 @@ export function ProjectsManager({
     requestId: string | null;
   } | null>(null);
   const [pendingArchive, setPendingArchive] = useState(false);
+
+  const navigate = (
+    updates: { q?: string; cursor?: string },
+    opts: { replace?: boolean } = {},
+  ) => {
+    const query = buildQueryString({
+      q: updates.q ?? initialQ,
+      cursor: updates.cursor ?? "",
+    });
+    const href = query ? `/projects?${query}` : "/projects";
+    if (opts.replace) {
+      router.replace(href);
+    } else {
+      router.push(href);
+    }
+  };
 
   const toggleArchive = async (project: ProjectItem) => {
     if (pendingArchive) return;
@@ -84,31 +110,52 @@ export function ProjectsManager({
 
   return (
     <div className="flex flex-col gap-4">
-      {writable ? (
-        <div className="flex justify-end">
-          <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-            新建项目
-          </Button>
-        </div>
-      ) : null}
+      <div role="search" aria-label="搜索项目" className="flex flex-wrap items-center gap-2">
+        <SearchCapsule
+          label="搜索项目名称"
+          placeholder="输入项目名称"
+          value={initialQ}
+          onCommit={(next) => navigate({ q: next, cursor: "" }, { replace: true })}
+        />
+        {initialQ ? <ClearFiltersButton onClear={() => navigate({ q: "", cursor: "" })} /> : null}
+        {writable ? (
+          <div className="ml-auto">
+            <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+              新建项目
+            </Button>
+          </div>
+        ) : null}
+      </div>
 
       {projects.length === 0 ? (
         <div className="rounded-2xl bg-surface">
-          <EmptyState
-            title="还没有项目"
-            description={
-              writable
-                ? "项目用于隔离 API Key 与用量；创建第一个项目后即可在「API Key」页面创建密钥。"
-                : "当前组织还没有项目；只有所有者或管理员可以创建项目。"
-            }
-            action={
-              writable ? (
-                <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-                  新建项目
+          {initialQ.trim() ? (
+            <EmptyState
+              title="没有符合条件的项目"
+              description="请调整搜索关键词，或清除搜索查看全部项目。"
+              action={
+                <Button size="sm" variant="secondary" onPress={() => navigate({ q: "", cursor: "" })}>
+                  清除筛选
                 </Button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="还没有项目"
+              description={
+                writable
+                  ? "项目用于隔离 API Key 与用量；创建第一个项目后即可在「API Key」页面创建密钥。"
+                  : "当前组织还没有项目；只有所有者或管理员可以创建项目。"
+              }
+              action={
+                writable ? (
+                  <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+                    新建项目
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ) : (
         <Table role="group" aria-label="项目列表 table">
@@ -138,6 +185,14 @@ export function ProjectsManager({
           </Table.ScrollContainer>
         </Table>
       )}
+
+      <CursorPagination
+        hasPrev={cursor !== ""}
+        hasNext={nextCursor !== null}
+        onFirst={() => navigate({ cursor: "" })}
+        onNext={() => navigate({ cursor: nextCursor ?? "" })}
+        ariaLabel="项目列表分页"
+      />
 
       <CreateProjectDialog isOpen={createOpen} onOpenChange={setCreateOpen} />
 

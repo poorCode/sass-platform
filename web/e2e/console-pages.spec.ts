@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
 import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectCapsuleOption } from "./helpers";
 
@@ -155,24 +156,20 @@ test.describe("usage page", () => {
     await expect(page).toHaveURL(/key=/);
   });
 
-  test("exports CSV asynchronously and exposes a download link when completed", async ({ page }) => {
+  test("exports CSV and downloads it directly when the job completes", async ({ page }) => {
     await gotoAuthenticated(page, "/usage");
     const exportBox = page.getByTestId("usage-export");
     await expect(exportBox).toBeVisible();
+    // The button submits the async job, polls until done and triggers the
+    // download itself (no job id, no link: a file download starts directly).
+    const downloadPromise = page.waitForEvent("download", { timeout: 20_000 });
     await exportBox.getByRole("button", { name: "导出 CSV" }).click();
-
-    const status = page.getByTestId("usage-export-status");
-    await expect(status).toBeVisible();
-    await expect(status).toContainText("已完成", { timeout: 20_000 });
-    const download = page.getByTestId("usage-export-download");
-    await expect(download).toBeVisible();
-    await expect(download).toContainText("下载 CSV");
-    // The download endpoint streams the CSV with an attachment disposition.
-    const href = await download.getAttribute("href");
-    expect(href).toMatch(/\/console\/api\/usage\/exports\/[^/]+\/download$/);
-    const response = await page.request.get(href!);
-    expect(response.status()).toBe(200);
-    expect(await response.text()).toContain("request_id");
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^exp_[A-Z0-9]+\.csv$/);
+    const filePath = await download.path();
+    const csv = filePath ? readFileSync(filePath, "utf8") : "";
+    expect(csv).toContain("request_id");
+    await expect(exportBox.getByRole("button", { name: "导出中…" })).toHaveCount(0, { timeout: 20_000 });
   });
 });
 

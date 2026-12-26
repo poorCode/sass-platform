@@ -58,6 +58,26 @@ test.describe("Page Container geometry (desktop 1440×900)", () => {
   });
 });
 
+test.describe("list page widths match the 调用记录 container (desktop 1440×900)", () => {
+  test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop layout");
+
+  test("/projects and /members use the same wide container as /logs", async ({ page }) => {
+    await loginAsOwner(page);
+    const widths: Record<string, number> = {};
+    for (const path of ["/logs", "/projects", "/members"]) {
+      await page.goto(path);
+      // The (app) route loading skeleton streams in first; wait for content.
+      await expect(page.getByRole("main").getByRole("status", { name: "加载中" })).toHaveCount(0);
+      const m = await containerMetrics(page);
+      expect(m.maxWidth, `${path} max-width`).toBe("1280px");
+      widths[path] = m.width;
+    }
+    expect(widths["/projects"], "/projects width").toBe(widths["/logs"]);
+    expect(widths["/members"], "/members width").toBe(widths["/logs"]);
+    expect(widths["/logs"]).toBe(1200);
+  });
+});
+
 test.describe("Page Container geometry (mobile 390×844)", () => {
   test.skip(({ viewport }) => isDesktop({ viewport }), "mobile layout");
 

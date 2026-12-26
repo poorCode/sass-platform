@@ -5,11 +5,14 @@ import { useRouter } from "next/navigation";
 import { Button, Card, Label, ListBox, Select, Table } from "@heroui/react";
 import {
   AlertDialog,
+  ClearFiltersButton,
+  CursorPagination,
   EmptyState,
   FormField,
   InitialsAvatar,
   Modal,
   RowActionButtons,
+  SearchCapsule,
   Spinner,
   TitledCard,
   showSuccessToast,
@@ -24,6 +27,7 @@ import {
 } from "@/components/console";
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
+import { buildQueryString } from "@/lib/query";
 import { formatRole, formatTime } from "@/lib/format";
 import {
   avatarToneForEmail,
@@ -56,6 +60,23 @@ const ROLE_OPTIONS: { value: ConsoleRole; label: string }[] = [
   { value: "viewer", label: "查看者" },
 ];
 
+/**
+ * URL state of the two /members lists (each list has its own search keyword
+ * and cursor so paging/filtering one never resets the other).
+ */
+type MembersQueryState = {
+  mq: string;
+  iq: string;
+  mcursor: string;
+  icursor: string;
+};
+
+/** Builds a /members URL from the merged query state ("" drops the key). */
+function buildMembersHref(state: MembersQueryState): string {
+  const query = buildQueryString(state);
+  return query ? `/members?${query}` : "/members";
+}
+
 function roleLabel(role: string): string {
   return ROLE_OPTIONS.find((o) => o.value === role)?.label ?? formatRole(role);
 }
@@ -70,12 +91,24 @@ export function MembersManager({
   session,
   org,
   members,
+  memberQ,
+  memberCursor,
+  memberNextCursor,
   invitations,
+  invitationQ,
+  invitationCursor,
+  invitationNextCursor,
 }: {
   session: SessionResponse;
   org: OrgItem | null;
   members: MemberItem[];
+  memberQ: string;
+  memberCursor: string;
+  memberNextCursor: string | null;
   invitations: InvitationItem[];
+  invitationQ: string;
+  invitationCursor: string;
+  invitationNextCursor: string | null;
 }) {
   const role = session.role;
   const canManage = canManageInvitations(role);
@@ -95,6 +128,23 @@ export function MembersManager({
   const [pendingRoleChange, setPendingRoleChange] = useState<string | null>(null);
   const { csrfToken } = useSession();
   const router = useRouter();
+
+  const currentQuery: MembersQueryState = {
+    mq: memberQ,
+    iq: invitationQ,
+    mcursor: memberCursor,
+    icursor: invitationCursor,
+  };
+  const navigate = (updates: Partial<MembersQueryState>, opts: { replace?: boolean } = {}) => {
+    const href = buildMembersHref({ ...currentQuery, ...updates });
+    if (opts.replace) {
+      router.replace(href);
+    } else {
+      router.push(href);
+    }
+  };
+
+  const clearMemberSearch = () => navigate({ mq: "", mcursor: "" }, { replace: true });
 
   const changeMemberRole = async (member: MemberItem, nextRole: string) => {
     if (pendingRoleChange) return;
@@ -136,19 +186,41 @@ export function MembersManager({
         ) : null}
       </div>
 
+      <div role="search" aria-label="搜索成员" className="flex flex-wrap items-center gap-2">
+        <SearchCapsule
+          label="搜索成员邮箱"
+          placeholder="输入成员邮箱"
+          value={memberQ}
+          onCommit={(next) => navigate({ mq: next, mcursor: "" }, { replace: true })}
+        />
+        {memberQ ? <ClearFiltersButton onClear={clearMemberSearch} /> : null}
+      </div>
+
       {members.length === 0 ? (
         <div className="rounded-2xl bg-surface">
-          <EmptyState
-            title="还没有成员"
-            description="邀请第一位成员加入组织。"
-            action={
-              canManage ? (
-                <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
-                  邀请成员
+          {memberQ.trim() ? (
+            <EmptyState
+              title="没有符合条件的成员"
+              description="请调整搜索关键词，或清除搜索查看全部成员。"
+              action={
+                <Button size="sm" variant="secondary" onPress={clearMemberSearch}>
+                  清除筛选
                 </Button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="还没有成员"
+              description="邀请第一位成员加入组织。"
+              action={
+                canManage ? (
+                  <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
+                    邀请成员
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
         </div>
       ) : (
         <Table role="group" aria-label="成员列表 table">
@@ -194,10 +266,24 @@ export function MembersManager({
         </Table>
       )}
 
+      <CursorPagination
+        hasPrev={memberCursor !== ""}
+        hasNext={memberNextCursor !== null}
+        onFirst={() => navigate({ mcursor: "" })}
+        onNext={() => navigate({ mcursor: memberNextCursor ?? "" })}
+        ariaLabel="成员列表分页"
+      />
+
       <InvitationsCard
         canManage={canManage}
         canManageOwner={canManageOwner(role)}
         invitations={invitations}
+        q={invitationQ}
+        onSearch={(next) => navigate({ iq: next, icursor: "" }, { replace: true })}
+        onClearSearch={() => navigate({ iq: "", icursor: "" }, { replace: true })}
+        cursor={invitationCursor}
+        nextCursor={invitationNextCursor}
+        onNavigate={(next) => navigate({ icursor: next })}
         onResend={(resp) => {
           setSecret({
             title: "邀请已重新发送",
@@ -672,11 +758,23 @@ function InvitationsCard({
   canManage,
   canManageOwner,
   invitations,
+  q,
+  onSearch,
+  onClearSearch,
+  cursor,
+  nextCursor,
+  onNavigate,
   onResend,
 }: {
   canManage: boolean;
   canManageOwner: boolean;
   invitations: InvitationItem[];
+  q: string;
+  onSearch: (next: string) => void;
+  onClearSearch: () => void;
+  cursor: string;
+  nextCursor: string | null;
+  onNavigate: (nextCursor: string) => void;
   onResend: (resp: InvitationCreatedResp) => void;
 }) {
   const { csrfToken } = useSession();
@@ -744,12 +842,33 @@ function InvitationsCard({
     <h2 className="text-base font-semibold leading-6 text-foreground">
       {`邀请${invitations.length > 0 ? `（${invitations.length}）` : ""}`}
     </h2>
+    <div role="search" aria-label="搜索邀请" className="flex flex-wrap items-center gap-2">
+      <SearchCapsule
+        label="搜索邀请邮箱"
+        placeholder="输入邀请邮箱"
+        value={q}
+        onCommit={onSearch}
+      />
+      {q ? <ClearFiltersButton onClear={onClearSearch} /> : null}
+    </div>
     {invitations.length === 0 ? (
       <div className="rounded-2xl bg-surface">
-        <EmptyState
-          title="还没有邀请记录"
-          description="创建邀请后会生成一次性邀请链接，请自行发送给对方（平台不会发送邮件）。"
-        />
+        {q.trim() ? (
+          <EmptyState
+            title="没有符合条件的邀请"
+            description="请调整搜索关键词，或清除搜索查看全部邀请。"
+            action={
+              <Button size="sm" variant="secondary" onPress={onClearSearch}>
+                清除筛选
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="还没有邀请记录"
+            description="创建邀请后会生成一次性邀请链接，请自行发送给对方（平台不会发送邮件）。"
+          />
+        )}
       </div>
     ) : (
       <Table role="group" aria-label="邀请列表 table">
@@ -783,6 +902,13 @@ function InvitationsCard({
         </Table.ScrollContainer>
       </Table>
     )}
+    <CursorPagination
+      hasPrev={cursor !== ""}
+      hasNext={nextCursor !== null}
+      onFirst={() => onNavigate("")}
+      onNext={() => onNavigate(nextCursor ?? "")}
+      ariaLabel="邀请列表分页"
+    />
     {revokeTarget ? (
       <AlertDialog
         isOpen

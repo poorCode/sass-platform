@@ -1,6 +1,5 @@
-import NextLink from "next/link";
 import { Card, Link, Table } from "@heroui/react";
-import { EmptyState, Tooltip } from "@/components/ui";
+import { CursorPagination, EmptyState, Tooltip } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import { PencilIcon } from "@/components/icons";
 import { formatTime } from "@/lib/format";
@@ -28,15 +27,25 @@ export function OrgProjectsCard({
   orgId,
   projects,
   selectedProjectId,
+  cursor,
   nextCursor,
 }: {
   orgId: string;
   projects: OrgProjectWithQuota[];
   selectedProjectId: string;
+  cursor: string;
   nextCursor: string | null;
 }) {
   const selected = projects.find((project) => project.id === selectedProjectId) ?? null;
   const baseHref = `/ops/orgs/${encodeURIComponent(orgId)}`;
+  // Preserve the selected project when paging; drop the cursor for page 1.
+  const pageHref = (nextCursorValue: string) => {
+    const query = new URLSearchParams();
+    if (selectedProjectId) query.set("project", selectedProjectId);
+    if (nextCursorValue) query.set("cursor", nextCursorValue);
+    const serialized = query.toString();
+    return serialized ? `${baseHref}?${serialized}#quota-form` : baseHref;
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -105,14 +114,16 @@ export function OrgProjectsCard({
             </Table>
           </Card.Content>
         )}
-        {nextCursor ? (
-          <Card.Footer className="flex justify-end">
-            <NextLink
-              href={`${baseHref}?cursor=${encodeURIComponent(nextCursor)}`}
-              className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              下一页
-            </NextLink>
+        {cursor || nextCursor ? (
+          <Card.Footer>
+            <CursorPagination
+              className="w-full"
+              hasPrev={cursor !== ""}
+              hasNext={nextCursor !== null}
+              prevHref={pageHref("")}
+              nextHref={nextCursor ? pageHref(nextCursor) : undefined}
+              ariaLabel="Project 列表分页"
+            />
           </Card.Footer>
         ) : null}
       </Card>

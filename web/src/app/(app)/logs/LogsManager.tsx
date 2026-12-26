@@ -6,6 +6,7 @@ import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import {
   ClearFiltersButton,
   CopyButton,
+  CursorPagination,
   EmptyState,
   FilterCapsule,
   SearchCapsule,
@@ -338,20 +339,13 @@ export function LogsManager({
         </Table>
       ) : null}
 
-      {nextCursor || cursor ? (
-        <div className="flex justify-end gap-2">
-          {cursor ? (
-            <Button size="sm" variant="ghost" onPress={() => navigate({ cursor: "" })}>
-              返回第一页
-            </Button>
-          ) : null}
-          {nextCursor ? (
-            <Button size="sm" variant="secondary" onPress={() => navigate({ cursor: nextCursor })}>
-              下一页
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      <CursorPagination
+        hasPrev={cursor !== ""}
+        hasNext={nextCursor !== null}
+        onFirst={() => navigate({ cursor: "" })}
+        onNext={() => navigate({ cursor: nextCursor ?? "" })}
+        ariaLabel="调用记录分页"
+      />
 
       <LogDetailSheet
         requestId={detailRequestId}

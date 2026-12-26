@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Table, Tabs } from "@heroui/react";
 import { HorizontalBarChart, MultiLineChart } from "@/components/charts";
@@ -24,7 +24,6 @@ import {
   USAGE_RANGES,
   rankUsageByModel,
   resolveExportStatus,
-  usageExportExpiresNote,
   usageTotals,
   buildUsageSeries,
   validateDateRange,
@@ -189,7 +188,7 @@ export function UsageManager({
           )}
           {" · "}
           <span data-testid="usage-range-hint">
-            {formatTime(from)} ~ {formatTime(to)}（UTC 时间范围 {from} ~ {to}）
+            {formatTime(from)} ~ {formatTime(to)}
           </span>
         </p>
         <ExportButton
@@ -443,7 +442,7 @@ export function UsageManager({
 }
 
 // ---------------------------------------------------------------------------
-// Async CSV export (POST /usage/exports → poll GET /usage/exports/:id)
+// CSV export: submit the async job, poll until done, then download directly
 // ---------------------------------------------------------------------------
 
 function ExportButton({
@@ -463,40 +462,6 @@ function ExportButton({
 }) {
   const { csrfToken } = useSession();
   const action = useConsoleAction();
-  const [job, setJob] = useState<ExportJobResp | null>(null);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopPolling = () => {
-    if (timer.current) {
-      clearInterval(timer.current);
-      timer.current = null;
-    }
-  };
-
-  useEffect(() => stopPolling, []);
-
-  const poll = (id: string) => {
-    stopPolling();
-    timer.current = setInterval(() => {
-      requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(id)}`)
-        .then((next) => {
-          setJob(next);
-          const status = resolveExportStatus(next.status);
-          if (status.terminal) {
-            stopPolling();
-            if (status.done) {
-              showSuccessToast("CSV 导出已完成");
-            } else if (status.failed) {
-              showErrorToast(next.error ? `导出失败：${next.error}` : "CSV 导出失败");
-            }
-          }
-        })
-        .catch((err: unknown) => {
-          stopPolling();
-          showErrorToast(err instanceof Error ? err.message : "查询导出状态失败");
-        });
-    }, 1000);
-  };
 
   const start = async () => {
     await action.run(async () => {
@@ -504,7 +469,7 @@ function ExportButton({
       if (projectId) body.project = projectId;
       if (keyFilter) body.key = keyFilter;
       if (modelFilter) body.model = modelFilter;
-      const created = await requestJson<ExportJobResp>("/usage/exports", {
+      let job = await requestJson<ExportJobResp>("/usage/exports", {
         method: "POST",
         csrfToken,
         requestId: newRequestId(),
@@ -513,48 +478,38 @@ function ExportButton({
         // returns the same export job instead of creating a duplicate.
         headers: { "Idempotency-Key": newRequestId() },
       });
-      setJob(created);
-      showSuccessToast("CSV 导出任务已提交");
-      if (!resolveExportStatus(created.status).terminal) {
-        poll(created.id);
+      // Poll until the background job finishes, then download the CSV
+      // directly (the download endpoint sends Content-Disposition: attachment).
+      while (!resolveExportStatus(job.status).terminal) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(job.id)}`);
       }
+      const status = resolveExportStatus(job.status);
+      if (!status.done || !job.download_url) {
+        throw new Error(job.error ?? "CSV 导出失败");
+      }
+      const link = document.createElement("a");
+      link.href = job.download_url;
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showSuccessToast("CSV 导出已完成");
     });
   };
 
-  const status = job ? resolveExportStatus(job.status) : null;
-
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="usage-export">
-      <Button size="sm" variant="secondary" isDisabled={action.pending || (status !== null && !status.terminal)} onPress={() => void start()}>
+      <Button size="sm" variant="secondary" isDisabled={action.pending} onPress={() => void start()}>
         {action.pending ? (
           <>
-            <Spinner size="sm" label="提交中" />
-            提交中…
+            <Spinner size="sm" label="导出中" />
+            导出中…
           </>
         ) : (
           "导出 CSV"
         )}
       </Button>
-      {job && status ? (
-        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="usage-export-status">
-          <span>
-            导出任务 {job.id}：{status.label}
-            {job.row_count !== null ? `（${formatTokens(job.row_count)} 行）` : ""}
-          </span>
-          {status.done && job.download_url ? (
-            <a
-              href={job.download_url}
-              className="font-medium text-accent underline-offset-4 hover:underline"
-              download
-              data-testid="usage-export-download"
-            >
-              下载 CSV
-            </a>
-          ) : null}
-          {status.failed && job.error ? <span className="text-danger">{job.error}</span> : null}
-          {status.done ? <span className="text-muted">{usageExportExpiresNote()}</span> : null}
-        </span>
-      ) : null}
       {action.error ? (
         <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
       ) : null}

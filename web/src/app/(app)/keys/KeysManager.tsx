@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Input, Table } from "@heroui/react";
+import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
   ClearFiltersButton,
   CopyButton,
+  CursorPagination,
+  DateTimeField,
   EmptyState,
   FilterCapsule,
   FormField,
@@ -45,7 +47,6 @@ import {
   validateCreateKeyForm,
   validateRename,
 } from "@/lib/consoleModel";
-import { localDateTimeToRfc3339 } from "@/lib/consoleModel";
 import type {
   APIKeyItem,
   APIKeySecretResp,
@@ -289,28 +290,13 @@ export function KeysManager({
           </div>
         ) : null}
 
-        {nextCursor || cursor ? (
-          <div className="flex justify-end gap-2">
-            {cursor ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => navigate({ cursor: "" })}
-              >
-                返回第一页
-              </Button>
-            ) : null}
-            {nextCursor ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onPress={() => navigate({ cursor: nextCursor })}
-              >
-                加载更多
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+        <CursorPagination
+          hasPrev={cursor !== ""}
+          hasNext={nextCursor !== null}
+          onFirst={() => navigate({ cursor: "" })}
+          onNext={() => navigate({ cursor: nextCursor ?? "" })}
+          ariaLabel="API Key 列表分页"
+        />
       </div>
 
       <CreateKeyDialog
@@ -427,9 +413,9 @@ function KeyRow({
   return (
     <Table.Row id={apiKey.id}>
       <Table.Cell className="font-medium">{apiKey.name}</Table.Cell>
-      <Table.Cell>
-        <span className="inline-flex items-center gap-1">
-          <code className="font-mono text-xs">{maskApiKey(apiKey.last4)}</code>
+      <Table.Cell className="whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          <code className="whitespace-nowrap font-mono text-xs">{maskApiKey(apiKey.last4)}</code>
           <CopyButton
             value={maskApiKey(apiKey.last4)}
             copyLabel="复制掩码"
@@ -831,7 +817,7 @@ function CreateKeyBody({
 
   const submit = async () => {
     if (submitting) return;
-    const rfc = expiresAt.trim() ? localDateTimeToRfc3339(expiresAt) : "";
+    const rfc = expiresAt.trim();
     const errors = validateCreateKeyForm({ name, expiresAt: rfc });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -898,29 +884,17 @@ function CreateKeyBody({
           isRequired
           isDisabled={submitting}
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="key-expires-at" className="text-sm font-medium text-foreground">
-            过期时间（可选）
-          </label>
-          <Input
-            id="key-expires-at"
-            type="datetime-local"
-            value={expiresAt}
-            onChange={(event) => {
-              setExpiresAt(event.target.value);
-              setFieldErrors((prev) => ({ ...prev, expiresAt: undefined }));
-            }}
-            aria-invalid={fieldErrors.expiresAt ? true : undefined}
-            disabled={submitting}
-          />
-          {fieldErrors.expiresAt ? (
-            <p role="alert" className="text-xs text-danger">
-              {fieldErrors.expiresAt}
-            </p>
-          ) : (
-            <p className="text-xs text-muted">留空表示不过期；过期时间最长 1 年。</p>
-          )}
-        </div>
+        <DateTimeField
+          label="过期时间（可选）"
+          calendarLabel="选择过期时间"
+          value={expiresAt}
+          onChange={(next) => {
+            setExpiresAt(next);
+            setFieldErrors((prev) => ({ ...prev, expiresAt: undefined }));
+          }}
+          error={fieldErrors.expiresAt}
+          isDisabled={submitting}
+        />
         {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>

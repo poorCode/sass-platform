@@ -33,6 +33,12 @@ function safeParse(iso: string): ZonedDateTime | null {
   }
 }
 
+/** Parses a single UTC RFC 3339 timestamp into a local-zone picker value, or null. */
+export function isoToPickerValue(iso: string): ZonedDateTime | null {
+  if (!iso) return null;
+  return safeParse(iso);
+}
+
 /**
  * Formats a picker date/time as an RFC 3339 UTC string (seconds precision).
  * ZonedDateTime (the picker's minute-granularity values) converts without a
