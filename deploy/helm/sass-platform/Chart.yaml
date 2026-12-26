@@ -1,0 +1,20 @@
+apiVersion: v2
+name: sass-platform
+description: >-
+  sass-platform deployment chart: gateway, console-api, usage, ops-api, web,
+  the migrate pre-upgrade hook Job, the seed-catalog Job and the Higress
+  Gateway API entry layer (docs/operations/deployment.md, ADR-0021).
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.28.0-0"
+keywords:
+  - sass-platform
+  - gateway
+  - higress
+home: https://github.com/poorCode/sass-platform
+sources:
+  - https://github.com/poorCode/sass-platform
+maintainers:
+  - name: platform
+dependencies: []

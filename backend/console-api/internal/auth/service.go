@@ -30,6 +30,16 @@ type Config struct {
 	LoginMaxFailures      int
 	LoginWindow           time.Duration
 	ResetPasswordMaxPerIP int
+	// LoginSuccessHook and LoginFailureHook, when set, count login outcomes
+	// (console_login_successes_total / console_login_failures_total,
+	// observability.md §3.4). Failures count every 401 invalid_credentials
+	// rejection; blocklisted 429 attempts are not counted again.
+	LoginSuccessHook func()
+	LoginFailureHook func()
+	// SessionFallbackHook, when set, is called whenever session validation
+	// misses or cannot read the Redis snapshot and reloads from PostgreSQL
+	// (console_session_redis_fallbacks_total).
+	SessionFallbackHook func()
 }
 
 // User is the public user view.
@@ -144,7 +154,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		clk:   clk,
 		cfg:   cfg,
 		audit: audit.NewWriter(db),
-		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL},
+		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL, fallbackHook: cfg.SessionFallbackHook},
 	}
 }
 
@@ -174,6 +184,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	}
 	if user == nil || user.Status != "active" {
 		// Unknown email or disabled account: uniform 401, count the failure.
+		s.loginFailure()
 		if aerr := s.recordLoginFailure(ctx, failKey, email, in); aerr != nil {
 			return nil, aerr
 		}
@@ -181,6 +192,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	}
 	ok, verifyErr := password.Verify(in.Password, user.PasswordHash)
 	if verifyErr != nil || !ok {
+		s.loginFailure()
 		if aerr := s.recordLoginFailure(ctx, failKey, email, in); aerr != nil {
 			return nil, aerr
 		}
@@ -202,6 +214,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 		}
 	}
 	if len(active) == 0 {
+		s.loginFailure()
 		if aerr := s.recordLoginFailure(ctx, failKey, email, in); aerr != nil {
 			return nil, aerr
 		}
@@ -259,6 +272,9 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	}
 	csrf := DeriveCSRF(s.cfg.SessionSecret, st.TokenHash)
 	st.CSRF = csrf
+	if s.cfg.LoginSuccessHook != nil {
+		s.cfg.LoginSuccessHook()
+	}
 	return &LoginOutput{
 		User:         User{ID: user.ID, Email: user.Email, Status: user.Status},
 		Orgs:         memberships,
@@ -870,6 +886,12 @@ func (s *Service) loginBlocked(ctx context.Context, key string) int {
 	return ttl
 }
 
+func (s *Service) loginFailure() {
+	if s.cfg.LoginFailureHook != nil {
+		s.cfg.LoginFailureHook()
+	}
+}
+
 func (s *Service) recordLoginFailure(ctx context.Context, key, email string, in LoginInput) error {
 	// Audit login.failed (no before/after). Written only when the email maps to
 	// an existing user/org (audit_events.org_id is NOT NULL); unknown emails
@@ -939,10 +961,17 @@ func (s *Service) ipRateLimited(ctx context.Context, scope, ip string) bool {
 // ---------------------------------------------------------------------------
 
 type sessionStore struct {
-	rds     *redis.Redis
-	db      *sql.DB
-	clk     clock.Clock
-	idleTTL time.Duration
+	rds          *redis.Redis
+	db           *sql.DB
+	clk          clock.Clock
+	idleTTL      time.Duration
+	fallbackHook func()
+}
+
+func (st *sessionStore) noteFallback() {
+	if st.fallbackHook != nil {
+		st.fallbackHook()
+	}
 }
 
 type createSessionParams struct {
@@ -1103,7 +1132,9 @@ func (st *sessionStore) validate(ctx context.Context, hash string) (*Session, er
 		return st.renew(ctx, hash, cached, sess, now)
 	}
 
-	// Miss / Redis unavailable: reload the full session from PG.
+	// Miss / Redis unavailable: reload the full session from PG and count the
+	// fallback.
+	st.noteFallback()
 	var s Session
 	var rev sql.NullTime
 	var orgName, orgStatus sql.NullString

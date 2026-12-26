@@ -26,7 +26,11 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
@@ -414,6 +418,11 @@ func (c *Consumer) processNew(ctx context.Context) (Report, error) {
 // parse are left pending (reclaimed later and eventually dead-lettered) and do
 // not block valid messages.
 func (c *Consumer) processMessages(ctx context.Context, msgs []streamMsg, rep *Report) error {
+	// Trace span: one "consume" span per batch; the PG writer starts the
+	// "db.insert" and "aggregate" child spans (observability.md §5).
+	ctx, span := otelx.StartSpan(ctx, "consume", trace.SpanKindConsumer,
+		attribute.Int("batch.size", len(msgs)))
+	defer span.End()
 	type pending struct {
 		id string
 		ev metering.Event
@@ -438,9 +447,11 @@ func (c *Consumer) processMessages(ctx context.Context, msgs []streamMsg, rep *R
 	results, err := c.writer.WriteBatch(ctx, c.db, events)
 	if err != nil {
 		rep.Failed += len(valid)
+		otelx.MarkFailed(ctx, "batch_write_failed")
 		c.signal(metering.SignalConsumerError, "", fmt.Sprintf("batch write failed: %v", err))
 		return fmt.Errorf("consumer: write batch: %w", err)
 	}
+	otelx.SetSpanAttr(ctx, "events.processed", len(valid))
 	acked := make([]string, 0, len(valid))
 	for i, p := range valid {
 		res := results[i]

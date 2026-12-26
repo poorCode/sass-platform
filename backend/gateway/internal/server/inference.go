@@ -13,9 +13,12 @@ import (
 	"github.com/poorCode/sass-platform/backend/gateway/internal/tracing"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // maxBodyBytes is the request body limit (8MB, covers chunked requests via
@@ -38,6 +41,12 @@ func (s *service) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 // X-Client-Request-Id validation → auth → body read (8MB) + minimal parse →
 // catalog check → rate limit → forward → usage/metering.
 func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind proxy.RequestKind) {
+	// Graceful shutdown: once draining, new inference requests are rejected
+	// with 503 service_unavailable (T-GW-11).
+	if s.drainer.Draining() {
+		apperror.Write(w, r, apperror.NewV1("service_unavailable", ""))
+		return
+	}
 	start := time.Now()
 	now := s.clk.Now()
 	rec := &metering.CallRecord{RequestID: reqid.FromContext(r.Context()), Endpoint: r.URL.Path, RecordedAt: now}
@@ -53,14 +62,31 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		rec.ClientRequestID = &clientID
 	}
 
-	// 2. API-key auth.
-	p, appErr := s.auth.Authenticate(r.Context(), r.Header.Get("Authorization"))
+	// 2. API-key auth (span: auth).
+	authCtx, authSpan := otelx.StartSpan(r.Context(), "auth", trace.SpanKindInternal)
+	p, appErr := s.auth.Authenticate(authCtx, r.Header.Get("Authorization"))
 	if appErr != nil {
+		otelx.SetSpanAttr(authCtx, "error_code", appErr.Code)
+		otelx.MarkFailed(authCtx, appErr.Code)
+		authSpan.End()
 		// Auth failures carry no project identity, so no CallRecord is
 		// emitted (metering-model §2: platform rejections are not metered).
 		apperror.Write(w, r, appErr)
 		return
 	}
+	authSpan.End()
+	obslog.SetTenant(r.Context(), p.OrgID, p.ProjectID, p.KeyID)
+	otelx.SetTenantAttrs(r.Context(), p.OrgID, p.ProjectID, p.KeyID)
+
+	// Per-Project canary hop (deployment.md §6.2): after auth identifies the
+	// Project, a canary-listed Project's original request is relayed to
+	// gateway-canary with X-Canary-Hop: 1. The canary runs the full pipeline
+	// and meters the request itself, so the stable gateway stops here (no
+	// CallRecord, no forwarding).
+	if s.maybeCanary(w, r, p.ProjectID) {
+		return
+	}
+
 	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
 
 	// From here on every outcome emits a CallRecord (metered=false on
@@ -101,6 +127,9 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		return
 	}
 	rec.Model = &modelName
+	obslog.SetModel(r.Context(), modelName)
+	otelx.SetSpanAttr(r.Context(), "model", modelName)
+	clientIncludeUsage := false
 	if kind == proxy.KindChat {
 		var stream bool
 		if raw, ok := fields["stream"]; ok {
@@ -109,12 +138,14 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 				return
 			}
 		}
+		rec.Stream = stream
 		if stream {
-			// TODO(IMP-11): the SSE streaming pipeline replaces this
-			// placeholder.
-			rec.Stream = true
-			failPreflight(apperror.NewV1("invalid_request", "Streaming responses are not supported yet."))
-			return
+			includeUsage, appErr := parseStreamIncludeUsage(fields)
+			if appErr != nil {
+				failPreflight(appErr)
+				return
+			}
+			clientIncludeUsage = includeUsage
 		}
 	}
 
@@ -125,14 +156,17 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		return
 	}
 
-	// 6. Rate limit/quota decision (concurrency → RPM → TPM → monthly quota).
+	// 6. Rate limit/quota decision (concurrency → RPM → TPM → monthly quota;
+	// span: quota).
 	reserve := s.reserveTokens(kind, modelName, model, body, fields)
 	reqID := reqid.FromContext(r.Context())
-	res, err := s.limiter.Acquire(r.Context(), ratelimit.AcquireInput{
+	quotaCtx, quotaSpan := otelx.StartSpan(r.Context(), "quota", trace.SpanKindInternal)
+	res, err := s.limiter.Acquire(quotaCtx, ratelimit.AcquireInput{
 		ProjectID:     p.ProjectID,
 		RequestID:     reqID,
 		ReserveTokens: reserve,
 	})
+	quotaSpan.End()
 	if err != nil {
 		logc.Errorw(r.Context(), "gateway: rate limiter acquire failed", logc.Field("error", err))
 		failPreflight(apperror.NewV1("service_unavailable", ""))
@@ -158,9 +192,40 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		}
 	}()
 
-	// 7. Forward to the upstream Router (non-stream).
-	traceparent := tracing.Traceparent(r.Header.Get("traceparent"))
-	fwd, appErr := s.forwarder.Forward(r.Context(), proxy.ForwardInput{
+	// 7. Forward to the upstream Router. Streaming requests run the SSE
+	// pipeline; everything else is a single non-stream call. Both are a
+	// client span (router.forward) with the W3C traceparent injected for the
+	// Router.
+	fwdCtx, fwdSpan := otelx.StartSpan(r.Context(), "router.forward", trace.SpanKindClient)
+	traceparent := otelx.TraceparentFromContext(fwdCtx)
+	if traceparent == "" {
+		// No active OTel tracer provider (unit tests / tracing not
+		// configured): keep emitting a valid W3C traceparent header.
+		traceparent = tracing.Traceparent(r.Header.Get("traceparent"))
+	}
+	if rec.Stream {
+		actualTokens = s.serveStream(w, r, streamRequest{
+			principal:          p,
+			model:              model,
+			modelName:          modelName,
+			reqID:              reqID,
+			traceparent:        traceparent,
+			body:               body,
+			rec:                rec,
+			usageEvTarget:      &usageEv,
+			clientIncludeUsage: clientIncludeUsage,
+			start:              start,
+			fwdCtx:             fwdCtx,
+		})
+		if rec.ErrorCode != nil {
+			otelx.SetSpanAttr(fwdCtx, "error_code", *rec.ErrorCode)
+			otelx.MarkFailed(fwdCtx, *rec.ErrorCode)
+		}
+		otelx.SetSpanAttr(fwdCtx, "http.status_code", rec.HTTPStatus)
+		fwdSpan.End()
+		return
+	}
+	fwd, appErr := s.forwarder.Forward(fwdCtx, proxy.ForwardInput{
 		RequestID:     reqID,
 		Traceparent:   traceparent,
 		Path:          r.URL.Path,
@@ -169,6 +234,13 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		ModelName:     modelName,
 		Kind:          kind,
 	})
+	if appErr != nil {
+		otelx.SetSpanAttr(fwdCtx, "error_code", appErr.Code)
+		otelx.MarkFailed(fwdCtx, appErr.Code)
+	} else {
+		otelx.SetSpanAttr(fwdCtx, "http.status_code", fwd.StatusCode)
+	}
+	fwdSpan.End()
 	if fwd != nil && fwd.UpstreamRequestID != "" {
 		id := fwd.UpstreamRequestID
 		rec.UpstreamRequestID = &id
@@ -280,10 +352,38 @@ func (s *service) enqueueMetering(r *http.Request, rec *metering.CallRecord, usa
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Second)
 	defer cancel()
+	// Span: meter.enqueue (XADD into metering:events).
+	mctx, span := otelx.StartSpan(ctx, "meter.enqueue", trace.SpanKindInternal)
+	defer span.End()
 	ev := metering.Event{CallRecord: *rec, UsageEvent: usageEv}
-	if err := s.metering.Enqueue(ctx, ev); err != nil {
+	if err := s.metering.Enqueue(mctx, ev); err != nil {
+		otelx.MarkFailed(mctx, "enqueue_failed")
 		logc.Errorw(ctx, "gateway: enqueue metering event failed",
 			logc.Field("request_id", rec.RequestID),
 			logc.Field("error", err))
 	}
+}
+
+// parseStreamIncludeUsage extracts stream_options.include_usage (whether the
+// client asked for the trailing usage chunk; default false). A malformed
+// stream_options object is rejected as 400 invalid_request so the client gets
+// a clear error instead of silently missing usage.
+func parseStreamIncludeUsage(fields map[string]json.RawMessage) (bool, *apperror.Error) {
+	raw, ok := fields["stream_options"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return false, nil
+	}
+	var opts map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &opts); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options must be an object.").WithParam("stream_options")
+	}
+	incRaw, ok := opts["include_usage"]
+	if !ok {
+		return false, nil
+	}
+	var inc bool
+	if err := json.Unmarshal(incRaw, &inc); err != nil {
+		return false, apperror.NewV1("invalid_request", "stream_options.include_usage must be a boolean.").WithParam("stream_options.include_usage")
+	}
+	return inc, nil
 }

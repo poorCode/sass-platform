@@ -1,0 +1,338 @@
+name: release
+
+# Release pipeline (docs/operations/deployment.md §6, ADR-0021):
+#   1. On master, after BOTH `backend` and `web` CI workflows pass for a
+#      commit: build + push the 5 images to GHCR (short-SHA immutable tag +
+#      convenience tags staging/latest), then auto-deploy staging.
+#   2. Production promotion: manual workflow_dispatch (environment=prod,
+#      optional sha input defaulting to the master tip). The `prod` GitHub
+#      Environment has required reviewers configured in repository settings;
+#      approval gates the deploy. The same SHA is promoted — no rebuild: the
+#      workflow verifies all 5 images for that SHA exist in GHCR first.
+#   3. Rollback: rerun this workflow with the previous good SHA (same path),
+#      or dispatch with helm_rollback=true to run `helm rollback`.
+on:
+  workflow_run:
+    workflows: [backend, web]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        type: choice
+        options: [staging, prod]
+        default: staging
+      sha:
+        description: "Commit SHA to deploy (40-char or short; empty = master tip). Images must already exist in GHCR for prod."
+        required: false
+        default: ""
+      helm_rollback:
+        description: "Run `helm rollback` to the previous release revision instead of deploying a SHA"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  actions: read
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAMESPACE: poorcode/sass-platform
+  SERVICES: gateway console-api usage ops-api web
+  HELM_RELEASE: sass-platform
+  CHART_PATH: deploy/helm/sass-platform
+
+jobs:
+  # Build + push all 5 images from the commit that passed backend + web CI,
+  # then auto-deploy staging (deployment.md §6.1).
+  build-and-deploy-staging:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      sha: ${{ steps.resolve.outputs.sha }}
+      short_sha: ${{ steps.resolve.outputs.short_sha }}
+    steps:
+      - name: Check out the CI-tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Require both backend and web CI green for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for wf in backend web; do
+            conclusion="$(gh api "repos/${REPO}/actions/workflows/${wf}.yml/runs?head_sha=${SHA}&per_page=1" \
+              --jq '.workflow_runs[0].conclusion // "missing"')"
+            echo "${wf}: ${conclusion}"
+            if [ "${conclusion}" != "success" ]; then
+              echo "::error::${wf} CI has not succeeded for ${SHA}; refusing to release"
+              exit 1
+            fi
+          done
+
+      - name: Resolve release SHA
+        id: resolve
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${sha:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Build context = repo root for both Dockerfiles (backend/Dockerfile and
+      # web/Dockerfile). Tags: immutable short SHA + convenience staging/latest;
+      # deploys reference only the short SHA (deployment.md §6.1).
+      - name: Build and push gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: SERVICE=gateway
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/gateway:${{ steps.resolve.outputs.short_sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/gateway:staging
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/gateway:latest
+
+      - name: Build and push console-api image (bundles /app/migrate + configs)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: SERVICE=console-api
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/console-api:${{ steps.resolve.outputs.short_sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/console-api:staging
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/console-api:latest
+
+      - name: Build and push usage image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: SERVICE=usage
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/usage:${{ steps.resolve.outputs.short_sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/usage:staging
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/usage:latest
+
+      - name: Build and push ops-api image (bundles /app/opsctl)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          build-args: SERVICE=ops-api
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/ops-api:${{ steps.resolve.outputs.short_sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/ops-api:staging
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/ops-api:latest
+
+      - name: Build and push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: web/Dockerfile
+          build-args: |
+            CONSOLE_API_URL=http://console-api:8080
+            OPS_API_URL=http://ops-api:8080
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/web:${{ steps.resolve.outputs.short_sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/web:staging
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/web:latest
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
+      - name: Install SOPS
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /usr/local/bin/sops \
+            https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.linux.amd64
+          chmod +x /usr/local/bin/sops
+          sops --version
+
+      - name: Set up kubectl with the staging kubeconfig
+        env:
+          KUBECONFIG_B64: ${{ secrets.STAGING_KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KUBECONFIG_B64}" ]; then
+            echo "::error::STAGING_KUBECONFIG secret is not configured in the staging environment"
+            exit 1
+          fi
+          mkdir -p ~/.kube
+          echo "${KUBECONFIG_B64}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+          curl -fsSL -o /usr/local/bin/kubectl \
+            "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          chmod +x /usr/local/bin/kubectl
+          kubectl version --client
+
+      - name: Deploy staging (helm upgrade --install, SOPS-decrypted secrets)
+        env:
+          AGE_KEY: ${{ secrets.STAGING_AGE_KEY }}
+          SHORT_SHA: ${{ steps.resolve.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.config/sops/age
+          echo "${AGE_KEY}" > ~/.config/sops/age/keys.txt
+          chmod 600 ~/.config/sops/age/keys.txt
+          sops -d deploy/secrets/staging.enc.yaml > /tmp/staging.values.yaml
+          trap 'rm -f /tmp/staging.values.yaml' EXIT
+          helm upgrade --install "${HELM_RELEASE}" "${CHART_PATH}" \
+            --namespace sass-platform-staging \
+            -f "${CHART_PATH}/values-staging.yaml" \
+            -f /tmp/staging.values.yaml \
+            --set image.tag="${SHORT_SHA}" \
+            --wait --timeout 10m
+          rm -f ~/.config/sops/age/keys.txt
+          kubectl -n sass-platform-staging rollout status deployment/gateway deployment/console-api deployment/usage deployment/ops-api deployment/web --timeout=5m
+
+  # Production promotion: same-SHA, no rebuild, gated by the `prod` GitHub
+  # Environment required reviewers (configured in repository settings).
+  deploy-manual:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha || github.ref }}
+          fetch-depth: 0
+
+      - name: Resolve target SHA
+        id: resolve
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${sha:0:7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
+      - name: Install SOPS
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /usr/local/bin/sops \
+            https://github.com/getsops/sops/releases/download/v3.9.4/sops-v3.9.4.linux.amd64
+          chmod +x /usr/local/bin/sops
+          sops --version
+
+      - name: Configure cluster access
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          KUBECONFIG_STAGING: ${{ secrets.STAGING_KUBECONFIG }}
+          KUBECONFIG_PROD: ${{ secrets.PROD_KUBECONFIG }}
+        run: |
+          set -euo pipefail
+          if [ "${ENVIRONMENT}" = "prod" ]; then kube="${KUBECONFIG_PROD}"; else kube="${KUBECONFIG_STAGING}"; fi
+          if [ -z "${kube}" ]; then
+            echo "::error::kubeconfig secret is not configured in the ${ENVIRONMENT} environment"
+            exit 1
+          fi
+          mkdir -p ~/.kube
+          echo "${kube}" | base64 -d > ~/.kube/config
+          chmod 600 ~/.kube/config
+          curl -fsSL -o /usr/local/bin/kubectl \
+            "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+          chmod +x /usr/local/bin/kubectl
+          kubectl version --client
+
+      - name: Roll back to the previous Helm revision
+        if: inputs.helm_rollback
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          ns="sass-platform"; [ "${ENVIRONMENT}" = "staging" ] && ns="sass-platform-staging"
+          kubectl -n "${ns}" get configmap -l owner=helm,name="${HELM_RELEASE}" --sort-by=.metadata.creationTimestamp | tail -5
+          helm rollback "${HELM_RELEASE}" 0 --namespace "${ns}" --wait --timeout 10m
+          kubectl -n "${ns}" rollout status deployment/gateway deployment/console-api deployment/usage deployment/ops-api deployment/web --timeout=5m
+
+      - name: Verify the 5 images exist in GHCR for this SHA (no rebuild)
+        if: ${{ !inputs.helm_rollback }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHORT_SHA: ${{ steps.resolve.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          # ghcr.io packages owned by the repository can be inspected with the
+          # workflow token via the GitHub API (container registry manifest).
+          for svc in ${SERVICES}; do
+            pkg="poorcode/sass-platform/${svc}"
+            encoded="$(printf '%s' "${pkg}" | sed 's|/|%2F|g')"
+            version="${pkg}:${SHORT_SHA}"
+            gh api "/orgs/poorcode/packages/container/${encoded}/versions" --paginate \
+              --jq ".[] | select(.metadata.container.tags | index(\"${SHORT_SHA}\")) | .name" \
+              | grep -q . || {
+                echo "::error::image ghcr.io/${pkg}:${SHORT_SHA} was not found; build it on master first (prod promotes the same SHA, no rebuild)"
+                exit 1
+              }
+            echo "found ghcr.io/${version}"
+          done
+
+      - name: Deploy (helm upgrade --install, SOPS-decrypted secrets)
+        if: ${{ !inputs.helm_rollback }}
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          AGE_KEY: ${{ inputs.environment == 'prod' && secrets.PROD_AGE_KEY || secrets.STAGING_AGE_KEY }}
+          SHORT_SHA: ${{ steps.resolve.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.config/sops/age
+          echo "${AGE_KEY}" > ~/.config/sops/age/keys.txt
+          chmod 600 ~/.config/sops/age/keys.txt
+          if [ "${ENVIRONMENT}" = "prod" ]; then
+            ns="sass-platform"; values="values-prod.yaml"; secrets_file="deploy/secrets/prod.enc.yaml"
+          else
+            ns="sass-platform-staging"; values="values-staging.yaml"; secrets_file="deploy/secrets/staging.enc.yaml"
+          fi
+          sops -d "${secrets_file}" > /tmp/release.values.yaml
+          trap 'rm -f /tmp/release.values.yaml ~/.config/sops/age/keys.txt' EXIT
+          helm upgrade --install "${HELM_RELEASE}" "${CHART_PATH}" \
+            --namespace "${ns}" \
+            -f "${CHART_PATH}/${values}" \
+            -f /tmp/release.values.yaml \
+            --set image.tag="${SHORT_SHA}" \
+            --wait --timeout 10m
+          kubectl -n "${ns}" rollout status deployment/gateway deployment/console-api deployment/usage deployment/ops-api deployment/web --timeout=5m
+
+# Rollback procedure (docs/operations/deployment.md §6, runbook「发布回滚」):
+#   - Preferred: rerun this workflow with environment=prod and the previous
+#     good SHA (images still exist in GHCR; same-SHA promotion, no rebuild).
+#   - Or dispatch with helm_rollback=true to roll back to the previous Helm
+#     revision.
+#   - Canary rollback: clear the Redis Set `canary:projects`
+#     (`opsctl canary remove` / DEL) and set canary.enabled=false (or run
+#     `helm upgrade` without the canary image tag); the stable gateway is
+#     unaffected.

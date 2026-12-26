@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/auth"
+	"github.com/poorCode/sass-platform/backend/gateway/internal/canary"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/httpmw"
@@ -16,6 +17,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/estimator"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -35,7 +37,10 @@ type service struct {
 	est       *estimator.Estimator
 	limiter   *ratelimit.Limiter
 	forwarder *proxy.Forwarder
+	canary    *canary.Forwarder
 	metering  metering.Enqueuer
+	metrics   *metrics.Registry
+	drainer   *drainer
 }
 
 func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *service {
@@ -43,37 +48,101 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 		clk = clock.System{}
 	}
 	est := estimator.New()
-	s := &service{
-		cfg:       c,
-		db:        db,
-		rds:       rds,
-		clk:       clk,
-		auth:      auth.New(db, rds, auth.Config{CacheTTL: c.Auth.CacheTTL, NegativeTTL: c.Auth.NegativeTTL}, clk),
-		catalog:   catalog.NewSnapshotter(db),
-		est:       est,
-		forwarder: proxy.NewForwarder(c.Router, est),
-		metering: metering.NewFallbackEnqueuer(metering.FallbackConfig{
-			Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
-			DB:       db,
-			SpoolDir: c.Metering.SpoolDir,
-			Retries:  c.Metering.PGRetries,
-			Observer: metering.ObserverFunc(observeMeteringSignal),
-		}),
+	defQuota := quotaFromConfig(c)
+	snapCfg := catalog.Config{
+		RefreshInterval:     c.Catalog.RefreshInterval,
+		VersionPollInterval: c.Catalog.VersionPollInterval,
+		DefaultQuota:        defQuota,
 	}
-	quotaSource := ratelimit.NewPGQuotaSource(db, rds, ratelimit.DefaultQuota(), 10*time.Second)
-	s.limiter = ratelimit.New(rds, quotaSource, ratelimit.Config{})
+	snap := catalog.NewSnapshotterWithConfig(db, rds, snapCfg)
+	s := &service{
+		cfg:     c,
+		db:      db,
+		rds:     rds,
+		clk:     clk,
+		metrics: metrics.Default(),
+		est:     est,
+		drainer: newDrainer(c.Graceful.DrainTimeout),
+	}
+	s.auth = auth.New(db, rds, auth.Config{
+		CacheTTL:     c.Auth.CacheTTL,
+		NegativeTTL:  c.Auth.NegativeTTL,
+		FallbackHook: s.metrics.AuthRedisFallback,
+	}, clk)
+	s.catalog = snap
+	// Per-Project canary hop (deployment.md §6.2): the stable gateway forwards
+	// to gateway-canary when the authenticated project is in canary:projects.
+	// A nil *redis.Redis must not become a non-nil interface, hence the guard.
+	if rds != nil {
+		s.canary = canary.New(c.Canary, rds)
+	} else {
+		s.canary = canary.New(c.Canary, nil)
+	}
+	s.forwarder = proxy.NewForwarder(c.Router, est)
+	s.forwarder.SetObserver(func(instance, result string, latencyMs int) {
+		s.metrics.RouterForward(instance, result, latencyMs)
+		// Router per-instance breaker state (observability.md §3.2): a
+		// breaker_open rejection marks the instance open (and counts it in
+		// gateway_breaker_open_instances); the next passing request closes it.
+		switch result {
+		case "breaker_open":
+			s.metrics.SetRouterBreakerState(instance, true)
+		case "success":
+			s.metrics.SetRouterBreakerState(instance, false)
+		}
+	})
+	s.metering = metering.NewFallbackEnqueuer(metering.FallbackConfig{
+		Primary:  metering.NewRedisEnqueuer(rds, c.Metering.Stream, c.Metering.MaxLen),
+		DB:       db,
+		SpoolDir: c.Metering.SpoolDir,
+		Retries:  c.Metering.PGRetries,
+		Observer: metering.ObserverFunc(func(sig metering.Signal) {
+			observeMeteringSignal(sig)
+			observeMeteringMetric(s.metrics, sig)
+		}),
+	})
+	// The rate limiter reads per-project quotas and the default quota from
+	// the in-process snapshot (ADR-0012): no PG round trip on the hot path,
+	// and a missing snapshot fails with 503 service_unavailable.
+	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{DefaultQuota: defQuota})
 
 	if db != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := s.catalog.Refresh(ctx); err != nil {
+		if err := snap.Bootstrap(ctx); err != nil {
 			logc.Errorw(ctx, "gateway: initial catalog snapshot load failed", logc.Field("error", err))
 		}
+		snap.Start()
 	}
 	if db != nil && c.Metering.SpoolDir != "" && c.Metering.ReplayInterval > 0 {
 		s.startSpoolReplay()
 	}
 	return s
+}
+
+// quotaFromConfig returns the configured platform default quota with zero
+// fields filled from ratelimit.DefaultQuota().
+func quotaFromConfig(c config.Config) ratelimit.Quota {
+	def := ratelimit.DefaultQuota()
+	q := ratelimit.Quota{
+		RPM:               c.DefaultQuota.RPM,
+		TPM:               c.DefaultQuota.TPM,
+		Concurrency:       c.DefaultQuota.Concurrency,
+		MonthlyTokenQuota: c.DefaultQuota.MonthlyTokenQuota,
+	}
+	if q.RPM <= 0 {
+		q.RPM = def.RPM
+	}
+	if q.TPM <= 0 {
+		q.TPM = def.TPM
+	}
+	if q.Concurrency <= 0 {
+		q.Concurrency = def.Concurrency
+	}
+	if q.MonthlyTokenQuota <= 0 {
+		q.MonthlyTokenQuota = def.MonthlyTokenQuota
+	}
+	return q
 }
 
 // startSpoolReplay runs the spool compensation task (ADR-0011): periodically
@@ -84,7 +153,10 @@ func (s *service) startSpoolReplay() {
 	proc.AddShutdownListener(cancel)
 	replayer := metering.NewSpoolReplayer(
 		s.db, s.cfg.Metering.SpoolDir,
-		metering.ObserverFunc(observeMeteringSignal), nil)
+		metering.ObserverFunc(func(sig metering.Signal) {
+			observeMeteringSignal(sig)
+			observeMeteringMetric(s.metrics, sig)
+		}), nil)
 	go func() {
 		replay := func() {
 			rctx, rcancel := context.WithTimeout(ctx, 30*time.Second)
@@ -139,6 +211,17 @@ func (s *service) authenticate(w http.ResponseWriter, r *http.Request) (auth.Pri
 	return p, true
 }
 
+// maybeCanary forwards the original request to gateway-canary when the
+// authenticated project is in the canary set (deployment.md §6.2). It returns
+// true when the request was relayed (or the relay attempt was abandoned after
+// writing a response) and the handler must stop; false means handle locally.
+func (s *service) maybeCanary(w http.ResponseWriter, r *http.Request, projectID string) bool {
+	if s.canary == nil || !s.canary.ShouldForward(r.Context(), r, projectID) {
+		return false
+	}
+	return s.canary.Forward(w, r)
+}
+
 // writeJSON writes v as a JSON response with status.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -155,5 +238,28 @@ func observeMeteringSignal(s metering.Signal) {
 			logc.Field("signal", string(s.Kind)),
 			logc.Field("request_id", s.RequestID),
 			logc.Field("detail", s.Detail))
+	}
+}
+
+// observeMeteringMetric maps metering signals to the metering business
+// metrics (observability.md §3.3): XADD failures, spool files, dead-letter
+// length and the daily reconciliation difference.
+func observeMeteringMetric(m *metrics.Registry, sig metering.Signal) {
+	if m == nil {
+		return
+	}
+	switch sig.Kind {
+	case metering.SignalXAddFailed:
+		m.AddXADDFailure()
+	case metering.SignalSpooled:
+		// A spool file was written; the gauge is refreshed by the spool
+		// directory count when known.
+		m.SetSpoolFiles(int(sig.Count))
+	case metering.SignalPGDirectFailed:
+		m.SetSpoolFiles(int(sig.Count))
+	case metering.SignalDeadLetter:
+		m.SetDeadLetterLength(sig.Count)
+	case metering.SignalReconcileDiff:
+		m.SetDailyReconciliationDiff(float64(sig.Count))
 	}
 }

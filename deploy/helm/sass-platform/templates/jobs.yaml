@@ -1,0 +1,104 @@
+{{- if .Values.migrate.enabled }}
+# Pre-install/pre-upgrade migration hook (deployment.md §7): runs
+# `migrate migrate` before the new Pods roll; golang-migrate serialises
+# concurrent callers with a PostgreSQL advisory lock. Forward-compatible
+# migrations only; on failure Helm aborts the upgrade (runbook「迁移失败」).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-10"
+    "helm.sh/hook-delete-policy": {{ .Values.migrate.hookDeletePolicy | quote }}
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "migrate") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          # The console-api image (same short SHA) bundles /app/migrate.
+          image: {{ include "sass-platform.image" (dict "root" . "component" "console-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/migrate", "migrate"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sass-platform.secretName" . }}
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+{{- if .Values.seedCatalog.enabled }}
+---
+# Post-install/post-upgrade catalog seed hook (deployment.md §7): idempotent
+# import of configs/models.yaml (baked into the console-api image) writing
+# ops_audit_events with actor=system.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-catalog
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: seed-catalog
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-delete-policy": {{ .Values.seedCatalog.hookDeletePolicy | quote }}
+spec:
+  backoffLimit: {{ .Values.seedCatalog.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.seedCatalog.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "seed-catalog") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: seed-catalog
+          image: {{ include "sass-platform.image" (dict "root" . "component" "console-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          workingDir: /app
+          command: ["/app/migrate", "seed-catalog", "-f", "/app/configs/models.yaml"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sass-platform.secretName" . }}
+                  key: DATABASE_URL
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

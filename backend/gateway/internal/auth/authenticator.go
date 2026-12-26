@@ -45,6 +45,10 @@ type Config struct {
 	CacheTTL time.Duration
 	// NegativeTTL is the negative cache TTL (default 5s).
 	NegativeTTL time.Duration
+	// FallbackHook, when set, is called every time an auth request misses or
+	// cannot read the Redis cache and falls back to PostgreSQL
+	// (gateway_auth_redis_fallbacks_total, observability.md §3.1).
+	FallbackHook func()
 }
 
 // Authenticator performs API-key authentication with the Redis auth cache and
@@ -94,6 +98,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, authHeader string) (Pr
 		return decide(entry, a.clk.Now())
 	}
 
+	if a.cfg.FallbackHook != nil {
+		a.cfg.FallbackHook()
+	}
 	entry, negative, err := a.loadPG(ctx, hash)
 	if err != nil {
 		logc.Errorw(ctx, "api key lookup failed", logc.Field("error", err))

@@ -16,6 +16,9 @@ func TestLoadGatewayYAML(t *testing.T) {
 	t.Setenv("ROUTER_ENDPOINTS", `["http://router-1:9000","http://router-2:9000"]`)
 	t.Setenv("X_PLATFORM_SERVICE_TOKEN", "svc-secret")
 	t.Setenv("METERING_SPOOL_DIR", "/tmp/spool-test")
+	t.Setenv("CANARY_MODE", "false")
+	t.Setenv("CANARY_PROJECTS", "canary:projects")
+	t.Setenv("CANARY_GATEWAY_ENDPOINTS", `["http://gateway-canary:8080"]`)
 
 	var c config.Config
 	path := filepath.Join("..", "..", "etc", "gateway.yaml")
@@ -54,9 +57,54 @@ func TestLoadGatewayYAML(t *testing.T) {
 	if c.Catalog.RefreshInterval.String() != "30s" || c.Catalog.VersionPollInterval.String() != "1s" {
 		t.Fatalf("Catalog = %+v", c.Catalog)
 	}
+	if c.Router.MaxRetries != 1 || c.Router.MaxIdleConnsPerHost != 100 || c.Router.MaxConnsPerHost != 500 || c.Router.IdleConnTimeout.String() != "1m30s" {
+		t.Fatalf("Router retry/pool = %+v", c.Router)
+	}
+	if c.DefaultQuota.RPM != 600 || c.DefaultQuota.TPM != 200000 || c.DefaultQuota.Concurrency != 50 || c.DefaultQuota.MonthlyTokenQuota != 10000000 {
+		t.Fatalf("DefaultQuota = %+v", c.DefaultQuota)
+	}
+	if c.Graceful.DrainTimeout.String() != "1m0s" {
+		t.Fatalf("Graceful = %+v", c.Graceful)
+	}
+	if c.Shutdown.WaitTime.String() != "1m10s" {
+		t.Fatalf("Shutdown = %+v", c.Shutdown)
+	}
 	// The gateway disables go-zero native middlewares that conflict with raw
 	// body reads and long upstream calls.
 	if c.Middlewares.Timeout || c.Middlewares.MaxBytes || c.Middlewares.Breaker || c.Middlewares.Shedding || c.Middlewares.MaxConns {
 		t.Fatalf("native middlewares = %+v", c.Middlewares)
+	}
+	// T-OBS-02/§2: native Log/Trace are replaced by internal/obslog and
+	// internal/otelx; Verbose must stay off (it buffers full response bodies);
+	// built-in Prometheus HTTP metrics stay enabled.
+	if c.Middlewares.Log || c.Middlewares.Trace {
+		t.Fatalf("native Log/Trace must be disabled: %+v", c.Middlewares)
+	}
+	if !c.Middlewares.Prometheus {
+		t.Fatalf("native Prometheus middleware should be enabled: %+v", c.Middlewares)
+	}
+	if c.Verbose {
+		t.Fatal("gateway Verbose must be disabled (buffers full response bodies)")
+	}
+	if c.Log.Encoding != "json" {
+		t.Fatalf("Log.Encoding = %q, want json", c.Log.Encoding)
+	}
+	if !c.Telemetry.Disabled {
+		t.Fatal("native go-zero Telemetry must be disabled (internal/otelx owns tracing)")
+	}
+	// Deployment §4: DevServer is the internal metrics port; pprof is off.
+	if c.DevServer.Port != 6060 || !c.DevServer.EnableMetrics || c.DevServer.EnablePprof {
+		t.Fatalf("DevServer = %+v, want port 6060 / metrics on / pprof off", c.DevServer)
+	}
+	// Deployment §6.2: the stable gateway points at gateway-canary; the set
+	// name and mode come from env.
+	if c.Canary.Mode {
+		t.Fatal("Canary.Mode = true, want stable gateway (false)")
+	}
+	if c.Canary.SetKey != "canary:projects" {
+		t.Fatalf("Canary.SetKey = %q, want canary:projects", c.Canary.SetKey)
+	}
+	if len(c.Canary.Endpoints) != 1 || c.Canary.Endpoints[0] != "http://gateway-canary:8080" {
+		t.Fatalf("Canary.Endpoints = %v", c.Canary.Endpoints)
 	}
 }

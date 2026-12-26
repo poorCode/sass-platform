@@ -23,6 +23,9 @@ backend/
     errorcatalog/ generated v1 error catalog (code -> 中文说明/建议动作/是否可重试) + Lookup/All
     estimator/    local tiktoken BPE tokenizer (OpenAI families) + bytes/4 fallback, usage_note constants, Reserve formula
     httpmw/       CSRF double-check, JSON-only content type, security headers, request-ID middleware
+    metrics/      Prometheus business metrics registry (gateway/router/metering/console/infra, IMP-17)
+    obslog/       unified logx JSON fields, one-per-request summary log + scrubbing writer (IMP-17)
+    otelx/        OpenTelemetry tracing (W3C traceparent, ParentBased(TraceIDRatio), otlpgrpc, spans, IMP-17)
     ids/          injectable prefixed-ULID generator (Real / deterministic NewSequence)
     metering/     metering Event/UsageEvent/CallRecord shape, Redis enqueuer, fallback chain
                   (XADD→PG→spool→replay), transactional PG writer, upstream_error sanitization,
@@ -86,12 +89,12 @@ Schema notes for later tickets:
   on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.NewTempDB(t)` opens
   an empty throwaway database when a test exercises the migration itself.
 
-Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2:
+Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2 (one command writes both the Go package data and the web console JSON consumed by `/docs` and the call-record detail):
 
 ```sh
 cd backend
-go run ./cmd/errorcatalog -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
-go run ./cmd/errorcatalog -check -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go
+go run ./cmd/errorcatalog -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go -json-out ../web/src/lib/error-catalog.json
+go run ./cmd/errorcatalog -check -in ../docs/api/v1-contract.md -out internal/errorcatalog/catalog_gen.go -json-out ../web/src/lib/error-catalog.json
 ```
 
 Shared-library conventions (IMP-03):

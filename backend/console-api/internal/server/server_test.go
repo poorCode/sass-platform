@@ -18,6 +18,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/server"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -133,10 +134,12 @@ func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string
 }
 
 func restConf(port int) rest.RestConf {
+	lc := logx.LogConf{Mode: "console", Level: "error"}
+	obslog.ApplyLogConf(&lc, "console-api-test")
 	return rest.RestConf{
 		ServiceConf: service.ServiceConf{
 			Name: "console-api-test",
-			Log:  logx.LogConf{Mode: "console", Level: "error"},
+			Log:  lc,
 		},
 		Host: "127.0.0.1",
 		Port: port,

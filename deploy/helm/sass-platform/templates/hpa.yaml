@@ -1,0 +1,26 @@
+{{- range $component := list (dict "name" "gateway" "svc" .Values.gateway) (dict "name" "console-api" "svc" .Values.consoleApi) (dict "name" "web" "svc" .Values.web) }}
+{{- if $component.svc.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $component.name }}
+  labels:
+    {{- include "sass-platform.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component.name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ $component.name }}
+  minReplicas: {{ $component.svc.autoscaling.minReplicas }}
+  maxReplicas: {{ $component.svc.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $component.svc.autoscaling.targetCPUUtilizationPercentage }}
+---
+{{- end }}
+{{- end }}

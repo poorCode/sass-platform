@@ -14,7 +14,11 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/clock"
+	"github.com/poorCode/sass-platform/backend/internal/httpmw"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
+	"github.com/poorCode/sass-platform/backend/internal/metrics"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
 	"github.com/poorCode/sass-platform/backend/usage/internal/config"
 	"github.com/poorCode/sass-platform/backend/usage/internal/consumer"
 	"github.com/poorCode/sass-platform/backend/usage/internal/jobs"
@@ -40,6 +44,11 @@ type service struct {
 	db       *sql.DB
 	rds      *redis.Redis
 	observer metering.Observer
+	metrics  *metrics.Registry
+	stream   string
+	dead     string
+	group    string
+	spoolDir string
 	ready    func(ctx context.Context) bool
 }
 
@@ -50,15 +59,35 @@ func New(c config.Config, db *sql.DB, rds *redis.Redis) *Process {
 
 // NewWithClock builds the usage process with an injectable clock (tests).
 func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) *Process {
+	obslog.ApplyLogConf(&c.Log, obslog.ServiceUsage)
+	obslog.DisableNativeRequestLogging(&c.RestConf)
+	reg := metrics.Default()
 	obs := metering.ObserverFunc(func(s metering.Signal) {
 		logMeteringSignal(s)
+		observeMeteringMetric(reg, s)
 	})
-	svc := &service{db: db, rds: rds, observer: obs}
+	svc := &service{
+		db:       db,
+		rds:      rds,
+		observer: obs,
+		metrics:  reg,
+		stream:   c.Consumer.Stream,
+		dead:     c.Consumer.DeadLetter,
+		group:    c.Consumer.Group,
+	}
 	srv := rest.MustNewServer(c.RestConf)
+	srv.Use(httpmw.RequestID)
+	srv.Use(otelx.Middleware(obslog.ServiceUsage))
+	srv.Use(otelx.RequestIDAttr())
+	srv.Use(obslog.Middleware(obslog.ServiceUsage, obslog.WithOnFinish(func(sum obslog.Summary) {
+		reg.ConsoleRequest(sum.Endpoint, sum.HTTPStatus)
+	})))
 	srv.AddRoutes([]rest.Route{
 		{Method: http.MethodGet, Path: "/healthz", Handler: svc.healthz},
 		{Method: http.MethodGet, Path: "/readyz", Handler: svc.readyz},
 	})
+	obslog.AddServiceFields(obslog.ServiceUsage)
+	otelx.InstallFromEnv(obslog.ServiceUsage)
 	cons := consumer.New(db, rds, consumer.Config{
 		Stream:        c.Consumer.Stream,
 		DeadLetter:    c.Consumer.DeadLetter,
@@ -94,6 +123,10 @@ func (s *service) healthz(w http.ResponseWriter, _ *http.Request) {
 // readyz reports readiness: PostgreSQL and Redis are reachable.
 func (s *service) readyz(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	// Refresh infrastructure availability + pool metrics and the metering
+	// gauges (stream length, consumer lag, dead-letter length).
+	s.metrics.RecordInfraHealth(ctx, s.db, s.rds)
+	s.refreshMeteringGauges(ctx)
 	if s.db != nil {
 		if err := s.db.PingContext(ctx); err != nil {
 			writeUnavailable(w)
@@ -170,5 +203,50 @@ func logMeteringSignal(s metering.Signal) {
 			logc.Field("project_id", s.ProjectID),
 			logc.Field("detail", s.Detail),
 			logc.Field("count", s.Count))
+	}
+}
+
+// refreshMeteringGauges reads the metering stream length, the consumer group
+// pending count (lag) and the dead-letter stream length from Redis
+// (observability.md §3.3). Redis errors are ignored (readiness reports them).
+func (s *service) refreshMeteringGauges(ctx context.Context) {
+	if s.rds == nil {
+		return
+	}
+	if v, err := s.rds.DoCtx(ctx, "XLEN", s.stream); err == nil {
+		if n, ok := v.(int64); ok {
+			s.metrics.SetMeteringStreamLength(n)
+		}
+	}
+	if s.group != "" && s.stream != "" {
+		if v, err := s.rds.DoCtx(ctx, "XPENDING", s.stream, s.group); err == nil {
+			if n, ok := v.(int64); ok {
+				s.metrics.SetConsumerLag(n)
+			}
+		}
+	}
+	if s.dead != "" {
+		if v, err := s.rds.DoCtx(ctx, "XLEN", s.dead); err == nil {
+			if n, ok := v.(int64); ok {
+				s.metrics.SetDeadLetterLength(n)
+			}
+		}
+	}
+}
+
+// observeMeteringMetric maps metering signals to the metering business
+// metrics (observability.md §3.3): XADD failures, spool files, dead letters
+// and the daily reconciliation difference.
+func observeMeteringMetric(m *metrics.Registry, sig metering.Signal) {
+	if m == nil {
+		return
+	}
+	switch sig.Kind {
+	case metering.SignalXAddFailed:
+		m.AddXADDFailure()
+	case metering.SignalDeadLetter:
+		m.SetDeadLetterLength(sig.Count)
+	case metering.SignalReconcileDiff:
+		m.SetDailyReconciliationDiff(float64(sig.Count))
 	}
 }

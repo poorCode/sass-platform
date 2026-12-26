@@ -1,0 +1,316 @@
+{
+  "uid": "sass-metering",
+  "title": "sass-platform · 计量 (usage)",
+  "description": "Metering stream length, consumer lag, dead letters, XADD failures, spool files and reconciliation diff (observability.md §3.3).",
+  "tags": [
+    "sass-platform"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "sass-platform-prometheus"
+        },
+        "query": {
+          "query": "label_values(gateway_requests_total, namespace)",
+          "refId": "A"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Stream length",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_stream_length{namespace=~\"$namespace\"})",
+          "legendFormat": "Stream length"
+        }
+      ],
+      "description": "metering:events stream length (XLEN).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Consumer lag (pending)",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_consumer_lag{namespace=~\"$namespace\"})",
+          "legendFormat": "Consumer lag (pending)"
+        }
+      ],
+      "description": "Pending entries in the usage consumer group.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Dead-letter length",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_dead_letter_length{namespace=~\"$namespace\"})",
+          "legendFormat": "Dead-letter length"
+        }
+      ],
+      "description": "metering:dead stream length (alerts above 0).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Spool files",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 6
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_spool_files{namespace=~\"$namespace\"})",
+          "legendFormat": "Spool files"
+        }
+      ],
+      "description": "Gateway per-Pod emptyDir spool files awaiting replay.",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Consumer lag and dead letters",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_consumer_lag{namespace=~\"$namespace\"})",
+          "legendFormat": "lag (pending)"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_dead_letter_length{namespace=~\"$namespace\"})",
+          "legendFormat": "dead letters"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "Metering stream length",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 6,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_stream_length{namespace=~\"$namespace\"})",
+          "legendFormat": "stream length"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "title": "XADD failures",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "sum(increase(metering_xadd_failures_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "XADD failures/5m"
+        }
+      ],
+      "description": "Silent metering loss signal: XADD into Redis failed (fallback chain engaged).",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Spool files and reconciliation diff",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 8
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "sass-platform-prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_spool_files{namespace=~\"$namespace\"})",
+          "legendFormat": "spool files"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "sass-platform-prometheus"
+          },
+          "expr": "max(metering_daily_reconciliation_diff{namespace=~\"$namespace\"})",
+          "legendFormat": "reconcile diff"
+        }
+      ],
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        }
+      }
+    }
+  ]
+}

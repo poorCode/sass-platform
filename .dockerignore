@@ -1,0 +1,21 @@
+# Docker build context is the repository root for both images
+# (backend/Dockerfile and web/Dockerfile). Keep the context small and never
+# send secrets, VCS metadata, submodules or local build output to the daemon.
+.git
+.ai-context
+.claude
+**/.env
+**/.env.*
+*.enc.yaml
+web/node_modules
+web/.next
+web/out
+web/coverage
+web/test-results
+web/playwright-report
+web/.e2e
+backend/coverage.out
+coverage.out
+**/*.test
+**/__pycache__
+.DS_Store

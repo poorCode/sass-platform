@@ -35,6 +35,52 @@ type Config struct {
 	// Catalog configures the in-process model catalog snapshot refresh
 	// (data-plane-gateway §7, ADR-0012).
 	Catalog CatalogConf
+
+	// DefaultQuota is the platform default quota for projects without a
+	// quotas row, held in the gateway's in-process snapshot
+	// (docs/data/quota-and-rate-limit.md §1, ADR-0012).
+	DefaultQuota QuotaConf `json:",optional"`
+
+	// Graceful configures the graceful-shutdown drain window
+	// (data-plane-gateway §8).
+	Graceful GracefulConf `json:",optional"`
+
+	// Canary configures the per-Project canary hop (deployment.md §6.2).
+	Canary CanaryConf `json:",optional"`
+}
+
+// CanaryConf configures the per-Project canary hop
+// (docs/operations/deployment.md §6.2): when the stable gateway has
+// authenticated a request whose Project is a member of the Redis Set
+// Canary.SetKey (canary:projects), it forwards the original request to
+// Canary.Endpoints (the gateway-canary Service) with X-Canary-Hop: 1. The
+// gateway-canary Deployment runs with Mode=true (and no endpoints) and never
+// forwards; a gateway receiving X-Canary-Hop never forwards either.
+type CanaryConf struct {
+	// Mode marks this deployment as the canary: it never forwards requests.
+	Mode bool `json:",default=false"`
+	// SetKey is the Redis Set holding the canary project IDs
+	// (default canary:projects).
+	SetKey string `json:",default=canary:projects"`
+	// Endpoints are the gateway-canary Service addresses
+	// (e.g. http://gateway-canary.<ns>.svc.cluster.local:8080); empty
+	// disables the hop. Non-sensitive, values-<env>.yaml.
+	Endpoints []string `json:",optional"`
+}
+
+// QuotaConf is the platform default project quota (docs/data/quota-and-rate-limit.md §1).
+type QuotaConf struct {
+	RPM               int   `json:",default=600"`
+	TPM               int64 `json:",default=200000"`
+	Concurrency       int   `json:",default=50"`
+	MonthlyTokenQuota int64 `json:",default=10000000"`
+}
+
+// GracefulConf configures graceful shutdown (data-plane-gateway §8).
+type GracefulConf struct {
+	// DrainTimeout is how long in-flight requests may finish after SIGTERM
+	// before streaming requests are force-cancelled (default 60s).
+	DrainTimeout time.Duration `json:",default=60s"`
 }
 
 // AuthConf configures API-key authentication caching.
@@ -66,6 +112,15 @@ type RouterConf struct {
 	StreamIdleTimeout time.Duration `json:",default=120s"`
 	// StreamTotalTimeout bounds a whole stream (default 30m).
 	StreamTotalTimeout time.Duration `json:",default=30m"`
+	// MaxRetries is the number of retries on another Router instance when no
+	// response bytes were received yet (default 1; data-plane-gateway §3).
+	MaxRetries int `json:",default=1"`
+	// MaxIdleConnsPerHost is the upstream connection pool idle size (default 100).
+	MaxIdleConnsPerHost int `json:",default=100"`
+	// MaxConnsPerHost is the upstream connection pool per-host cap (default 500).
+	MaxConnsPerHost int `json:",default=500"`
+	// IdleConnTimeout is the upstream idle connection timeout (default 90s).
+	IdleConnTimeout time.Duration `json:",default=90s"`
 }
 
 // MeteringConf configures the metering event enqueue and fallback chain

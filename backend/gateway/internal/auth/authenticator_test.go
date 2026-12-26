@@ -447,3 +447,36 @@ func TestAuthenticate_ReadsSharedFormatWrittenExternally(t *testing.T) {
 		t.Fatalf("error = %v, want 403 project_archived from cached entry", appErr)
 	}
 }
+
+// T-OBS-03 / §3.1: an auth request that misses or cannot read the Redis cache
+// and falls back to PostgreSQL increments the fallback hook; a positive cache
+// hit does not.
+func TestAuthenticate_FallbackHookOnCacheMissAndRedisError(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	calls := 0
+	a := auth.New(f.db, f.rds, auth.Config{FallbackHook: func() { calls++ }}, f.clk)
+	// First call: cache miss -> PG fallback -> hook fires once.
+	if _, appErr := a.Authenticate(context.Background(), bearer(f.key)); appErr != nil {
+		t.Fatalf("first auth: %v", appErr)
+	}
+	if calls != 1 {
+		t.Fatalf("fallback hook calls after cold cache = %d, want 1", calls)
+	}
+	// Second call: positive cache hit -> no fallback.
+	if _, appErr := a.Authenticate(context.Background(), bearer(f.key)); appErr != nil {
+		t.Fatalf("second auth: %v", appErr)
+	}
+	if calls != 1 {
+		t.Fatalf("fallback hook calls after warm cache = %d, want 1", calls)
+	}
+	// Redis down -> fallback to PG -> hook fires again.
+	down := redis.MustNewRedis(redis.RedisConf{Host: closedRedisAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	a2 := auth.New(f.db, down, auth.Config{FallbackHook: func() { calls++ }}, f.clk)
+	if _, appErr := a2.Authenticate(context.Background(), bearer(f.key)); appErr != nil {
+		t.Fatalf("auth with redis down: %v", appErr)
+	}
+	if calls != 2 {
+		t.Fatalf("fallback hook calls after redis error = %d, want 2", calls)
+	}
+}

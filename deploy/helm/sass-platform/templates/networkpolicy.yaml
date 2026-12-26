@@ -1,0 +1,133 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy }}
+{{- /* Minimal allow per deployment.md §5. Every workload pod is selected by
+       its NetworkPolicy, so anything not listed below is denied:
+       gateway:      ingress from public Gateway; egress PG/Redis/Router/OTel/monitoring
+       console-api:  ingress from web only; egress PG/Redis/OTel/monitoring
+       usage:        no ingress (only monitoring scrape); egress PG/Redis/OTel/monitoring
+       ops-api:      ingress from web only; egress PG/Redis/OTel/monitoring
+       web:          ingress from public + internal Gateway; egress console-api/ops-api + OTel/monitoring
+       All components accept metrics :6060 from the monitoring namespace only. */}}
+{{- $components := list
+      (dict "name" "gateway" "ingress" (list "public-gateway"))
+      (dict "name" "console-api" "ingress" (list "web"))
+      (dict "name" "usage" "ingress" (list))
+      (dict "name" "ops-api" "ingress" (list "web"))
+      (dict "name" "web" "ingress" (list "public-gateway" "internal-gateway")) }}
+{{- range $c := $components }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $c.name }}
+  labels:
+    {{- include "sass-platform.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c.name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" $ "component" $c.name) | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- if $c.ingress }}
+    {{- range $src := $c.ingress }}
+    {{- if eq $src "public-gateway" }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: sass-platform-gw
+      ports:
+        - protocol: TCP
+          port: http
+    {{- else if eq $src "internal-gateway" }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.ingressNamespace }}
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: sass-platform-internal-gw
+      ports:
+        - protocol: TCP
+          port: http
+    {{- else if eq $src "web" }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "web") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
+    {{- end }}
+    {{- end }}
+    # Metrics :6060: scraping from the monitoring namespace only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.monitoringNamespace }}
+      ports:
+        - protocol: TCP
+          port: metrics
+  egress:
+    # DNS resolution (kube-dns in kube-system).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # OTel Collector (otlpgrpc 4317) in the monitoring namespace.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $np.monitoringNamespace }}
+      ports:
+        - protocol: TCP
+          port: {{ $np.egress.otelPort }}
+    {{- if ne $c.name "web" }}
+    # PG / Redis / Router endpoints (managed instances or in-cluster data
+    # tier). Restrict allowedCIDRs per environment in values-<env>.yaml.
+    {{- range $cidr := $np.egress.allowedCIDRs }}
+    - to:
+        - ipBlock:
+            cidr: {{ $cidr }}
+    {{- end }}
+    {{- end }}
+    {{- if and (eq $c.name "gateway") $.Values.canary.enabled }}
+    # stable gateway → gateway-canary Service in the same namespace (deployment.md §6.2).
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "gateway-canary") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
+    {{- if eq $c.name "web" }}
+    # web → console-api / ops-api in the same namespace.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "console-api") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "sass-platform.selectorLabels" (dict "root" $ "component" "ops-api") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
+---
+{{- end }}
+{{- end }}

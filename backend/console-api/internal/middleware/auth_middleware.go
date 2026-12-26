@@ -9,6 +9,8 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/httpmw"
+	"github.com/poorCode/sass-platform/backend/internal/obslog"
+	"github.com/poorCode/sass-platform/backend/internal/otelx"
 )
 
 // AuthMiddleware validates the console session cookie (__Host-session), loads
@@ -43,6 +45,9 @@ func (m *AuthMiddleware) Handle(next http.HandlerFunc) http.HandlerFunc {
 		ctx := auth.WithSession(r.Context(), sess)
 		ctx = auth.WithRawSessionCookie(ctx, c.Value)
 		ctx = httpmw.WithCSRFToken(ctx, sess.CSRFToken)
+		// T-OBS-02: the summary log carries the tenant org id.
+		obslog.SetOrg(ctx, sess.CurrentOrgID)
+		otelx.SetTenantAttrs(ctx, sess.CurrentOrgID, "", "")
 		next(w, r.WithContext(ctx))
 	}
 }

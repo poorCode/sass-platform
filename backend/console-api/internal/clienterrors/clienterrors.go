@@ -51,6 +51,9 @@ type Service struct {
 	RateLimit int
 	// WindowSeconds is the fixed window length (default 60).
 	WindowSeconds int
+	// OnAccepted, when set, is called after a report is accepted (the
+	// console_client_errors_total Prometheus counter, observability.md §3.4).
+	OnAccepted func()
 
 	count atomic.Int64
 }
@@ -150,6 +153,9 @@ func (s *Service) Submit(ctx context.Context, ip string, in Report) (bool, error
 		s.Log(ctx, fields)
 	}
 	s.count.Add(1)
+	if s.OnAccepted != nil {
+		s.OnAccepted()
+	}
 	return true, nil
 }
 

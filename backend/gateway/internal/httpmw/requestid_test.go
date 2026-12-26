@@ -115,3 +115,39 @@ func TestClientRequestID_EchoAndReject(t *testing.T) {
 		}
 	})
 }
+
+// deployment.md §6.2: a hopped request (X-Canary-Hop: 1) adopts the stable
+// gateway's propagated X-Request-Id so the client's x-request-id matches the
+// canary CallRecord; normal requests never adopt a client-supplied value.
+func TestRequestID_AdoptsPropagatedCanaryRequestIDOnlyOnHop(t *testing.T) {
+	t.Parallel()
+	rid := "req_01JZZZZZZZZZZZZZZZZZZZZZZZ"
+	run := func(headers map[string]string) string {
+		var got string
+		h := httpmw.RequestID(func(w http.ResponseWriter, r *http.Request) {
+			got = reqid.FromContext(r.Context())
+			w.WriteHeader(http.StatusOK)
+		})
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Header().Get("x-request-id") != got {
+			t.Fatalf("header = %q, context = %q", rec.Header().Get("x-request-id"), got)
+		}
+		return got
+	}
+	if got := run(map[string]string{"X-Canary-Hop": "1", "X-Request-Id": rid}); got != rid {
+		t.Fatalf("hopped request id = %q, want %q", got, rid)
+	}
+	if got := run(map[string]string{"X-Request-Id": rid}); got == rid {
+		t.Fatal("non-hopped request must not adopt X-Request-Id")
+	}
+	for _, bad := range []string{"", "req_short", "req_" + strings.Repeat("a", 26), "other_" + strings.Repeat("A", 26)} {
+		if got := run(map[string]string{"X-Canary-Hop": "1", "X-Request-Id": bad}); !strings.HasPrefix(got, "req_") || got == bad || len(got) != len(rid) {
+			t.Fatalf("malformed propagated id %q -> %q", bad, got)
+		}
+	}
+}
