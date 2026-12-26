@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
@@ -129,26 +128,23 @@ func decodeIDCursor(cursor string) (time.Time, string, bool, error) {
 	}
 	raw, err := pagination.DecodeCursor(cursor)
 	if err != nil {
-		return time.Time{}, "", false, apperror.ValidationFailed("cursor", pagination.ErrInvalidCursor.Error())
+		return time.Time{}, "", false, pagination.CursorError()
 	}
 	tsRaw, id, ok := strings.Cut(raw, "|")
 	if !ok || tsRaw == "" || id == "" {
-		return time.Time{}, "", false, apperror.ValidationFailed("cursor", pagination.ErrInvalidCursor.Error())
+		return time.Time{}, "", false, pagination.CursorError()
 	}
 	nanos, err := strconv.ParseInt(tsRaw, 10, 64)
 	if err != nil {
-		return time.Time{}, "", false, apperror.ValidationFailed("cursor", pagination.ErrInvalidCursor.Error())
+		return time.Time{}, "", false, pagination.CursorError()
 	}
 	return time.Unix(0, nanos).UTC(), id, true, nil
 }
 
-// pageLimit validates the raw limit int from a query struct: 0 means default
-// (50), values above MaxLimit (100) are rejected as 400 validation_failed.
+// pageLimit validates the raw limit int from a query struct via the shared
+// pagination helper (0/negative → default 50, > MaxLimit → 400).
 func pageLimit(limit int) (int, error) {
-	if limit > pagination.MaxLimit {
-		return 0, apperror.ValidationFailed("limit", pagination.ErrInvalidLimit.Error())
-	}
-	return pagination.ClampLimit(limit), nil
+	return pagination.CheckLimit(limit)
 }
 
 // isUniqueViolation reports whether err is a PostgreSQL unique_violation

@@ -75,12 +75,9 @@ func (s *Service) ListEvents(ctx context.Context, sess *auth.Session, in ListInp
 	if err != nil {
 		return nil, err
 	}
-	limit := in.Limit
-	if limit == 0 {
-		limit = pagination.DefaultLimit
-	}
-	if limit < 1 || limit > pagination.MaxLimit {
-		return nil, apperror.ValidationFailed("limit", fmt.Sprintf("limit must be between 1 and %d", pagination.MaxLimit))
+	limit, lerr := pagination.CheckLimit(in.Limit)
+	if lerr != nil {
+		return nil, lerr
 	}
 	var from, to *time.Time
 	if in.From != "" {
@@ -105,11 +102,11 @@ func (s *Service) ListEvents(ctx context.Context, sess *auth.Session, in ListInp
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursorCreated, cursorID, derr = decodeTimeIDCursor(raw)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 	}
 	var targetType, targetID string
@@ -185,17 +182,9 @@ func nullableTime(t time.Time) any {
 }
 
 func encodeTimeIDCursor(t time.Time, id string) string {
-	return t.UTC().Format(time.RFC3339Nano) + "|" + id
+	return pagination.EncodeTimeIDCursor(t, id)
 }
 
 func decodeTimeIDCursor(raw string) (time.Time, string, error) {
-	ts, id, ok := strings.Cut(raw, "|")
-	if !ok || ts == "" || id == "" {
-		return time.Time{}, "", fmt.Errorf("bad cursor")
-	}
-	t, err := time.Parse(time.RFC3339Nano, ts)
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	return t, id, nil
+	return pagination.DecodeTimeIDCursorRaw(raw)
 }

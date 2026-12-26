@@ -252,12 +252,9 @@ func (s *Service) ListRecords(ctx context.Context, sess *auth.Session, in ListIn
 	if err != nil {
 		return nil, err
 	}
-	limit := in.Limit
-	if limit == 0 {
-		limit = pagination.DefaultLimit
-	}
-	if limit < 1 || limit > pagination.MaxLimit {
-		return nil, apperror.ValidationFailed("limit", fmt.Sprintf("limit must be between 1 and %d", pagination.MaxLimit))
+	limit, lerr := pagination.CheckLimit(in.Limit)
+	if lerr != nil {
+		return nil, lerr
 	}
 	sort, err := parseSort(in.Sort)
 	if err != nil {
@@ -284,11 +281,11 @@ func (s *Service) ListRecords(ctx context.Context, sess *auth.Session, in ListIn
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursor, derr = decodeRecordCursor(raw, sort.field)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		hasCursor = true
 	}

@@ -2,9 +2,12 @@ package pagination_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 )
 
@@ -129,5 +132,45 @@ func TestPageFromItems_BuildsNextCursorOnlyWhenMore(t *testing.T) {
 	}
 	if raw != "b" {
 		t.Fatalf("next cursor value = %q, want last returned item id %q", raw, "b")
+	}
+}
+
+// Review B2: shared error/limit/cursor helpers produce one consistent
+// validation_failed shape for console-api and ops-api lists.
+func TestSharedErrorAndCursorHelpers(t *testing.T) {
+	t.Parallel()
+	// CheckLimit: 0/negative → default, above max → limit error.
+	if got, err := pagination.CheckLimit(0); err != nil || got != 50 {
+		t.Fatalf("CheckLimit(0) = (%d, %v), want (50, nil)", got, err)
+	}
+	if got, err := pagination.CheckLimit(100); err != nil || got != 100 {
+		t.Fatalf("CheckLimit(100) = (%d, %v), want (100, nil)", got, err)
+	}
+	if _, err := pagination.CheckLimit(101); err == nil {
+		t.Fatal("CheckLimit(101) = nil error, want limit error")
+	}
+	// ParseQueryLimit: empty → default; invalid → limit error.
+	if got, err := pagination.ParseQueryLimit(""); err != nil || got != 50 {
+		t.Fatalf("ParseQueryLimit(\"\") = (%d, %v)", got, err)
+	}
+	if _, err := pagination.ParseQueryLimit("abc"); err == nil {
+		t.Fatal("ParseQueryLimit(abc) = nil error")
+	}
+	// Time-ID cursor round trip: encode raw → opaque → decode back.
+	ts := time.Date(2026, 12, 25, 10, 0, 0, 123456000, time.UTC)
+	cur := pagination.EncodeCursor(pagination.EncodeTimeIDCursor(ts, "prj_1"))
+	gotTS, gotID, err := pagination.DecodeTimeIDCursor(cur)
+	if err != nil || !gotTS.Equal(ts) || gotID != "prj_1" {
+		t.Fatalf("DecodeTimeIDCursor = (%v, %q, %v)", gotTS, gotID, err)
+	}
+	if _, _, err := pagination.DecodeTimeIDCursor("not-a-cursor"); err == nil {
+		t.Fatal("DecodeTimeIDCursor(invalid) = nil error")
+	}
+	// Error helpers name the offending param.
+	for _, err := range []error{pagination.LimitError(), pagination.CursorError()} {
+		var aerr *apperror.Error
+		if !errors.As(err, &aerr) || aerr.Code != "validation_failed" || aerr.Param == nil {
+			t.Fatalf("err = %v, want validation_failed with param", err)
+		}
 	}
 }

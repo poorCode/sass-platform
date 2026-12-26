@@ -418,7 +418,7 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 	if _, _, err := s.requirePermission(ctx, sess, rbac.Read); err != nil {
 		return nil, err
 	}
-	limit, err := parseLimit(in.Limit)
+	limit, err := pagination.CheckLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -427,11 +427,11 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursorCreated, cursorID, derr = decodeTimeIDCursor(raw)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 	}
 	scope, err := scopeFor(sess)
@@ -475,22 +475,14 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 	return &InvitationPage{Items: items, NextCursor: next}, nil
 }
 
-// encodeTimeIDCursor encodes a (time, id) pagination key.
+// encodeTimeIDCursor encodes the shared (time, id) pagination key.
 func encodeTimeIDCursor(t time.Time, id string) string {
-	return t.UTC().Format(time.RFC3339Nano) + "|" + id
+	return pagination.EncodeTimeIDCursor(t, id)
 }
 
 // decodeTimeIDCursor decodes a cursor produced by encodeTimeIDCursor.
 func decodeTimeIDCursor(raw string) (time.Time, string, error) {
-	i := strings.IndexByte(raw, '|')
-	if i <= 0 || i == len(raw)-1 {
-		return time.Time{}, "", fmt.Errorf("invalid cursor")
-	}
-	ts, err := time.Parse(time.RFC3339Nano, raw[:i])
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	return ts, raw[i+1:], nil
+	return pagination.DecodeTimeIDCursorRaw(raw)
 }
 
 // isUniqueViolation reports whether err is a PostgreSQL unique_violation

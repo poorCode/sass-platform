@@ -14,7 +14,6 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
-	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
@@ -77,18 +76,15 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
 	}
-	limit := in.Limit
-	if limit == 0 {
-		limit = pagination.DefaultLimit
-	}
-	if limit < 1 || limit > pagination.MaxLimit {
-		return nil, apperror.ValidationFailed("limit", fmt.Sprintf("limit must be between 1 and %d", pagination.MaxLimit))
+	limit, lerr := pagination.CheckLimit(in.Limit)
+	if lerr != nil {
+		return nil, lerr
 	}
 	after := ""
 	if in.Cursor != "" {
 		v, err := pagination.DecodeCursor(in.Cursor)
 		if err != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		after = v
 	}

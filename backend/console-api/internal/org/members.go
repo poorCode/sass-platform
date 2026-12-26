@@ -4,11 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
-	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
@@ -48,7 +46,7 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 	if err != nil {
 		return nil, err
 	}
-	limit, err := parseLimit(in.Limit)
+	limit, err := pagination.CheckLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -57,11 +55,11 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursorJoined, cursorID, derr = decodeMemberCursor(raw)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 	}
 	scope, err := scopeFor(sess)
@@ -115,18 +113,6 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 		next = &c
 	}
 	return &MemberPage{Items: items, NextCursor: next}, nil
-}
-
-// parseLimit validates the request limit: 0 means the default; out-of-range
-// or negative values are 400 validation_failed with param "limit".
-func parseLimit(limit int) (int, error) {
-	if limit == 0 {
-		return pagination.DefaultLimit, nil
-	}
-	if limit < 1 || limit > pagination.MaxLimit {
-		return 0, apperror.ValidationFailed("limit", "limit must be between 1 and "+strconv.Itoa(pagination.MaxLimit))
-	}
-	return limit, nil
 }
 
 // encodeMemberCursor encodes the pagination key (RFC3339Nano joined_at +

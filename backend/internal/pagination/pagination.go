@@ -15,6 +15,9 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
 )
 
 const (
@@ -89,6 +92,72 @@ func DecodeCursor(cursor string) (string, error) {
 		return "", ErrInvalidCursor
 	}
 	return value, nil
+}
+
+// LimitError maps an invalid limit to the shared callers' 400
+// validation_failed with param "limit" (console-api and ops-api services use
+// this so every paginated endpoint reports the same error shape).
+func LimitError() error {
+	return apperror.ValidationFailed("limit", "limit must be between 1 and "+strconv.Itoa(MaxLimit))
+}
+
+// CursorError maps an invalid cursor to the shared callers' 400
+// validation_failed with param "cursor".
+func CursorError() error {
+	return apperror.ValidationFailed("cursor", "cursor is invalid")
+}
+
+// ParseQueryLimit parses the raw string limit from a query (empty = default)
+// and returns LimitError() on malformed/out-of-range input.
+func ParseQueryLimit(raw string) (int, error) {
+	n, err := ParseLimit(raw)
+	if err != nil {
+		return 0, LimitError()
+	}
+	return n, nil
+}
+
+// CheckLimit validates a typed limit from a query struct: 0/negative fall back
+// to DefaultLimit; values above MaxLimit return LimitError().
+func CheckLimit(limit int) (int, error) {
+	if limit < 0 || limit > MaxLimit {
+		return 0, LimitError()
+	}
+	if limit == 0 {
+		return DefaultLimit, nil
+	}
+	return limit, nil
+}
+
+// DecodeTimeIDCursor decodes an opaque cursor whose raw key is
+// "<RFC3339Nano>|<id>" (the shared created_at DESC, id DESC pagination key
+// used by console-api and ops-api lists).
+func DecodeTimeIDCursor(cursor string) (time.Time, string, error) {
+	raw, err := DecodeCursor(cursor)
+	if err != nil {
+		return time.Time{}, "", err
+	}
+	return DecodeTimeIDCursorRaw(raw)
+}
+
+// DecodeTimeIDCursorRaw decodes the already-unwrapped "<RFC3339Nano>|<id>"
+// key (the caller has already run DecodeCursor on the opaque cursor).
+func DecodeTimeIDCursorRaw(raw string) (time.Time, string, error) {
+	ts, id, ok := strings.Cut(raw, "|")
+	if !ok || ts == "" || id == "" {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	t, err := time.Parse(time.RFC3339Nano, ts)
+	if err != nil {
+		return time.Time{}, "", ErrInvalidCursor
+	}
+	return t, id, nil
+}
+
+// EncodeTimeIDCursor builds the raw "<RFC3339Nano>|<id>" key for
+// EncodeCursor (callers pass it to EncodeCursor/PageFrom).
+func EncodeTimeIDCursor(t time.Time, id string) string {
+	return t.UTC().Format(time.RFC3339Nano) + "|" + id
 }
 
 // Page is the list response envelope: items plus an optional next cursor.

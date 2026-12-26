@@ -28,7 +28,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -382,7 +381,7 @@ func (s *Service) ListKeys(ctx context.Context, sess *auth.Session, in ListInput
 	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
 	}
-	limit, err := parseLimit(in.Limit)
+	limit, err := pagination.CheckLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -391,11 +390,11 @@ func (s *Service) ListKeys(ctx context.Context, sess *auth.Session, in ListInput
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursorCreated, cursorID, derr = decodeTimeIDCursor(raw)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 	}
 	scope, err := access.ScopeFor(sess)
@@ -767,7 +766,7 @@ func (s *Service) KeyEvents(ctx context.Context, sess *auth.Session, in EventsIn
 	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.AuditRead); err != nil {
 		return nil, err
 	}
-	limit, err := parseLimit(in.Limit)
+	limit, err := pagination.CheckLimit(in.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -776,11 +775,11 @@ func (s *Service) KeyEvents(ctx context.Context, sess *auth.Session, in EventsIn
 	if in.Cursor != "" {
 		raw, derr := pagination.DecodeCursor(in.Cursor)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 		cursorCreated, cursorID, derr = decodeTimeIDCursor(raw)
 		if derr != nil {
-			return nil, apperror.ValidationFailed("cursor", "cursor is invalid")
+			return nil, pagination.CursorError()
 		}
 	}
 	scope, err := access.ScopeFor(sess)
@@ -853,18 +852,6 @@ func (s *Service) invalidateAuthCache(ctx context.Context, hash string) {
 
 func ptrKey(k Key) *Key { return &k }
 
-// parseLimit validates the request limit: 0 means the default; out-of-range
-// values are 400 validation_failed with param "limit".
-func parseLimit(limit int) (int, error) {
-	if limit == 0 {
-		return pagination.DefaultLimit, nil
-	}
-	if limit < 1 || limit > pagination.MaxLimit {
-		return 0, apperror.ValidationFailed("limit", "limit must be between 1 and "+strconv.Itoa(pagination.MaxLimit))
-	}
-	return limit, nil
-}
-
 func nullableTime(t time.Time) any {
 	if t.IsZero() {
 		return nil
@@ -872,20 +859,12 @@ func nullableTime(t time.Time) any {
 	return t
 }
 
-// encodeTimeIDCursor encodes a (time, id) pagination key.
+// encodeTimeIDCursor encodes the shared (time, id) pagination key.
 func encodeTimeIDCursor(t time.Time, id string) string {
-	return t.UTC().Format(time.RFC3339Nano) + "|" + id
+	return pagination.EncodeTimeIDCursor(t, id)
 }
 
 // decodeTimeIDCursor decodes a cursor produced by encodeTimeIDCursor.
 func decodeTimeIDCursor(raw string) (time.Time, string, error) {
-	i := strings.IndexByte(raw, '|')
-	if i <= 0 || i == len(raw)-1 {
-		return time.Time{}, "", fmt.Errorf("invalid cursor")
-	}
-	ts, err := time.Parse(time.RFC3339Nano, raw[:i])
-	if err != nil {
-		return time.Time{}, "", err
-	}
-	return ts, raw[i+1:], nil
+	return pagination.DecodeTimeIDCursorRaw(raw)
 }
