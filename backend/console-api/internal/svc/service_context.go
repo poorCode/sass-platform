@@ -19,6 +19,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
+	"github.com/poorCode/sass-platform/backend/internal/httpmw"
 	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -100,7 +101,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Metrics:      reg,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
-	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
+	ctx.CSRFMiddleware = httpmw.CSRFConfig{SiteOrigin: c.Auth.SiteOrigin}.Handler
 	ctx.RBACMiddleware = middleware.NewRBACMiddleware(db).Handle
 	ctx.LogMiddleware = obslog.Middleware(obslog.ServiceConsoleAPI, obslog.WithOnFinish(func(sum obslog.Summary) {
 		reg.ConsoleRequest(sum.Endpoint, sum.HTTPStatus)

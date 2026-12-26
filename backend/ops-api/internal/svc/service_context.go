@@ -7,6 +7,7 @@ import (
 	"database/sql"
 
 	"github.com/poorCode/sass-platform/backend/internal/clock"
+	"github.com/poorCode/sass-platform/backend/internal/httpmw"
 	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/auth"
@@ -85,7 +86,7 @@ func NewServiceContextWithClock(c config.Config, db *sql.DB, rds *redis.Redis, c
 		Metrics: reg,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
-	ctx.CSRFMiddleware = middleware.NewCSRFMiddleware(c.Auth.SiteOrigin).Handle
+	ctx.CSRFMiddleware = httpmw.CSRFConfig{SiteOrigin: c.Auth.SiteOrigin}.Handler
 	ctx.LogMiddleware = obslog.Middleware(obslog.ServiceOpsAPI, obslog.WithOnFinish(func(sum obslog.Summary) {
 		reg.OpsRequest(sum.Endpoint, sum.HTTPStatus)
 	}))

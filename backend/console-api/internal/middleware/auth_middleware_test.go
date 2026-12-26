@@ -138,7 +138,7 @@ func TestAuthMiddleware_StoresSessionAndRejectsSuspendedOrgExceptAllowed(t *test
 
 func TestCSRFMiddleware_EnforcesTokenAndOriginOnWrites(t *testing.T) {
 	t.Parallel()
-	mw := middleware.NewCSRFMiddleware("https://console.example.com")
+	mw := httpmw.CSRFConfig{SiteOrigin: "https://console.example.com"}
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { called = true; w.WriteHeader(http.StatusOK) })
 
@@ -153,7 +153,7 @@ func TestCSRFMiddleware_EnforcesTokenAndOriginOnWrites(t *testing.T) {
 
 	// Read passes without CSRF.
 	rec := httptest.NewRecorder()
-	mw.Handle(next).ServeHTTP(rec, newReq(http.MethodGet, nil))
+	mw.Handler(next).ServeHTTP(rec, newReq(http.MethodGet, nil))
 	if rec.Code != http.StatusOK || !called {
 		t.Fatalf("GET status = %d called=%v", rec.Code, called)
 	}
@@ -161,14 +161,14 @@ func TestCSRFMiddleware_EnforcesTokenAndOriginOnWrites(t *testing.T) {
 	called = false
 	// Write missing header -> 403 csrf_failed.
 	rec = httptest.NewRecorder()
-	mw.Handle(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) { r.Header.Set("Origin", "https://console.example.com") }))
+	mw.Handler(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) { r.Header.Set("Origin", "https://console.example.com") }))
 	if rec.Code != http.StatusForbidden || called || errorEnvelopeCode(t, rec) != "csrf_failed" {
 		t.Fatalf("missing csrf header status = %d called=%v body=%s", rec.Code, called, rec.Body.String())
 	}
 
 	// Write with header but wrong origin -> 403.
 	rec = httptest.NewRecorder()
-	mw.Handle(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) {
+	mw.Handler(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) {
 		r.Header.Set("X-CSRF-Token", "tok")
 		r.Header.Set("Origin", "https://evil.example.com")
 	}))
@@ -178,7 +178,7 @@ func TestCSRFMiddleware_EnforcesTokenAndOriginOnWrites(t *testing.T) {
 
 	// Write with header + matching origin -> 200.
 	rec = httptest.NewRecorder()
-	mw.Handle(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) {
+	mw.Handler(next).ServeHTTP(rec, newReq(http.MethodPatch, func(r *http.Request) {
 		r.Header.Set("X-CSRF-Token", "tok")
 		r.Header.Set("Origin", "https://console.example.com")
 	}))
