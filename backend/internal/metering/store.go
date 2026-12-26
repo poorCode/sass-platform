@@ -69,7 +69,11 @@ type Signal struct {
 	ProjectID string
 	Detail    string
 	Count     int64
-	Time      time.Time
+	// Ratio carries a fractional value when the signal is a ratio rather than
+	// a count (SignalReconcileDiff: |diff| / usage_events tokens, the alert
+	// unit; Count still carries the raw token difference for logs).
+	Ratio float64
+	Time  time.Time
 }
 
 // ObserverFunc adapts a function to Observer.

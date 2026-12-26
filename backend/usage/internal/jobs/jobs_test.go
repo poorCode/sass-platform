@@ -119,6 +119,29 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	if kinds := o.kinds(); kinds[metering.SignalReconcileDiff] != 1 || kinds[metering.SignalRebuild] != 1 {
 		t.Fatalf("signals = %v", kinds)
 	}
+	// Review A6: the reconcile diff signal carries the ratio in the alerting
+	// unit (|diff| / usage_events tokens = |999-10| / 10) as well as the raw
+	// token diff in Count; the signal time comes from the injected clock.
+	var diffSig *metering.Signal
+	o.mu.Lock()
+	for i := range o.signals {
+		if o.signals[i].Kind == metering.SignalReconcileDiff {
+			diffSig = &o.signals[i]
+		}
+	}
+	o.mu.Unlock()
+	if diffSig == nil {
+		t.Fatal("missing reconcile_diff signal")
+	}
+	if diffSig.Count != 999-10 {
+		t.Errorf("reconcile diff Count = %d, want %d", diffSig.Count, 999-10)
+	}
+	if want := float64(999-10) / 10; diffSig.Ratio != want {
+		t.Errorf("reconcile diff Ratio = %v, want %v", diffSig.Ratio, want)
+	}
+	if !diffSig.Time.Equal(now) {
+		t.Errorf("reconcile diff Time = %v, want injected clock %v", diffSig.Time, now)
+	}
 	if rep.Rebuild == nil || len(rep.Rebuild.Days) != 2 {
 		t.Fatalf("rebuild report = %+v", rep.Rebuild)
 	}

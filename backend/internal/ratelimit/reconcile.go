@@ -39,7 +39,11 @@ type ProjectReconcile struct {
 	RedisBefore       int64
 	// Diff is RedisBefore - UsageEventsTokens (positive = Redis over-counted,
 	// negative = Redis under-counted).
-	Diff  int64
+	Diff int64
+	// Ratio is the absolute difference as a fraction of usage_events tokens:
+	// |Diff| / max(UsageEventsTokens, 1). The daily reconciliation alert
+	// compares this ratio against 0.001 (0.1%, observability.md §4).
+	Ratio float64
 	Fixed bool
 }
 
@@ -114,6 +118,7 @@ func ReconcileMonthlyQuota(ctx context.Context, db *sql.DB, rds *redis.Redis, op
 			RedisBefore:       before,
 			Diff:              before - want,
 		}
+		entry.Ratio = ReconcileRatio(entry.Diff, want)
 		report.ProjectsChecked++
 		if entry.Diff != 0 {
 			report.DiffCount++
@@ -123,7 +128,7 @@ func ReconcileMonthlyQuota(ctx context.Context, db *sql.DB, rds *redis.Redis, op
 			entry.Fixed = true
 			report.FixedCount++
 			report.Differences = append(report.Differences, entry)
-			obs.Observe(Event{Kind: EventReconcileDiff, ProjectID: pid, Diff: entry.Diff})
+			obs.Observe(Event{Kind: EventReconcileDiff, ProjectID: pid, Diff: entry.Diff, Ratio: entry.Ratio})
 			logc.Errorw(ctx, "monthly quota reconciliation difference",
 				logc.Field("project_id", pid),
 				logc.Field("month", monthKey),
@@ -134,6 +139,19 @@ func ReconcileMonthlyQuota(ctx context.Context, db *sql.DB, rds *redis.Redis, op
 		report.Projects = append(report.Projects, entry)
 	}
 	return report, nil
+}
+
+// ReconcileRatio is the alerting unit of the daily reconciliation: the
+// absolute token difference over the authoritative usage_events total
+// (|diff| / max(usageEventsTokens, 1)); both over- and under-counts alert.
+func ReconcileRatio(diff, usageEventsTokens int64) float64 {
+	if diff < 0 {
+		diff = -diff
+	}
+	if usageEventsTokens < 1 {
+		usageEventsTokens = 1
+	}
+	return float64(diff) / float64(usageEventsTokens)
 }
 
 func reconcileNow(opts ReconcileOptions) time.Time {

@@ -262,6 +262,6 @@ func observeMeteringMetric(m *metrics.Registry, sig metering.Signal) {
 	case metering.SignalDeadLetter:
 		m.SetDeadLetterLength(sig.Count)
 	case metering.SignalReconcileDiff:
-		m.SetDailyReconciliationDiff(float64(sig.Count))
+		m.SetDailyReconciliationDiff(sig.Ratio)
 	}
 }

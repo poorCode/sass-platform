@@ -94,6 +94,10 @@ func TestReconcileMonthlyQuota_FixesRedisFromUsageEvents(t *testing.T) {
 	if pidResult.Diff != 9999-400 {
 		t.Errorf("Diff = %d, want %d", pidResult.Diff, 9999-400)
 	}
+	// Review A6: Ratio is the alerting unit |diff| / usage_events tokens.
+	if want := float64(9999-400) / 400; pidResult.Ratio != want {
+		t.Errorf("Ratio = %v, want %v", pidResult.Ratio, want)
+	}
 	if pidResult.Fixed != true {
 		t.Errorf("Fixed = %v, want true", pidResult.Fixed)
 	}
@@ -153,6 +157,10 @@ func TestReconcileMonthlyQuota_MissingRedisKeyCountsAsZeroAndReportsOnlyDifferen
 	}
 	if found.RedisBefore != 0 || found.UsageEventsTokens != 123 || found.Diff != -123 || !found.Fixed {
 		t.Errorf("entry = %+v, want RedisBefore 0 / usage 123 / diff -123 / fixed", found)
+	}
+	// Under-counts alert too: Ratio is positive (absolute diff / usage tokens).
+	if want := 123.0 / 123.0; found.Ratio != want {
+		t.Errorf("Ratio = %v, want %v (absolute ratio)", found.Ratio, want)
 	}
 	if got := redisInt(t, rds, ratelimit.MonthlyQuotaKey(pid, now)); got != 123 {
 		t.Errorf("redis counter = %d, want 123", got)
@@ -268,4 +276,27 @@ func TestReconcileMonthlyQuota_OnlyCurrentMonthPartitionNeeded(t *testing.T) {
 func monthStart(t time.Time) time.Time {
 	start, _ := ratelimit.MonthBounds(t)
 	return start
+}
+
+// Review A6: the ratio is absolute (over- and under-counts both alert) and
+// divides by max(usage_events tokens, 1) so a zero-usage project is finite.
+func TestReconcileRatio(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		diff, tokens int64
+		want         float64
+	}{
+		{0, 100, 0},
+		{10, 10000, 0.001},
+		{-10, 10000, 0.001},
+		{500, 10000, 0.05},
+		{-500, 10000, 0.05},
+		{1, 0, 1},
+		{-5, 0, 5},
+	}
+	for _, tc := range cases {
+		if got := ratelimit.ReconcileRatio(tc.diff, tc.tokens); got != tc.want {
+			t.Errorf("ReconcileRatio(%d, %d) = %v, want %v", tc.diff, tc.tokens, got, tc.want)
+		}
+	}
 }

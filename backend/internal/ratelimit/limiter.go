@@ -58,7 +58,10 @@ type Event struct {
 	// Diff is the reconciliation difference (RedisBefore - UsageEventsTokens)
 	// for EventReconcileDiff events.
 	Diff int64
-	Err  error
+	// Ratio is |Diff| / max(UsageEventsTokens, 1) for EventReconcileDiff
+	// events (the alerting unit, > 0.001 = 0.1%).
+	Ratio float64
+	Err   error
 }
 
 // Observer receives limiter events. Implementations must be safe for

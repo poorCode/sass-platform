@@ -197,7 +197,7 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 		reconcileObs = ratelimit.ObserverFunc(func(e ratelimit.Event) {
 			if e.Kind == ratelimit.EventReconcileDiff {
 				r.cfg.Observer.Observe(metering.Signal{
-					Kind: metering.SignalReconcileDiff, ProjectID: e.ProjectID, Count: e.Diff, Time: time.Now().UTC(),
+					Kind: metering.SignalReconcileDiff, ProjectID: e.ProjectID, Count: e.Diff, Ratio: e.Ratio, Time: r.cfg.Clock.Now().UTC(),
 				})
 			}
 		})
