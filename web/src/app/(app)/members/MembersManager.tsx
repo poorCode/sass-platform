@@ -125,76 +125,74 @@ export function MembersManager({
     <div className="flex flex-col gap-4">
       <OrganizationCard session={session} org={org} />
 
-      <TitledCard
-        title={`成员${members.length > 0 ? `（${members.length}）` : ""}`}
-        headerAction={
-          canManage ? (
-            <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
-              邀请成员
-            </Button>
-          ) : null
-        }
-      >
-        {members.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="还没有成员"
-              description="邀请第一位成员加入组织。"
-              action={
-                canManage ? (
-                  <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
-                    邀请成员
-                  </Button>
-                ) : undefined
-              }
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="成员列表 table">
-              <Table.ScrollContainer role="group" aria-label="成员列表 table scroller">
-                <Table.Content aria-label="成员列表" className="min-w-[820px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>成员</Table.Column>
-                    <Table.Column>角色</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>加入时间</Table.Column>
-                    {canSeeLogin ? <Table.Column>最后登录</Table.Column> : null}
-                    <Table.Column className="text-end">操作</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {members.map((member) => (
-                      <MemberRow
-                        key={member.id}
-                        member={member}
-                        session={session}
-                        canSeeLogin={canSeeLogin}
-                        canManage={canManage}
-                        canManageOwner={canManageOwner(role)}
-                        pending={pendingRoleChange !== null}
-                        error={rowError?.memberId === member.id ? rowError : null}
-                        onRoleChange={(m, nextRole) => {
-                          setRowError(null);
-                          if (m.role === "owner" || nextRole === "owner") {
-                            // Owner-role changes (grant or revoke) require the current password.
-                            setMemberDialog({ member: m, kind: "role", role: nextRole });
-                          } else {
-                            void changeMemberRole(m, nextRole);
-                          }
-                        }}
-                        onRemove={(m) => {
-                          setRowError(null);
-                          setMemberDialog({ member: m, kind: "remove" });
-                        }}
-                      />
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-base font-semibold leading-6 text-foreground">
+          {`成员${members.length > 0 ? `（${members.length}）` : ""}`}
+        </h2>
+        {canManage ? (
+          <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
+            邀请成员
+          </Button>
+        ) : null}
+      </div>
+
+      {members.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="还没有成员"
+            description="邀请第一位成员加入组织。"
+            action={
+              canManage ? (
+                <Button size="sm" variant="primary" onPress={() => setInviteOpen(true)}>
+                  邀请成员
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      ) : (
+        <Table role="group" aria-label="成员列表 table">
+          <Table.ScrollContainer role="group" aria-label="成员列表 table scroller">
+            <Table.Content aria-label="成员列表" className="min-w-[820px]">
+              <Table.Header>
+                <Table.Column isRowHeader>成员</Table.Column>
+                <Table.Column>角色</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>加入时间</Table.Column>
+                {canSeeLogin ? <Table.Column>最后登录</Table.Column> : null}
+                <Table.Column className="text-end">操作</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {members.map((member) => (
+                  <MemberRow
+                    key={member.id}
+                    member={member}
+                    session={session}
+                    canSeeLogin={canSeeLogin}
+                    canManage={canManage}
+                    canManageOwner={canManageOwner(role)}
+                    pending={pendingRoleChange !== null}
+                    error={rowError?.memberId === member.id ? rowError : null}
+                    onRoleChange={(m, nextRole) => {
+                      setRowError(null);
+                      if (m.role === "owner" || nextRole === "owner") {
+                        // Owner-role changes (grant or revoke) require the current password.
+                        setMemberDialog({ member: m, kind: "role", role: nextRole });
+                      } else {
+                        void changeMemberRole(m, nextRole);
+                      }
+                    }}
+                    onRemove={(m) => {
+                      setRowError(null);
+                      setMemberDialog({ member: m, kind: "remove" });
+                    }}
+                  />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
       <InvitationsCard
         canManage={canManage}
@@ -743,49 +741,48 @@ function InvitationsCard({
 
   return (
     <>
-    <TitledCard title={`邀请${invitations.length > 0 ? `（${invitations.length}）` : ""}`}>
-      {invitations.length === 0 ? (
-        <Card.Content>
-          <EmptyState
-            title="还没有邀请记录"
-            description="创建邀请后会生成一次性邀请链接，请自行发送给对方（平台不会发送邮件）。"
-          />
-        </Card.Content>
-      ) : (
-        <Card.Content className="px-0 pb-0">
-          <Table role="group" aria-label="邀请列表 table">
-            <Table.ScrollContainer role="group" aria-label="邀请列表 table scroller">
-              <Table.Content aria-label="邀请列表" className="min-w-[720px]">
-                <Table.Header>
-                  <Table.Column isRowHeader>邮箱</Table.Column>
-                  <Table.Column>角色</Table.Column>
-                  <Table.Column>状态</Table.Column>
-                  <Table.Column>过期时间</Table.Column>
-                  {canManage ? <Table.Column className="text-end">操作</Table.Column> : null}
-                </Table.Header>
-                <Table.Body>
-                  {invitations.map((inv) => (
-                    <InvitationRow
-                      key={inv.id}
-                      invitation={inv}
-                      canManage={canManage}
-                      canManageOwner={canManageOwner}
-                      pending={pendingResend === inv.id}
-                      error={rowError?.invitationId === inv.id ? rowError : null}
-                      onResend={() => void resend(inv)}
-                      onRevoke={() => {
-                        setRowError(null);
-                        setRevokeTarget(inv);
-                      }}
-                    />
-                  ))}
-                </Table.Body>
-              </Table.Content>
-            </Table.ScrollContainer>
-          </Table>
-        </Card.Content>
-      )}
-    </TitledCard>
+    <h2 className="text-base font-semibold leading-6 text-foreground">
+      {`邀请${invitations.length > 0 ? `（${invitations.length}）` : ""}`}
+    </h2>
+    {invitations.length === 0 ? (
+      <div className="rounded-2xl bg-surface">
+        <EmptyState
+          title="还没有邀请记录"
+          description="创建邀请后会生成一次性邀请链接，请自行发送给对方（平台不会发送邮件）。"
+        />
+      </div>
+    ) : (
+      <Table role="group" aria-label="邀请列表 table">
+        <Table.ScrollContainer role="group" aria-label="邀请列表 table scroller">
+          <Table.Content aria-label="邀请列表" className="min-w-[720px]">
+            <Table.Header>
+              <Table.Column isRowHeader>邮箱</Table.Column>
+              <Table.Column>角色</Table.Column>
+              <Table.Column>状态</Table.Column>
+              <Table.Column>过期时间</Table.Column>
+              {canManage ? <Table.Column className="text-end">操作</Table.Column> : null}
+            </Table.Header>
+            <Table.Body>
+              {invitations.map((inv) => (
+                <InvitationRow
+                  key={inv.id}
+                  invitation={inv}
+                  canManage={canManage}
+                  canManageOwner={canManageOwner}
+                  pending={pendingResend === inv.id}
+                  error={rowError?.invitationId === inv.id ? rowError : null}
+                  onResend={() => void resend(inv)}
+                  onRevoke={() => {
+                    setRowError(null);
+                    setRevokeTarget(inv);
+                  }}
+                />
+              ))}
+            </Table.Body>
+          </Table.Content>
+        </Table.ScrollContainer>
+      </Table>
+    )}
     {revokeTarget ? (
       <AlertDialog
         isOpen

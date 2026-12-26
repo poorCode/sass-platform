@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Card, Input, Table } from "@heroui/react";
+import { Button, Input, Table } from "@heroui/react";
 import {
   AlertDialog,
   ClearFiltersButton,
@@ -16,7 +16,6 @@ import {
   SearchCapsule,
   Skeleton,
   Spinner,
-  TitledCard,
   showSuccessToast,
 } from "@/components/ui";
 import {
@@ -195,21 +194,19 @@ export function KeysManager({
           {initialQ || initialStatus ? (
             <ClearFiltersButton onClear={clearFilters} />
           ) : null}
+          {canCreate ? (
+            <div className="ml-auto">
+              <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+                创建 API Key
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      <TitledCard
-        title={`API Key${filtered.length > 0 ? `（${filtered.length}）` : ""}`}
-        headerAction={
-          canCreate ? (
-            <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-              创建 API Key
-            </Button>
-          ) : null
-        }
-      >
-        <Card.Content className="flex flex-col gap-3">
-          {!project ? (
+      <div className="flex flex-col gap-3">
+        {!project ? (
+          <div className="rounded-2xl bg-surface">
             <EmptyState
               title="还没有可用的项目"
               description="API Key 挂在项目下，请先创建项目后再创建 API Key。"
@@ -222,8 +219,10 @@ export function KeysManager({
                 </Link>
               }
             />
-          ) : filtered.length === 0 && !error ? (
-            initialQ || initialStatus ? (
+          </div>
+        ) : filtered.length === 0 && !error ? (
+          <div className="rounded-2xl bg-surface">
+            {initialQ || initialStatus ? (
               <EmptyState
                 title="没有符合条件的 API Key"
                 description="请调整搜索关键词或状态筛选。"
@@ -249,70 +248,70 @@ export function KeysManager({
                   ) : undefined
                 }
               />
-            )
-          ) : filtered.length > 0 ? (
-            <div className="overflow-hidden rounded-xl">
-              <Table role="group" aria-label="API Key 列表 table">
-                <Table.ScrollContainer role="group" aria-label="API Key 列表 table scroller">
-                  <Table.Content aria-label="API Key 列表" className="min-w-[960px]">
-                    <Table.Header>
-                      <Table.Column isRowHeader>名称</Table.Column>
-                      <Table.Column>密钥（掩码）</Table.Column>
-                      <Table.Column>状态</Table.Column>
-                      <Table.Column>创建人</Table.Column>
-                      <Table.Column>创建时间</Table.Column>
-                      <Table.Column>最后使用时间</Table.Column>
-                      <Table.Column className="text-end">操作</Table.Column>
-                    </Table.Header>
-                    <Table.Body>
-                      {filtered.map((apiKey) => (
-                        <KeyRow
-                          key={apiKey.id}
-                          apiKey={apiKey}
-                          role={role}
-                          writable={writable && !archived}
-                          error={rowError?.keyId === apiKey.id ? rowError : null}
-                          onAction={(key, dialog) => {
-                            setRowError(null);
-                            if (dialog === "disable" || dialog === "enable") {
-                              toggleKeyEnabled(key);
-                              return;
-                            }
-                            setActiveKey({ key, dialog });
-                          }}
-                        />
-                      ))}
-                    </Table.Body>
-                  </Table.Content>
-                </Table.ScrollContainer>
-              </Table>
-            </div>
-          ) : null}
+            )}
+          </div>
+        ) : filtered.length > 0 ? (
+          <div className="overflow-hidden rounded-xl">
+            <Table role="group" aria-label="API Key 列表 table">
+              <Table.ScrollContainer role="group" aria-label="API Key 列表 table scroller">
+                <Table.Content aria-label="API Key 列表" className="min-w-[960px]">
+                  <Table.Header>
+                    <Table.Column isRowHeader>名称</Table.Column>
+                    <Table.Column>密钥（掩码）</Table.Column>
+                    <Table.Column>状态</Table.Column>
+                    <Table.Column>创建人</Table.Column>
+                    <Table.Column>创建时间</Table.Column>
+                    <Table.Column>最后使用时间</Table.Column>
+                    <Table.Column className="text-end">操作</Table.Column>
+                  </Table.Header>
+                  <Table.Body>
+                    {filtered.map((apiKey) => (
+                      <KeyRow
+                        key={apiKey.id}
+                        apiKey={apiKey}
+                        role={role}
+                        writable={writable && !archived}
+                        error={rowError?.keyId === apiKey.id ? rowError : null}
+                        onAction={(key, dialog) => {
+                          setRowError(null);
+                          if (dialog === "disable" || dialog === "enable") {
+                            toggleKeyEnabled(key);
+                            return;
+                          }
+                          setActiveKey({ key, dialog });
+                        }}
+                      />
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
+          </div>
+        ) : null}
 
-          {nextCursor || cursor ? (
-            <div className="flex justify-end gap-2">
-              {cursor ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => navigate({ cursor: "" })}
-                >
-                  返回第一页
-                </Button>
-              ) : null}
-              {nextCursor ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => navigate({ cursor: nextCursor })}
-                >
-                  加载更多
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </Card.Content>
-      </TitledCard>
+        {nextCursor || cursor ? (
+          <div className="flex justify-end gap-2">
+            {cursor ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onPress={() => navigate({ cursor: "" })}
+              >
+                返回第一页
+              </Button>
+            ) : null}
+            {nextCursor ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onPress={() => navigate({ cursor: nextCursor })}
+              >
+                加载更多
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
 
       <CreateKeyDialog
         isOpen={createOpen}

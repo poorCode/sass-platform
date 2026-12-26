@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, Table } from "@heroui/react";
-import { EmptyState, TitledCard } from "@/components/ui";
+import { Table } from "@heroui/react";
+import { EmptyState } from "@/components/ui";
 import { OpsStatusChip } from "@/components/ops";
 import { formatTime } from "@/lib/format";
 import {
@@ -72,62 +72,58 @@ export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
 
       <OrgsFilterForm status={status} q={q} />
 
-      <TitledCard title={`Organization 列表${data.items.length > 0 ? `（${data.items.length}）` : ""}`}>
-        {data.items.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="没有找到 Organization"
-              description={
-                q.trim() || status
-                  ? "没有符合当前筛选条件的 Organization，请调整状态筛选或搜索关键词。"
-                  : "还没有 Organization，点击「开通 Organization」创建第一个。"
-              }
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table>
-              <Table.ScrollContainer>
-                <Table.Content aria-label="Organization 列表" className="min-w-[820px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>名称</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>成员数</Table.Column>
-                    <Table.Column>项目数</Table.Column>
-                    <Table.Column>创建时间</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {data.items.map((org) => (
-                      <Table.Row key={org.id} id={org.id}>
-                        <Table.Cell>
-                          <Link
-                            href={`/ops/orgs/${encodeURIComponent(org.id)}`}
-                            className="font-medium text-accent underline-offset-4 hover:underline"
-                          >
-                            {org.name}
-                          </Link>
-                          <div className="text-xs text-muted">{org.id}</div>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <OpsStatusChip
-                            label={orgStatusLabel(org.status)}
-                            tone={orgStatusTone(org.status)}
-                          />
-                        </Table.Cell>
-                        <Table.Cell>{org.member_count}</Table.Cell>
-                        <Table.Cell>{org.project_count}</Table.Cell>
-                        <Table.Cell>
-                          <span className="text-sm text-muted">{formatTime(org.created_at)}</span>
-                        </Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      {data.items.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="没有找到 Organization"
+            description={
+              q.trim() || status
+                ? "没有符合当前筛选条件的 Organization，请调整状态筛选或搜索关键词。"
+                : "还没有 Organization，点击「开通 Organization」创建第一个。"
+            }
+          />
+        </div>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="Organization 列表" className="min-w-[820px]">
+              <Table.Header>
+                <Table.Column isRowHeader>名称</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>成员数</Table.Column>
+                <Table.Column>项目数</Table.Column>
+                <Table.Column>创建时间</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {data.items.map((org) => (
+                  <Table.Row key={org.id} id={org.id}>
+                    <Table.Cell>
+                      <Link
+                        href={`/ops/orgs/${encodeURIComponent(org.id)}`}
+                        className="font-medium text-accent underline-offset-4 hover:underline"
+                      >
+                        {org.name}
+                      </Link>
+                      <div className="text-xs text-muted">{org.id}</div>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <OpsStatusChip
+                        label={orgStatusLabel(org.status)}
+                        tone={orgStatusTone(org.status)}
+                      />
+                    </Table.Cell>
+                    <Table.Cell>{org.member_count}</Table.Cell>
+                    <Table.Cell>{org.project_count}</Table.Cell>
+                    <Table.Cell>
+                      <span className="text-sm text-muted">{formatTime(org.created_at)}</span>
+                    </Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
       {nextHref || cursor ? (
         <div className="flex items-center justify-between gap-3">

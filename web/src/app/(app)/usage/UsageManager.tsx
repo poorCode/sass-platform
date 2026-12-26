@@ -386,58 +386,58 @@ export function UsageManager({
         </TitledCard>
       </div>
 
-      <TitledCard title={`用量明细（${buckets.length} 条）`}>
-        {buckets.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="暂无明细数据"
-              description="当前筛选条件下没有用量桶记录。"
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="用量明细 table">
-              <Table.ScrollContainer role="group" aria-label="用量明细 table scroller">
-                <Table.Content aria-label="用量明细" className="min-w-[980px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>时间桶（UTC）</Table.Column>
-                    <Table.Column>维度值</Table.Column>
-                    <Table.Column>请求数</Table.Column>
-                    <Table.Column>输入 tokens</Table.Column>
-                    <Table.Column>输出 tokens</Table.Column>
-                    <Table.Column>缓存读取 tokens</Table.Column>
-                    <Table.Column>总 tokens</Table.Column>
-                    <Table.Column>中断请求</Table.Column>
-                    <Table.Column>估算事件</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {buckets.map((bucket, index) => (
-                      <Table.Row
-                        key={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
-                        id={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
-                      >
-                        <Table.Cell className="text-sm text-muted">
-                          {formatTime(bucket.bucket_start)}
-                        </Table.Cell>
-                        <Table.Cell className="font-mono text-xs">
-                          {bucket.dimension_value || bucket.model_id || bucket.api_key_id || bucket.project_id || "—"}
-                        </Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.requests)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.input_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.output_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.cache_read_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.total_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.interrupted_requests)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.estimated_events)}</Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      <h2 className="text-base font-semibold leading-6 text-foreground">
+        {`用量明细（${buckets.length} 条）`}
+      </h2>
+
+      {buckets.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="暂无明细数据"
+            description="当前筛选条件下没有用量桶记录。"
+          />
+        </div>
+      ) : (
+        <Table role="group" aria-label="用量明细 table">
+          <Table.ScrollContainer role="group" aria-label="用量明细 table scroller">
+            <Table.Content aria-label="用量明细" className="min-w-[980px]">
+              <Table.Header>
+                <Table.Column isRowHeader>时间桶（UTC）</Table.Column>
+                <Table.Column>维度值</Table.Column>
+                <Table.Column>请求数</Table.Column>
+                <Table.Column>输入 tokens</Table.Column>
+                <Table.Column>输出 tokens</Table.Column>
+                <Table.Column>缓存读取 tokens</Table.Column>
+                <Table.Column>总 tokens</Table.Column>
+                <Table.Column>中断请求</Table.Column>
+                <Table.Column>估算事件</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {buckets.map((bucket, index) => (
+                  <Table.Row
+                    key={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
+                    id={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
+                  >
+                    <Table.Cell className="text-sm text-muted">
+                      {formatTime(bucket.bucket_start)}
+                    </Table.Cell>
+                    <Table.Cell className="font-mono text-xs">
+                      {bucket.dimension_value || bucket.model_id || bucket.api_key_id || bucket.project_id || "—"}
+                    </Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.requests)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.input_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.output_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.cache_read_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.total_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.interrupted_requests)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.estimated_events)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
     </div>
   );
 }

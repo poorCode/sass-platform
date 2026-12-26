@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Table } from "@heroui/react";
+import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
   EmptyState,
@@ -10,7 +10,6 @@ import {
   Modal,
   RowActionButtons,
   Spinner,
-  TitledCard,
   showSuccessToast,
 } from "@/components/ui";
 import { ArchiveIcon, PencilIcon, RestoreIcon, TrashIcon } from "@/components/icons";
@@ -85,65 +84,60 @@ export function ProjectsManager({
 
   return (
     <div className="flex flex-col gap-4">
-      <TitledCard
-        title={`项目${projects.length > 0 ? `（${projects.length}）` : ""}`}
-        headerAction={
-          writable ? (
-            <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-              新建项目
-            </Button>
-          ) : null
-        }
-      >
-        {projects.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="还没有项目"
-              description={
-                writable
-                  ? "项目用于隔离 API Key 与用量；创建第一个项目后即可在「API Key」页面创建密钥。"
-                  : "当前组织还没有项目；只有所有者或管理员可以创建项目。"
-              }
-              action={
-                writable ? (
-                  <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-                    新建项目
-                  </Button>
-                ) : undefined
-              }
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="项目列表 table">
-              <Table.ScrollContainer role="group" aria-label="项目列表 table scroller">
-                <Table.Content aria-label="项目列表" className="min-w-[720px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>名称</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>创建时间</Table.Column>
-                    <Table.Column className="text-end">操作</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {projects.map((project) => (
-                      <ProjectRow
-                        key={project.id}
-                        project={project}
-                        writable={writable}
-                        error={rowError?.projectId === project.id ? rowError : null}
-                        onAction={(p, dialog) => {
-                          setRowError(null);
-                          setActive({ project: p, dialog });
-                        }}
-                      />
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      {writable ? (
+        <div className="flex justify-end">
+          <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+            新建项目
+          </Button>
+        </div>
+      ) : null}
+
+      {projects.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="还没有项目"
+            description={
+              writable
+                ? "项目用于隔离 API Key 与用量；创建第一个项目后即可在「API Key」页面创建密钥。"
+                : "当前组织还没有项目；只有所有者或管理员可以创建项目。"
+            }
+            action={
+              writable ? (
+                <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+                  新建项目
+                </Button>
+              ) : undefined
+            }
+          />
+        </div>
+      ) : (
+        <Table role="group" aria-label="项目列表 table">
+          <Table.ScrollContainer role="group" aria-label="项目列表 table scroller">
+            <Table.Content aria-label="项目列表" className="min-w-[720px]">
+              <Table.Header>
+                <Table.Column isRowHeader>名称</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>创建时间</Table.Column>
+                <Table.Column className="text-end">操作</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {projects.map((project) => (
+                  <ProjectRow
+                    key={project.id}
+                    project={project}
+                    writable={writable}
+                    error={rowError?.projectId === project.id ? rowError : null}
+                    onAction={(p, dialog) => {
+                      setRowError(null);
+                      setActive({ project: p, dialog });
+                    }}
+                  />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
       <CreateProjectDialog isOpen={createOpen} onOpenChange={setCreateOpen} />
 

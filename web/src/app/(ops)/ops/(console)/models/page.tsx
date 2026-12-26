@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, Table } from "@heroui/react";
-import { EmptyState, TitledCard } from "@/components/ui";
+import { Table } from "@heroui/react";
+import { EmptyState } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
@@ -76,44 +76,40 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
 
       <ModelsFilterForm status={status} q={q} />
 
-      <TitledCard title={`模型列表${data.items.length > 0 ? `（${data.items.length}）` : ""}`}>
-        {data.items.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="没有找到模型"
-              description={
-                q.trim() || status
-                  ? "没有符合当前筛选条件的模型，请调整状态筛选或搜索关键词。"
-                  : "模型目录为空，点击「新建模型」添加第一个模型。"
-              }
-              action={<OpsNavButton href="/ops/models/new" size="sm">新建模型</OpsNavButton>}
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table>
-              <Table.ScrollContainer>
-                <Table.Content aria-label="模型列表" className="min-w-[1040px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>模型名称</Table.Column>
-                    <Table.Column>提供方</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>上下文窗口</Table.Column>
-                    <Table.Column>输出上限</Table.Column>
-                    <Table.Column>当前生效价格</Table.Column>
-                    <Table.Column>更新时间</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {data.items.map((model) => (
-                      <ModelRow key={model.id} model={model} />
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      {data.items.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="没有找到模型"
+            description={
+              q.trim() || status
+                ? "没有符合当前筛选条件的模型，请调整状态筛选或搜索关键词。"
+                : "模型目录为空，点击「新建模型」添加第一个模型。"
+            }
+            action={<OpsNavButton href="/ops/models/new" size="sm">新建模型</OpsNavButton>}
+          />
+        </div>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="模型列表" className="min-w-[1040px]">
+              <Table.Header>
+                <Table.Column isRowHeader>模型名称</Table.Column>
+                <Table.Column>提供方</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>上下文窗口</Table.Column>
+                <Table.Column>输出上限</Table.Column>
+                <Table.Column>当前生效价格</Table.Column>
+                <Table.Column>更新时间</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {data.items.map((model) => (
+                  <ModelRow key={model.id} model={model} />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
       {nextHref ? (
         <div className="flex justify-end">

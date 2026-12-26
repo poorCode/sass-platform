@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Button, Card, Sheet, Table } from "@heroui/react";
+import { Button, Sheet, Table } from "@heroui/react";
 import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import {
   ClearFiltersButton,
@@ -10,7 +10,6 @@ import {
   FilterCapsule,
   SearchCapsule,
   TimeRangeCapsule,
-  TitledCard,
 } from "@/components/ui";
 import { formatTime, formatDuration, formatTokens } from "@/lib/format";
 import { buildQueryString } from "@/lib/query";
@@ -254,109 +253,105 @@ export function LogsManager({
 
       {listError ? <ConsoleErrorCard message={listError.message} requestId={listError.requestId} /> : null}
 
-      <TitledCard title={`调用记录${records.length > 0 ? `（${records.length}）` : ""}`}>
-        {records.length === 0 && !listError ? (
-          <Card.Content>
-            {hasFilters ? (
-              <EmptyState
-                title="没有符合条件的调用记录"
-                description="请调整筛选条件或时间范围；默认只查询最近 24 小时。"
-                action={
-                  <Button size="sm" variant="secondary" onPress={clearFilters}>
-                    清除筛选
-                  </Button>
-                }
-              />
-            ) : (
-              <EmptyState
-                title="最近 24 小时没有调用记录"
-                description="完成一次 API 调用后，调用记录会出现在这里。"
-              />
-            )}
-          </Card.Content>
-        ) : records.length > 0 ? (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="调用记录 table">
-              <Table.ScrollContainer role="group" aria-label="调用记录 table scroller">
-                <Table.Content aria-label="调用记录" className="min-w-[1120px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>时间</Table.Column>
-                    <Table.Column>request id</Table.Column>
-                    <Table.Column>模型</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>错误码</Table.Column>
-                    <Table.Column>耗时</Table.Column>
-                    <Table.Column>TTFT</Table.Column>
-                    <Table.Column>tokens</Table.Column>
-                    <Table.Column>计量</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {records.map((record) => (
-                      <Table.Row
-                        key={record.request_id}
-                        id={record.request_id}
-                        className="cursor-pointer"
+      {records.length === 0 && !listError ? (
+        <div className="rounded-2xl bg-surface">
+          {hasFilters ? (
+            <EmptyState
+              title="没有符合条件的调用记录"
+              description="请调整筛选条件或时间范围；默认只查询最近 24 小时。"
+              action={
+                <Button size="sm" variant="secondary" onPress={clearFilters}>
+                  清除筛选
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              title="最近 24 小时没有调用记录"
+              description="完成一次 API 调用后，调用记录会出现在这里。"
+            />
+          )}
+        </div>
+      ) : records.length > 0 ? (
+        <Table role="group" aria-label="调用记录 table">
+          <Table.ScrollContainer role="group" aria-label="调用记录 table scroller">
+            <Table.Content aria-label="调用记录" className="min-w-[1120px]">
+              <Table.Header>
+                <Table.Column isRowHeader>时间</Table.Column>
+                <Table.Column>request id</Table.Column>
+                <Table.Column>模型</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>错误码</Table.Column>
+                <Table.Column>耗时</Table.Column>
+                <Table.Column>TTFT</Table.Column>
+                <Table.Column>tokens</Table.Column>
+                <Table.Column>计量</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {records.map((record) => (
+                  <Table.Row
+                    key={record.request_id}
+                    id={record.request_id}
+                    className="cursor-pointer"
+                  >
+                    <Table.Cell className="text-sm text-muted">
+                      <button
+                        type="button"
+                        className="text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                        onClick={() => openDetail(record.request_id)}
                       >
-                        <Table.Cell className="text-sm text-muted">
-                          <button
-                            type="button"
-                            className="text-left outline-none focus-visible:ring-2 focus-visible:ring-focus"
-                            onClick={() => openDetail(record.request_id)}
-                          >
-                            {formatTime(record.recorded_at)}
-                          </button>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <span className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openDetail(record.request_id)}
-                              className="font-mono text-xs text-accent underline-offset-4 hover:underline"
-                            >
-                              {record.request_id}
-                            </button>
-                            <CopyButton value={record.request_id} copyLabel="复制 request_id" variant="ghost" size="sm" />
-                          </span>
-                        </Table.Cell>
-                        <Table.Cell className="text-sm">{record.model ?? "—"}</Table.Cell>
-                        <Table.Cell>
-                          <button type="button" onClick={() => openDetail(record.request_id)}>
-                            <StatusChip label={String(record.http_status)} tone={statusTone(record.http_status)} />
-                          </button>
-                        </Table.Cell>
-                        <Table.Cell className="font-mono text-xs">{record.error_code ?? "—"}</Table.Cell>
-                        <Table.Cell className="text-sm">{formatDuration(record.latency_ms)}</Table.Cell>
-                        <Table.Cell className="text-sm">{record.ttft_ms !== null ? formatDuration(record.ttft_ms) : "—"}</Table.Cell>
-                        <Table.Cell className="text-sm tabular-nums">
-                          {record.token_snapshot && typeof record.token_snapshot.total_tokens === "number"
-                            ? formatTokens(record.token_snapshot.total_tokens)
-                            : "—"}
-                        </Table.Cell>
-                        <Table.Cell className="text-sm">{record.metered ? "已计量" : "未计量"}</Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        ) : null}
+                        {formatTime(record.recorded_at)}
+                      </button>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openDetail(record.request_id)}
+                          className="font-mono text-xs text-accent underline-offset-4 hover:underline"
+                        >
+                          {record.request_id}
+                        </button>
+                        <CopyButton value={record.request_id} copyLabel="复制 request_id" variant="ghost" size="sm" />
+                      </span>
+                    </Table.Cell>
+                    <Table.Cell className="text-sm">{record.model ?? "—"}</Table.Cell>
+                    <Table.Cell>
+                      <button type="button" onClick={() => openDetail(record.request_id)}>
+                        <StatusChip label={String(record.http_status)} tone={statusTone(record.http_status)} />
+                      </button>
+                    </Table.Cell>
+                    <Table.Cell className="font-mono text-xs">{record.error_code ?? "—"}</Table.Cell>
+                    <Table.Cell className="text-sm">{formatDuration(record.latency_ms)}</Table.Cell>
+                    <Table.Cell className="text-sm">{record.ttft_ms !== null ? formatDuration(record.ttft_ms) : "—"}</Table.Cell>
+                    <Table.Cell className="text-sm tabular-nums">
+                      {record.token_snapshot && typeof record.token_snapshot.total_tokens === "number"
+                        ? formatTokens(record.token_snapshot.total_tokens)
+                        : "—"}
+                    </Table.Cell>
+                    <Table.Cell className="text-sm">{record.metered ? "已计量" : "未计量"}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      ) : null}
 
-        {nextCursor || cursor ? (
-          <Card.Content className="flex justify-end gap-2">
-            {cursor ? (
-              <Button size="sm" variant="ghost" onPress={() => navigate({ cursor: "" })}>
-                返回第一页
-              </Button>
-            ) : null}
-            {nextCursor ? (
-              <Button size="sm" variant="secondary" onPress={() => navigate({ cursor: nextCursor })}>
-                下一页
-              </Button>
-            ) : null}
-          </Card.Content>
-        ) : null}
-      </TitledCard>
+      {nextCursor || cursor ? (
+        <div className="flex justify-end gap-2">
+          {cursor ? (
+            <Button size="sm" variant="ghost" onPress={() => navigate({ cursor: "" })}>
+              返回第一页
+            </Button>
+          ) : null}
+          {nextCursor ? (
+            <Button size="sm" variant="secondary" onPress={() => navigate({ cursor: nextCursor })}>
+              下一页
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
 
       <LogDetailSheet
         requestId={detailRequestId}
