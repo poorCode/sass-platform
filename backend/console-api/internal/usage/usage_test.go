@@ -164,7 +164,9 @@ func TestQueryUsage_GranularityDimensionRangeAndTenant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Buckets) != 2 || res.Buckets[0].ModelID != "mdl_x" || res.Buckets[0].DimensionValue != "mdl_x" || res.Buckets[0].Requests != 5 {
+	// The model dimension's dimension_value is the public model_name (the
+	// internal id stays in model_id) so the console can show a model ranking.
+	if len(res.Buckets) != 2 || res.Buckets[0].ModelID != "mdl_x" || res.Buckets[0].DimensionValue != "gpt-x" || res.Buckets[0].Requests != 5 {
 		t.Fatalf("model dim = %+v", res.Buckets)
 	}
 

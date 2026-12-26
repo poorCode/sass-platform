@@ -201,9 +201,67 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	}
 	var users int
 	// owner, viewer, reset, switcher + TokenSlots existing-account invitees +
-	// TokenSlots ops target users.
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+2*seed.TokenSlots {
-		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+2*seed.TokenSlots)
+	// TokenSlots ops target users + 2*TokenSlots console-org users (owner +
+	// member per slot).
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+4*seed.TokenSlots {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+4*seed.TokenSlots)
+	}
+
+	// Console business-page fixtures: extra key states, recent call records
+	// (detail / estimated / preflight rejection), recent aggregates and the
+	// key audit row.
+	if res.DisabledKey == nil || res.RevokedKey == nil {
+		t.Fatalf("extra keys = %+v / %+v", res.DisabledKey, res.RevokedKey)
+	}
+	var keyStatus string
+	if err := db.QueryRow(`SELECT status FROM api_keys WHERE key_id = $1`, res.DisabledKey.ID).Scan(&keyStatus); err != nil || keyStatus != "disabled" {
+		t.Fatalf("disabled key status = %q (%v)", keyStatus, err)
+	}
+	if err := db.QueryRow(`SELECT status FROM api_keys WHERE key_id = $1`, res.RevokedKey.ID).Scan(&keyStatus); err != nil || keyStatus != "revoked" {
+		t.Fatalf("revoked key status = %q (%v)", keyStatus, err)
+	}
+	var detailMetered bool
+	var detailTTFT int
+	if err := db.QueryRow(`SELECT metered, ttft_ms FROM call_records WHERE request_id = $1`, res.DetailRequestID).Scan(&detailMetered, &detailTTFT); err != nil || !detailMetered || detailTTFT <= 0 {
+		t.Fatalf("detail record metered=%v ttft=%d (%v)", detailMetered, detailTTFT, err)
+	}
+	var estNote string
+	var estStatus string
+	if err := db.QueryRow(`SELECT usage_note FROM call_records WHERE request_id = $1`, res.EstimatedRequestID).Scan(&estNote); err != nil || estNote != "usage_missing_interrupted" {
+		t.Fatalf("estimated record usage_note = %q (%v)", estNote, err)
+	}
+	if err := db.QueryRow(`SELECT status FROM usage_events WHERE request_id = $1`, res.EstimatedRequestID).Scan(&estStatus); err != nil || estStatus != "interrupted" {
+		t.Fatalf("estimated usage event status = %q (%v)", estStatus, err)
+	}
+	var errNote string
+	if err := db.QueryRow(`SELECT usage_note FROM call_records WHERE request_id = $1`, res.ErrorDetailRequestID).Scan(&errNote); err != nil || errNote != "preflight_rejected" {
+		t.Fatalf("error detail record usage_note = %q (%v)", errNote, err)
+	}
+	var errEvents int
+	if err := db.QueryRow(`SELECT count(*) FROM usage_events WHERE request_id = $1`, res.ErrorDetailRequestID).Scan(&errEvents); err != nil || errEvents != 0 {
+		t.Fatalf("error detail usage events = %d (%v), want 0", errEvents, err)
+	}
+	if len(res.RecentErrorRequestIDs) != 3 || res.UnknownRequestID == "" {
+		t.Fatalf("recent error ids = %v, unknown = %q", res.RecentErrorRequestIDs, res.UnknownRequestID)
+	}
+	var unknown int
+	if err := db.QueryRow(`SELECT count(*) FROM call_records WHERE request_id = $1`, res.UnknownRequestID).Scan(&unknown); err != nil || unknown != 0 {
+		t.Fatalf("unknown request id rows = %d (%v)", unknown, err)
+	}
+	var keyAudit int
+	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE org_id = $1 AND target_type = 'api_key' AND target_id = $2`, res.OrgID, res.APIKey.ID).Scan(&keyAudit); err != nil || keyAudit != 1 {
+		t.Fatalf("key audit rows = %d (%v)", keyAudit, err)
+	}
+	if len(res.ConsoleOrgs) != seed.TokenSlots {
+		t.Fatalf("console orgs = %d, want %d", len(res.ConsoleOrgs), seed.TokenSlots)
+	}
+	var consoleMembers int
+	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE org_id = $1 AND status = 'active'`, res.ConsoleOrgs[0].ID).Scan(&consoleMembers); err != nil || consoleMembers != 2 {
+		t.Fatalf("console org members = %d (%v), want 2", consoleMembers, err)
+	}
+	var recentAgg int
+	if err := db.QueryRow(`SELECT count(*) FROM usage_aggregates WHERE org_id = $1 AND bucket_start >= $2`, res.OrgID, time.Now().UTC().Add(-48*time.Hour)).Scan(&recentAgg); err != nil || recentAgg == 0 {
+		t.Fatalf("recent usage aggregates = %d (%v)", recentAgg, err)
 	}
 }
 

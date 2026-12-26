@@ -129,6 +129,17 @@ type InvitationsResult struct {
 	Accepted        InvitationResult   `json:"accepted"`
 }
 
+// ConsoleOrgResult is a per-(viewport, retry) isolated Organization for the
+// write-heavy console E2E flows (/projects, /members): an Owner and a Viewer
+// member, no projects and no invitations, so renaming the Organization,
+// creating/removing members and leaving never races the shared tenant Org.
+type ConsoleOrgResult struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	Owner  Identity `json:"owner"`
+	Member Identity `json:"member"`
+}
+
 // ResetTokensResult holds one-time password reset tokens for ResetUser (the
 // /reset/[token] page fixtures). Valid holds TokenSlots tokens; Expired and
 // Used are read-only status fixtures.
@@ -175,9 +186,32 @@ type Result struct {
 	// LoginLockEmail is a dedicated (non-existent) address for the login 429
 	// countdown spec so failed-attempt counting never locks a real seeded user.
 	LoginLockEmail string `json:"login_lock_email"`
-	// RequestIDs are the seeded call record request IDs.
+	// RequestIDs are the seeded call record request IDs (month-start fixture).
 	RequestIDs      []string `json:"request_ids"`
 	ErrorRequestIDs []string `json:"error_request_ids"`
+	// DisabledKey/RevokedKey are extra API keys on the main project so the
+	// /keys status filter and status chips have fixtures for every state.
+	DisabledKey *APIKeyResult `json:"disabled_key,omitempty"`
+	RevokedKey  *APIKeyResult `json:"revoked_key,omitempty"`
+	// ConsoleOrgs are per-(viewport, retry) isolated Organizations (Owner +
+	// Viewer member, no projects) for the write-heavy console E2E flows.
+	ConsoleOrgs []ConsoleOrgResult `json:"console_orgs"`
+	// RecentRequestIDs are call records inside the last 24h (newest first).
+	RecentRequestIDs []string `json:"recent_request_ids"`
+	// RecentErrorRequestIDs are the error call records among the recent ones.
+	RecentErrorRequestIDs []string `json:"recent_error_request_ids"`
+	// DetailRequestID is a metered 200 call with a token snapshot, TTFT and a
+	// matching success UsageEvent (for the /logs detail drawer).
+	DetailRequestID string `json:"detail_request_id"`
+	// EstimatedRequestID is a metered 502 upstream_error call with
+	// usage_note=usage_missing_interrupted, an estimated token snapshot, an
+	// upstream_error summary and an interrupted UsageEvent.
+	EstimatedRequestID string `json:"estimated_request_id"`
+	// ErrorDetailRequestID is an unmetered 400 preflight rejection with
+	// usage_note=preflight_rejected and no UsageEvent.
+	ErrorDetailRequestID string `json:"error_detail_request_id"`
+	// UnknownRequestID is not stored anywhere (unknown ?request_id= empty state).
+	UnknownRequestID string `json:"unknown_request_id"`
 }
 
 var (
@@ -296,6 +330,46 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 			Used:        deterministicToken("reset-used-" + suffix),
 			NewPassword: RotatedPassword,
 		},
+		RecentRequestIDs: []string{
+			"req_e2e_" + suffix + "_r01",
+			"req_e2e_" + suffix + "_r02",
+			"req_e2e_" + suffix + "_r03",
+			"req_e2e_" + suffix + "_r04",
+			"req_e2e_" + suffix + "_r05",
+			"req_e2e_" + suffix + "_r06",
+			"req_e2e_" + suffix + "_r07",
+		},
+		RecentErrorRequestIDs: []string{
+			"req_e2e_" + suffix + "_r05",
+			"req_e2e_" + suffix + "_r06",
+			"req_e2e_" + suffix + "_r07",
+		},
+		DetailRequestID:      "req_e2e_" + suffix + "_r01",
+		EstimatedRequestID:   "req_e2e_" + suffix + "_r06",
+		ErrorDetailRequestID: "req_e2e_" + suffix + "_r05",
+		UnknownRequestID:     "req_e2e_" + suffix + "_unknown",
+	}
+
+	// Extra keys on the main project: one disabled and one revoked, so the
+	// /keys table and status filter have fixtures for every key state.
+	disabledPlain := deterministicAPIKey("api-key-disabled-" + suffix)
+	res.DisabledKey = &APIKeyResult{
+		ID: "key_e2e_" + suffix + "_disabled", Name: "E2E 禁用 Key", Plaintext: disabledPlain,
+		Last4: disabledPlain[len(disabledPlain)-4:],
+	}
+	revokedPlain := deterministicAPIKey("api-key-revoked-" + suffix)
+	res.RevokedKey = &APIKeyResult{
+		ID: "key_e2e_" + suffix + "_revoked", Name: "E2E 吊销 Key", Plaintext: revokedPlain,
+		Last4: revokedPlain[len(revokedPlain)-4:],
+	}
+
+	for i := 0; i < TokenSlots; i++ {
+		res.ConsoleOrgs = append(res.ConsoleOrgs, ConsoleOrgResult{
+			ID:     fmt.Sprintf("org_e2e_%s_console_%d", suffix, i),
+			Name:   fmt.Sprintf("E2E 控制台组织 %s %d", suffix, i),
+			Owner:  Identity{ID: fmt.Sprintf("usr_e2e_%s_console_owner_%d", suffix, i), Email: fmt.Sprintf("console-owner-%s-%d@example.com", suffix, i), Password: pw, Role: "owner"},
+			Member: Identity{ID: fmt.Sprintf("usr_e2e_%s_console_member_%d", suffix, i), Email: fmt.Sprintf("console-member-%s-%d@example.com", suffix, i), Password: pw, Role: "viewer"},
+		})
 	}
 
 	for i := 0; i < TokenSlots; i++ {
@@ -523,6 +597,14 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 			return err
 		}
 	}
+	for i := range res.ConsoleOrgs {
+		if err := insertUser(res.ConsoleOrgs[i].Owner); err != nil {
+			return err
+		}
+		if err := insertUser(res.ConsoleOrgs[i].Member); err != nil {
+			return err
+		}
+	}
 	// Seeded ops admin account for the /ops E2E flows (IMP-16). ops_users is
 	// fully isolated from tenant users; the hash reuses the cached password.
 	if err := exec(`INSERT INTO ops_users (ops_user_id, email, password_hash, status, created_at, updated_at)
@@ -559,6 +641,25 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, $4, 'active')
 			ON CONFLICT (mem_id) DO NOTHING`, m.memID, m.userID, m.orgID, m.role); err != nil {
 			return err
+		}
+	}
+
+	// Per-(viewport, retry) isolated Organizations (Owner + Viewer member, no
+	// projects) for the write-heavy /projects and /members console flows.
+	for i, org := range res.ConsoleOrgs {
+		if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active')
+			ON CONFLICT (id) DO NOTHING`, org.ID, org.Name); err != nil {
+			return err
+		}
+		for j, m := range []struct {
+			role string
+			id   Identity
+		}{{"owner", org.Owner}, {"viewer", org.Member}} {
+			if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, $4, 'active')
+				ON CONFLICT (mem_id) DO NOTHING`,
+				fmt.Sprintf("mem_e2e_%s_console_%d_%d", res.Suffix, i, j), m.id.ID, org.ID, m.role); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -605,12 +706,32 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		return err
 	}
 
-	// API key (active) on the main project.
-	if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7) ON CONFLICT (key_id) DO NOTHING`,
+	// API keys on the main project: the active main key plus a disabled and a
+	// revoked key so the /keys status filter and chips have every state.
+	if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by, last_used_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9) ON CONFLICT (key_id) DO NOTHING`,
 		res.APIKey.ID, res.OrgID, res.Project.ID, res.APIKey.Name,
-		token.HashSecret(res.APIKey.Plaintext), res.APIKey.Last4, res.Owner.ID); err != nil {
+		token.HashSecret(res.APIKey.Plaintext), res.APIKey.Last4, res.Owner.ID,
+		now.Add(-10*time.Minute), now.Add(-4*time.Hour)); err != nil {
 		return err
+	}
+	if res.DisabledKey != nil {
+		if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'disabled', $7, $8) ON CONFLICT (key_id) DO NOTHING`,
+			res.DisabledKey.ID, res.OrgID, res.Project.ID, res.DisabledKey.Name,
+			token.HashSecret(res.DisabledKey.Plaintext), res.DisabledKey.Last4, res.Owner.ID,
+			now.Add(-3*time.Hour)); err != nil {
+			return err
+		}
+	}
+	if res.RevokedKey != nil {
+		if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by, created_at, revoked_at)
+			VALUES ($1, $2, $3, $4, $5, $6, 'revoked', $7, $8, $9) ON CONFLICT (key_id) DO NOTHING`,
+			res.RevokedKey.ID, res.OrgID, res.Project.ID, res.RevokedKey.Name,
+			token.HashSecret(res.RevokedKey.Plaintext), res.RevokedKey.Last4, res.Owner.ID,
+			now.Add(-3*time.Hour), now.Add(-1*time.Hour)); err != nil {
+			return err
+		}
 	}
 
 	// Invitations.
@@ -669,8 +790,198 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 	if err := seedCallAndUsage(ctx, tx, res, base, gptID, claudeID); err != nil {
 		return err
 	}
+	if err := seedRecentCallRecords(ctx, tx, res, now, gptID, claudeID); err != nil {
+		return err
+	}
+	if err := seedRecentUsageAggregates(ctx, tx, res, now, gptID, claudeID); err != nil {
+		return err
+	}
+	if err := seedAuditEvents(ctx, tx, res, now); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("seed: commit: %w", err)
+	}
+	return nil
+}
+
+// seedRecentCallRecords inserts call records inside the default /logs window
+// (the last 24h) so the list, filters, detail drawer and overview anomalies
+// have deterministic fixtures: four successful calls (the detail record with
+// TTFT/token snapshot/UsageEvent), a 400 context-length preflight rejection,
+// a 502 estimated upstream error and a 429 rate limit.
+func seedRecentCallRecords(ctx context.Context, tx *sql.Tx, res *Result, now time.Time, gptID, claudeID string) error {
+	type recentCall struct {
+		requestID   string
+		minutesAgo  int
+		endpoint    string
+		stream      bool
+		model       string
+		modelID     string
+		status      int
+		errorCode   *string
+		errorMsg    *string
+		latencyMs   int
+		ttftMs      *int
+		metered     bool
+		usageNote   *string
+		snapshot    string
+		upstreamErr string
+		input       int64
+		output      int64
+		estimated   bool
+		eventStatus string
+	}
+	t1 := 240
+	t2 := 520
+	ids := res.RecentRequestIDs
+	calls := []recentCall{
+		{
+			requestID: ids[0], minutesAgo: 8, endpoint: "/v1/chat/completions", stream: true,
+			model: "gpt-x", modelID: gptID, status: 200, latencyMs: 1840, ttftMs: &t1, metered: true,
+			snapshot: `{"input_tokens":1200,"output_tokens":350,"cache_read_tokens":240,"total_tokens":1550,"estimated":false}`,
+			input:    1200, output: 350, eventStatus: "success",
+		},
+		{
+			requestID: ids[1], minutesAgo: 22, endpoint: "/v1/chat/completions", stream: false,
+			model: "claude-x", modelID: claudeID, status: 200, latencyMs: 2650, metered: true,
+			snapshot: `{"input_tokens":2100,"output_tokens":800,"cache_read_tokens":0,"total_tokens":2900,"estimated":false}`,
+			input:    2100, output: 800, eventStatus: "success",
+		},
+		{
+			requestID: ids[2], minutesAgo: 41, endpoint: "/v1/embeddings", stream: false,
+			model: "gpt-x", modelID: gptID, status: 200, latencyMs: 180, metered: true,
+			snapshot: `{"input_tokens":400,"output_tokens":0,"cache_read_tokens":0,"total_tokens":400,"estimated":false}`,
+			input:    400, output: 0, eventStatus: "success",
+		},
+		{
+			requestID: ids[3], minutesAgo: 65, endpoint: "/v1/chat/completions", stream: true,
+			model: "gpt-x", modelID: gptID, status: 200, latencyMs: 990, ttftMs: &t2, metered: true,
+			snapshot: `{"input_tokens":900,"output_tokens":300,"cache_read_tokens":0,"total_tokens":1200,"estimated":false}`,
+			input:    900, output: 300, eventStatus: "success",
+		},
+		{
+			requestID: res.ErrorDetailRequestID, minutesAgo: 95, endpoint: "/v1/chat/completions", stream: false,
+			model: "gpt-x", modelID: gptID, status: 400,
+			errorCode: strPtr("context_length_exceeded"), errorMsg: strPtr("The input exceeds the model context window."),
+			latencyMs: 4, metered: false, usageNote: strPtr("preflight_rejected"),
+		},
+		{
+			requestID: res.EstimatedRequestID, minutesAgo: 130, endpoint: "/v1/chat/completions", stream: true,
+			model: "claude-x", modelID: claudeID, status: 502,
+			errorCode: strPtr("upstream_error"), errorMsg: strPtr("The upstream returned an invalid response."),
+			latencyMs: 11500, metered: true, usageNote: strPtr("usage_missing_interrupted"),
+			snapshot:    `{"input_tokens":640,"output_tokens":120,"cache_read_tokens":0,"total_tokens":760,"estimated":true}`,
+			upstreamErr: `{"type":"upstream_error","code":"bad_gateway","message":"upstream connection reset"}`,
+			input:       640, output: 120, estimated: true, eventStatus: "interrupted",
+		},
+		{
+			requestID: ids[6], minutesAgo: 170, endpoint: "/v1/chat/completions", stream: true,
+			model: "gpt-x", modelID: gptID, status: 429,
+			errorCode: strPtr("rate_limit_exceeded"), errorMsg: strPtr("Rate limit exceeded: requests per minute limit is 600"),
+			latencyMs: 6, metered: false, usageNote: strPtr("preflight_rejected"),
+		},
+	}
+
+	for _, c := range calls {
+		// Truncate to the hour so re-runs inside the same hour are idempotent
+		// while every record stays inside the default last-24h window.
+		recordedAt := now.UTC().Truncate(time.Hour).Add(-time.Duration(c.minutesAgo) * time.Minute)
+		var snapshot, upstream any
+		if c.snapshot != "" {
+			snapshot = c.snapshot
+		}
+		if c.upstreamErr != "" {
+			upstream = c.upstreamErr
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO call_records
+			(request_id, org_id, project_id, api_key_id, endpoint, stream, model, http_status, error_code, error_message, latency_ms, ttft_ms, metered, usage_note, token_snapshot, upstream_error, recorded_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::jsonb, $16::jsonb, $17)
+			ON CONFLICT (request_id, recorded_at) DO NOTHING`,
+			c.requestID, res.OrgID, res.Project.ID, res.APIKey.ID, c.endpoint, c.stream, c.model, c.status,
+			c.errorCode, c.errorMsg, c.latencyMs, c.ttftMs, c.metered, c.usageNote, snapshot, upstream, recordedAt); err != nil {
+			return fmt.Errorf("seed: insert recent call record: %w", err)
+		}
+		if c.input == 0 && c.output == 0 {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_events
+			(request_id, org_id, project_id, api_key_id, model_id, model_name, input_tokens, output_tokens, cache_read_tokens, total_tokens, estimated, status, event_time)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11, $12)
+			ON CONFLICT (request_id, event_time) DO NOTHING`,
+			c.requestID, res.OrgID, res.Project.ID, res.APIKey.ID, c.modelID, c.model, c.input, c.output,
+			c.input+c.output, c.estimated, c.eventStatus, recordedAt); err != nil {
+			return fmt.Errorf("seed: insert recent usage event: %w", err)
+		}
+	}
+	return nil
+}
+
+// seedRecentUsageAggregates inserts hour buckets for the last day and day
+// buckets for the last week (main project, both models) so the /usage page's
+// default 7d range and the model ranking have deterministic data.
+func seedRecentUsageAggregates(ctx context.Context, tx *sql.Tx, res *Result, now time.Time, gptID, claudeID string) error {
+	type agg struct {
+		granularity string
+		bucket      time.Time
+		projectID   string
+		modelID     string
+		modelName   string
+		requests    int64
+		input       int64
+		output      int64
+		cache       int64
+		total       int64
+	}
+	hour := now.UTC().Truncate(time.Hour)
+	day := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day(), 0, 0, 0, 0, time.UTC)
+	var aggs []agg
+	// Hour buckets: the last 6 hours, alternating models.
+	for i := 0; i < 6; i++ {
+		at := hour.Add(-time.Duration(i) * time.Hour)
+		modelID, modelName := gptID, "gpt-x"
+		if i%3 == 1 {
+			modelID, modelName = claudeID, "claude-x"
+		}
+		aggs = append(aggs, agg{"hour", at, res.Project.ID, modelID, modelName, int64(4 + i), int64(1000 + 100*i), int64(300 + 50*i), int64(100), int64(1300 + 150*i)})
+	}
+	// Day buckets: the last 7 days (today included), main project + models.
+	for i := 0; i < 7; i++ {
+		at := day.AddDate(0, 0, -i)
+		aggs = append(aggs,
+			agg{"day", at, res.Project.ID, gptID, "gpt-x", int64(20 + i*3), int64(12000 + i*500), int64(3000 + i*100), int64(1000), int64(15000 + i*600)},
+			agg{"day", at, res.Project.ID, claudeID, "claude-x", int64(8 + i), int64(6000 + i*200), int64(1800 + i*50), int64(0), int64(7800 + i*250)},
+		)
+	}
+	// One day bucket on the second project so the project selector changes data.
+	aggs = append(aggs, agg{"day", day, res.SecondProject.ID, gptID, "gpt-x", 5, 3000, 800, 0, 3800})
+	_ = claudeID
+	for _, a := range aggs {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, input_tokens, output_tokens, cache_read_tokens, total_tokens, interrupted_requests, estimated_events)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 0)
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id) DO NOTHING`,
+			a.granularity, a.bucket, res.OrgID, a.projectID, res.APIKey.ID, a.modelID,
+			a.requests, a.input, a.output, a.cache, a.total); err != nil {
+			return fmt.Errorf("seed: insert recent aggregate (%s %s %s): %w", a.granularity, a.modelName, a.projectID, err)
+		}
+	}
+	return nil
+}
+
+// seedAuditEvents includes one key audit row for the main key so
+// GET /keys/:id/events (Owner/Admin) has a fixture.
+func seedAuditEvents(ctx context.Context, tx *sql.Tx, res *Result, now time.Time) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events
+		(event_id, org_id, actor, action, target_type, target_id, before, after, ip, user_agent, created_at)
+		VALUES ($1, $2, $3, 'api_key.created', 'api_key', $4, '{}'::jsonb, $5::jsonb, '203.0.113.10', 'E2E Agent/1.0', $6)
+		ON CONFLICT (event_id, created_at) DO NOTHING`,
+		"aev_e2e_"+res.Suffix+"_key_created", res.OrgID, res.Owner.ID, res.APIKey.ID,
+		fmt.Sprintf(`{"name":%q,"status":"active","last4":%q}`, res.APIKey.Name, res.APIKey.Last4),
+		// Fixed timestamp at month start keeps re-runs idempotent (the unique
+		// key of a partitioned append-only table is (event_id, created_at)).
+		time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		return fmt.Errorf("seed: insert audit event: %w", err)
 	}
 	return nil
 }
