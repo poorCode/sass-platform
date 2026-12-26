@@ -152,6 +152,12 @@ type ConsoleOrgResult struct {
 	FreshOrgID   string   `json:"fresh_org_id"`
 	FreshOrgName string   `json:"fresh_org_name"`
 	FreshOwner   Identity `json:"fresh_owner"`
+	// Switcher is a member of this console org (admin) and of AltOrg (owner),
+	// for the /members org-switcher E2E flow without touching the shared
+	// switcher account used by sidebar.spec.ts.
+	Switcher   Identity `json:"switcher"`
+	AltOrgID   string   `json:"alt_org_id"`
+	AltOrgName string   `json:"alt_org_name"`
 }
 
 // ResetTokensResult holds one-time password reset tokens for ResetUser (the
@@ -399,6 +405,9 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 			FreshOrgID:   fmt.Sprintf("org_e2e_%s_fresh_%d", suffix, i),
 			FreshOrgName: fmt.Sprintf("E2E 空组织 %s %d", suffix, i),
 			FreshOwner:   Identity{ID: fmt.Sprintf("usr_e2e_%s_fresh_owner_%d", suffix, i), Email: fmt.Sprintf("fresh-owner-%s-%d@example.com", suffix, i), Password: pw, Role: "owner"},
+			Switcher:     Identity{ID: fmt.Sprintf("usr_e2e_%s_console_switcher_%d", suffix, i), Email: fmt.Sprintf("console-switcher-%s-%d@example.com", suffix, i), Password: pw, Role: "admin"},
+			AltOrgID:     fmt.Sprintf("org_e2e_%s_console_alt_%d", suffix, i),
+			AltOrgName:   fmt.Sprintf("E2E 控制台第二组织 %s %d", suffix, i),
 		})
 	}
 
@@ -628,7 +637,7 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		}
 	}
 	for i := range res.ConsoleOrgs {
-		for _, u := range []Identity{res.ConsoleOrgs[i].Owner, res.ConsoleOrgs[i].Member, res.ConsoleOrgs[i].FreshOwner} {
+		for _, u := range []Identity{res.ConsoleOrgs[i].Owner, res.ConsoleOrgs[i].Member, res.ConsoleOrgs[i].FreshOwner, res.ConsoleOrgs[i].Switcher} {
 			if err := insertUser(u); err != nil {
 				return err
 			}
@@ -715,6 +724,20 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, 'owner', 'active')
 			ON CONFLICT (mem_id) DO NOTHING`,
 			fmt.Sprintf("mem_e2e_%s_fresh_%d", res.Suffix, i), org.FreshOwner.ID, org.FreshOrgID); err != nil {
+			return err
+		}
+		// Console switcher: admin here (joined first → login default) and
+		// owner of AltOrg, for the /members org-switcher flow.
+		if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active') ON CONFLICT (id) DO NOTHING`,
+			org.AltOrgID, org.AltOrgName); err != nil {
+			return err
+		}
+		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES
+			($1, $2, $3, 'admin', 'active'),
+			($4, $2, $5, 'owner', 'active')
+			ON CONFLICT (mem_id) DO NOTHING`,
+			fmt.Sprintf("mem_e2e_%s_console_sw_%d", res.Suffix, i), org.Switcher.ID, org.ID,
+			fmt.Sprintf("mem_e2e_%s_console_sw_alt_%d", res.Suffix, i), org.AltOrgID); err != nil {
 			return err
 		}
 		if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by, created_at)

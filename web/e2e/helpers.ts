@@ -105,6 +105,9 @@ export type SeedResult = {
     fresh_org_id: string;
     fresh_org_name: string;
     fresh_owner: SeedIdentity;
+    switcher: SeedIdentity;
+    alt_org_id: string;
+    alt_org_name: string;
   }[];
   recent_request_ids: string[];
   recent_error_request_ids: string[];

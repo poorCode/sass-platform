@@ -201,9 +201,9 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	}
 	var users int
 	// owner, admin, developer, viewer, reset, switcher + TokenSlots
-	// existing-account invitees + TokenSlots ops target users + 3*ConsoleSlots
-	// console users (owner, member and fresh-org owner per slot).
-	wantUsers := 6 + 2*seed.TokenSlots + 3*seed.ConsoleSlots
+	// existing-account invitees + TokenSlots ops target users + 4*ConsoleSlots
+	// console users (owner, member, fresh-org owner and console switcher per slot).
+	wantUsers := 6 + 2*seed.TokenSlots + 4*seed.ConsoleSlots
 	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != wantUsers {
 		t.Fatalf("users after re-run = %d (%v), want %d", users, err, wantUsers)
 	}
@@ -256,9 +256,10 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if len(res.ConsoleOrgs) != seed.ConsoleSlots {
 		t.Fatalf("console orgs = %d, want %d", len(res.ConsoleOrgs), seed.ConsoleSlots)
 	}
+	// Owner + Viewer member + the console switcher (admin).
 	var consoleMembers int
-	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE org_id = $1 AND status = 'active'`, res.ConsoleOrgs[0].ID).Scan(&consoleMembers); err != nil || consoleMembers != 2 {
-		t.Fatalf("console org members = %d (%v), want 2", consoleMembers, err)
+	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE org_id = $1 AND status = 'active'`, res.ConsoleOrgs[0].ID).Scan(&consoleMembers); err != nil || consoleMembers != 3 {
+		t.Fatalf("console org members = %d (%v), want 3", consoleMembers, err)
 	}
 	if res.ConsoleOrgs[0].Project.ID == "" || res.ConsoleOrgs[0].APIKey.Plaintext == "" {
 		t.Fatalf("console org project/key = %+v / %+v", res.ConsoleOrgs[0].Project, res.ConsoleOrgs[0].APIKey)

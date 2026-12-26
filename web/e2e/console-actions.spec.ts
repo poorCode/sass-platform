@@ -279,15 +279,18 @@ test.describe.serial("console members and organization", () => {
     await page.getByRole("button", { name: "取消" }).click();
   });
 
-  test("the switcher can switch organization from /members back to the overview", async ({ page }) => {
-    const seed = loadSeed();
-    // The switcher is admin in the main org and developer in the second org.
-    // Its login default org is whichever it visited last (the sidebar spec
-    // switches it in parallel), so click whichever switch button is offered.
-    await login(page, seed.switcher);
+  test("the switcher can switch organization from /members back to the overview", async ({
+    page,
+  }, testInfo) => {
+    // A dedicated per-slot switcher (admin in its console org, owner of its
+    // alt org) so the shared seed.switcher used by sidebar.spec.ts is untouched.
+    const org = oneTimeSlot(loadSeed().console_orgs, testInfo, 3);
+    await login(page, org.switcher);
     await page.goto("/members");
     const orgCard = page.getByRole("group", { name: "组织" });
-    const switchButton = orgCard.getByRole("button", { name: /^切换到 / }).first();
+    const switchButton = orgCard.getByRole("button", {
+      name: new RegExp(`切换到 ${org.alt_org_name}`),
+    });
     await expect(switchButton).toBeVisible();
     await switchButton.click();
     await expect(page).toHaveURL(/\/$/);
