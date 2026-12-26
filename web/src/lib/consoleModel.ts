@@ -266,6 +266,90 @@ export function parseUsageRange(
   return { range: "7d" };
 }
 
+// ---------------------------------------------------------------------------
+// /logs time range presets (console-ia §5.4; the filter capsule carries a
+// `range=24h|7d|30d|custom` param alongside from/to, matching /usage)
+// ---------------------------------------------------------------------------
+
+export const LOGS_RANGES = [
+  { value: "24h", label: "近 24 小时" },
+  { value: "7d", label: "近 7 天" },
+  { value: "30d", label: "近 30 天" },
+] as const;
+export type LogsRange = (typeof LOGS_RANGES)[number]["value"] | "custom";
+
+export type ParsedLogsRange = { range: LogsRange; from?: string; to?: string };
+
+/**
+ * Resolves the /logs `?range=`/`?from=`/`?to=` URL values. With no `range`,
+ * a legacy link carrying valid `from`/`to` is treated as `custom`;
+ * otherwise the default is `24h` (matching the API default window).
+ * `custom` without valid bounds falls back to the default `24h`.
+ */
+export function parseLogsRange(
+  range: string | null | undefined,
+  from: string | null | undefined,
+  to: string | null | undefined,
+): ParsedLogsRange {
+  if (range === "custom") {
+    if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
+      return { range: "custom", from, to };
+    }
+    return { range: "24h" };
+  }
+  if (range === "24h" || range === "7d" || range === "30d") {
+    return { range };
+  }
+  if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
+    return { range: "custom", from, to };
+  }
+  return { range: "24h" };
+}
+
+/** Effective RFC 3339 UTC bounds for a parsed /logs range. */
+export function logsRangeBounds(
+  parsed: ParsedLogsRange,
+  now: Date = new Date(),
+): { from: string; to: string } {
+  if (parsed.range === "custom") {
+    return { from: parsed.from ?? "", to: parsed.to ?? "" };
+  }
+  return usageRangeToFromTo(parsed.range, now);
+}
+
+/** Capsule label text: "筛选名" or "筛选名：当前值" when a value is set. */
+export function capsuleLabel(name: string, value: string): string {
+  return value ? `${name}：${value}` : name;
+}
+
+/**
+ * Validates a custom date range (UTC RFC 3339 bounds): both bounds present
+ * and parseable, `from < to`, and — when `maxDays` is set — the span is at
+ * most `maxDays` days. Returns a Chinese error message, or null when valid.
+ */
+export function validateDateRange(
+  from: string,
+  to: string,
+  opts: { maxDays?: number } = {},
+): string | null {
+  if (!from || !to) return "请输入有效的自定义时间范围";
+  const start = new Date(from);
+  const end = new Date(to);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return "请输入有效的自定义时间范围";
+  }
+  if (start >= end) return "开始时间必须早于结束时间";
+  if (opts.maxDays && end.getTime() - start.getTime() > opts.maxDays * 24 * 60 * 60 * 1000) {
+    return `时间范围最长为 ${opts.maxDays} 天`;
+  }
+  return null;
+}
+
+/** Clears the /logs list filters while keeping the project context. */
+export function buildLogsClearQuery(projectId: string | null | undefined): string {
+  return buildQueryString({ project: projectId ?? "" });
+}
+
 export type UsageQueryInput = {
   granularity?: string;
   dimension?: string;

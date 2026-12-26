@@ -107,9 +107,9 @@ test.describe.serial("ops models", () => {
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByText("输入 $1.00 / 输出 $2.00 / 1M tokens")).toBeVisible();
 
-    // Search writes ?q= into the URL and the server re-fetches.
+    // Search capsule writes ?q= into the URL on Enter and the server re-fetches.
     await page.getByLabel("搜索 model_name").fill("claude");
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByLabel("搜索 model_name").press("Enter");
     await expect(page).toHaveURL(/\/ops\/models\?q=claude$/);
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByRole("link", { name: "gpt-x" })).toHaveCount(0);
@@ -314,19 +314,19 @@ test.describe.serial("ops users", () => {
     await expect(page).toHaveURL(/\/ops\/users$/);
     await expect(page.getByRole("heading", { name: "用户", level: 1 })).toBeVisible();
 
-    // Exact email search is required (client-side validation).
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
-    await expect(opsAlert(page)).toContainText("请输入要搜索的邮箱");
+    // Exact email search is required (client-side validation on Enter).
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
+    await expect(page.locator("[data-slot='field-error']")).toContainText("请输入要搜索的邮箱");
 
     // Unknown email -> not-found empty state.
     await page.getByLabel("邮箱（精确匹配）").fill(`missing-${seed.suffix}@example.com`);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
     await expect(page).toHaveURL(/\/ops\/users\?email=/);
     await expect(page.getByText("未找到该邮箱对应的用户")).toBeVisible();
 
     // Known email -> user info card (status, last_login_at, orgs).
     await page.getByLabel("邮箱（精确匹配）").fill(target.email);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
     const card = page.getByRole("group", { name: "用户信息" });
     await expect(card).toContainText(target.email);
     await expect(card).toContainText("正常");

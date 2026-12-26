@@ -101,11 +101,9 @@ test.describe.serial("console key management", () => {
     await expect(revokeDialog).toBeHidden();
     await expect(rowsByName.filter({ hasText: "已吊销" })).toHaveCount(2, { timeout: 10_000 });
 
-    // Status filter narrows the table to revoked keys.
-    await selectOption(
-      page.locator("[aria-label='状态筛选']"),
-      page.getByRole("option", { name: "已吊销" }),
-    );
+    // Status filter capsule narrows the table to revoked keys.
+    await page.locator("[aria-label='状态筛选']").click();
+    await page.getByRole("menuitemradio", { name: "已吊销" }).click();
     await expect(page).toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
     await expect(table).not.toContainText(org.api_key.name);
@@ -114,10 +112,6 @@ test.describe.serial("console key management", () => {
     await page.getByRole("button", { name: "清除筛选" }).click();
     await expect(page).not.toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
-    await selectOption(
-      page.locator("[aria-label='状态筛选']"),
-      page.getByRole("option", { name: "全部状态" }),
-    );
     // Both rows sharing the name are revoked now; either carries audit events.
     const eventRow = table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first();
     await eventRow.getByRole("button", { name: "事件" }).click();

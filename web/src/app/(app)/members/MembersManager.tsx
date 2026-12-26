@@ -9,10 +9,12 @@ import {
   FormField,
   InitialsAvatar,
   Modal,
+  RowActionButtons,
   Spinner,
   TitledCard,
   showSuccessToast,
 } from "@/components/ui";
+import { RefreshIcon, TrashIcon } from "@/components/icons";
 import {
   ConsoleErrorCard,
   OneTimeSecretModal,
@@ -548,11 +550,18 @@ function MemberRow({
         </Table.Cell>
       ) : null}
       <Table.Cell>
-        <div className="flex items-center justify-end gap-1">
+        <div className="flex justify-end">
           {canManage && !isSelf ? (
-            <Button size="sm" variant="danger-soft" onPress={() => onRemove(member)}>
-              移除
-            </Button>
+            <RowActionButtons
+              actions={[
+                {
+                  label: "移除",
+                  icon: <TrashIcon />,
+                  tone: "danger",
+                  onPress: () => onRemove(member),
+                },
+              ]}
+            />
           ) : (
             <span className="text-xs text-muted">{isSelf ? "当前账号" : "只读"}</span>
           )}
@@ -842,16 +851,24 @@ function InvitationRow({
       <Table.Cell className="text-sm text-muted">{formatTime(invitation.expires_at)}</Table.Cell>
       {canManage ? (
         <Table.Cell>
-          <div className="flex flex-wrap items-center justify-end gap-1">
+          <div className="flex justify-end">
             {canAct ? (
-              <>
-                <Button size="sm" variant="tertiary" isDisabled={pending} onPress={onResend}>
-                  重发
-                </Button>
-                <Button size="sm" variant="danger-soft" onPress={onRevoke}>
-                  撤销
-                </Button>
-              </>
+              <RowActionButtons
+                actions={[
+                  {
+                    label: "重发",
+                    icon: <RefreshIcon />,
+                    isDisabled: pending,
+                    onPress: onResend,
+                  },
+                  {
+                    label: "撤销",
+                    icon: <TrashIcon />,
+                    tone: "danger",
+                    onPress: onRevoke,
+                  },
+                ]}
+              />
             ) : (
               <span className="text-xs text-muted">—</span>
             )}

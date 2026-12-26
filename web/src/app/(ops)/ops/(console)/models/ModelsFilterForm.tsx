@@ -1,101 +1,66 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Label, ListBox, Select } from "@heroui/react";
-import { FormField } from "@/components/ui";
+import { ClearFiltersButton, FilterCapsule, SearchCapsule } from "@/components/ui";
 import { MODEL_STATUSES, modelStatusLabel } from "@/lib/opsModel";
 import { buildQueryString } from "@/lib/query";
 
+const STATUS_OPTIONS = MODEL_STATUSES.map((value) => ({
+  value,
+  label: modelStatusLabel(value),
+}));
+
 /**
- * Status filter + search for `/ops/models`: submitting writes `?status=&q=`
- * into the URL (dropping any cursor) so the Server Component re-fetches.
+ * Filter row for `/ops/models` (console-ia §7「列表交互约定」): a debounced
+ * search capsule + status filter capsule + "清除筛选". Every change writes
+ * `?status=&q=` into the URL (dropping any cursor) so the Server Component
+ * re-fetches; the query input updates with `replace`, capsule choices push.
  */
 export function ModelsFilterForm({ status, q }: { status: string; q: string }) {
   const router = useRouter();
-  // Keyed by the server query in the page, so local state resets whenever the
-  // URL changes (no effect needed).
-  const [statusValue, setStatusValue] = useState(status || "all");
-  const [query, setQuery] = useState(q);
 
-  const apply = (nextStatus: string, nextQuery: string) => {
+  const buildHref = (nextStatus: string, nextQuery: string) => {
     const next = buildQueryString({
-      status: nextStatus === "all" ? "" : nextStatus,
+      status: nextStatus,
       q: nextQuery.trim(),
     });
-    router.push(next ? `/ops/models?${next}` : "/ops/models");
+    return next ? `/ops/models?${next}` : "/ops/models";
   };
 
-  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    apply(statusValue, query);
+  const apply = (nextStatus: string, nextQuery: string, replace = false) => {
+    const href = buildHref(nextStatus, nextQuery);
+    if (replace) {
+      router.replace(href);
+      return;
+    }
+    router.push(href);
   };
+
+  const hasFilters = Boolean(status || q);
 
   return (
-    <form
-      noValidate
+    <div
       role="search"
       aria-label="筛选模型"
-      onSubmit={onSubmit}
-      className="flex flex-wrap items-end gap-3 rounded-2xl bg-surface p-3"
+      className="flex flex-wrap items-center gap-2"
     >
-      <Select
-        className="w-[160px]"
-        aria-label="状态筛选"
-        selectedKey={statusValue}
-        onSelectionChange={(key) => {
-          if (key === null) return;
-          const next = String(key);
-          setStatusValue(next);
-          apply(next, query);
-        }}
-      >
-        <Label className="text-xs font-medium text-muted">状态</Label>
-        <Select.Trigger>
-          <Select.Value />
-          <Select.Indicator />
-        </Select.Trigger>
-        <Select.Popover>
-          <ListBox aria-label="状态选项">
-            <ListBox.Item id="all" textValue="全部状态">
-              全部状态
-              <ListBox.ItemIndicator />
-            </ListBox.Item>
-            {MODEL_STATUSES.map((value) => (
-              <ListBox.Item key={value} id={value} textValue={modelStatusLabel(value)}>
-                {modelStatusLabel(value)}
-                <ListBox.ItemIndicator />
-              </ListBox.Item>
-            ))}
-          </ListBox>
-        </Select.Popover>
-      </Select>
-      <FormField
+      <SearchCapsule
         label="搜索 model_name"
-        name="q"
-        type="search"
-        placeholder="输入模型名称关键词"
-        value={query}
-        onValueChange={setQuery}
-        className="w-[260px] max-w-full"
+        placeholder="搜索 model_name…"
+        value={q}
+        onCommit={(next) => apply(status, next, true)}
       />
-      <Button type="submit" size="sm">
-        搜索
-      </Button>
-      {status || q ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onPress={() => {
-            setStatusValue("all");
-            setQuery("");
-            router.push("/ops/models");
-          }}
-        >
-          清除筛选
-        </Button>
+      <FilterCapsule
+        name="状态"
+        ariaLabel="状态筛选"
+        value={status}
+        allLabel="全部状态"
+        options={STATUS_OPTIONS}
+        onChange={(next) => apply(next, q)}
+      />
+      {hasFilters ? (
+        <ClearFiltersButton onClear={() => router.push("/ops/models")} />
       ) : null}
-    </form>
+    </div>
   );
 }

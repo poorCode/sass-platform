@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectOption } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner } from "./helpers";
 
 /**
  * T-WEB-04 (read-only pages): overview KPIs + usage curve + recent anomalies
@@ -134,8 +134,8 @@ test.describe("usage page", () => {
     // Granularity hour writes ?granularity=hour and shows hour buckets.
     await page.getByRole("tab", { name: "近 7 天" }).click();
     await expect(page).not.toHaveURL(/range=30d/);
-    const granularity = page.getByLabel("粒度");
-    await selectOption(granularity, page.getByRole("option", { name: "小时" }));
+    await page.locator("[aria-label='粒度']").click();
+    await page.getByRole("menuitemradio", { name: "小时" }).click();
     await expect(page).toHaveURL(/granularity=hour/);
 
     // Custom range applies from/to.
@@ -146,7 +146,8 @@ test.describe("usage page", () => {
 
     // Key filter writes ?key=.
     await page.getByRole("tab", { name: "近 7 天" }).click();
-    await selectOption(page.getByLabel("API Key"), page.getByRole("option", { name: "E2E 主 Key" }));
+    await page.locator("[aria-label='Key 筛选']").click();
+    await page.getByRole("menuitemradio", { name: "E2E 主 Key" }).click();
     await expect(page).toHaveURL(/key=/);
   });
 
@@ -185,11 +186,9 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.estimated_request_id);
     await expect(table).toContainText(seed.error_detail_request_id);
 
-    // Status filter writes ?status=4xx and narrows to the 400 call.
-    await selectOption(
-      page.locator("[aria-label='状态码类']"),
-      page.getByRole("option", { name: "4xx 客户端错误" }),
-    );
+    // Status filter capsule writes ?status=4xx and narrows to the 400 call.
+    await page.locator("[aria-label='状态码类']").click();
+    await page.getByRole("menuitemradio", { name: "4xx 客户端错误" }).click();
     await expect(page).toHaveURL(/status=4xx/);
     await expect(table).toContainText(seed.error_detail_request_id);
     await expect(table).not.toContainText(seed.detail_request_id);
@@ -198,9 +197,9 @@ test.describe("logs page", () => {
     await page.getByRole("button", { name: "清除筛选" }).first().click();
     await expect(table).toContainText(seed.detail_request_id);
 
-    // request_id search box writes ?request_id_filter=.
+    // request_id search capsule writes ?request_id_filter= on Enter.
     await page.getByRole("searchbox", { name: "request_id", exact: true }).fill(seed.estimated_request_id);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "request_id", exact: true }).press("Enter");
     await expect(page).toHaveURL(/request_id_filter=/);
     await expect(table).toContainText(seed.estimated_request_id);
     await expect(table).not.toContainText(seed.detail_request_id);

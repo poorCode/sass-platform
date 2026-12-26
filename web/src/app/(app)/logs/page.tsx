@@ -6,6 +6,7 @@ import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { buildQueryString } from "@/lib/query";
+import { logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
 import { LogsManager, type DetailState } from "./LogsManager";
 import type {
   APIKeyListResp,
@@ -72,8 +73,8 @@ export default async function LogsPage({
   const status = STATUS_CLASSES.includes(rawStatus) ? rawStatus : "";
   const errorCode = param(params, "error_code");
   const requestIdFilter = param(params, "request_id_filter");
-  const from = param(params, "from");
-  const to = param(params, "to");
+  const parsedRange = parseLogsRange(param(params, "range"), param(params, "from"), param(params, "to"));
+  const { from, to } = logsRangeBounds(parsedRange);
   const cursor = param(params, "cursor");
   const sort = param(params, "sort");
   const detailRequestId = param(params, "request_id");
@@ -138,6 +139,7 @@ export default async function LogsPage({
         status={status}
         errorCode={errorCode}
         requestIdFilter={requestIdFilter}
+        range={parsedRange.range}
         from={from}
         to={to}
         sort={sort}

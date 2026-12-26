@@ -8,10 +8,12 @@ import {
   EmptyState,
   FormField,
   Modal,
+  RowActionButtons,
   Spinner,
   TitledCard,
   showSuccessToast,
 } from "@/components/ui";
+import { ArchiveIcon, PencilIcon, RestoreIcon, TrashIcon } from "@/components/icons";
 import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
@@ -263,25 +265,36 @@ function ProjectRow({
       </Table.Cell>
       <Table.Cell className="text-sm text-muted">{formatTime(project.created_at)}</Table.Cell>
       <Table.Cell>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          {writable ? (
-            <>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "rename")}>
-                改名
-              </Button>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "archive")}>
-                {archived ? "恢复" : "归档"}
-              </Button>
-              {!archived ? (
-                <Button size="sm" variant="danger-soft" onPress={() => onAction(project, "delete")}>
-                  删除
-                </Button>
-              ) : null}
-            </>
-          ) : (
+        {writable ? (
+          <RowActionButtons
+            actions={[
+              {
+                label: "改名",
+                icon: <PencilIcon />,
+                onPress: () => onAction(project, "rename"),
+              },
+              {
+                label: archived ? "恢复" : "归档",
+                icon: archived ? <RestoreIcon /> : <ArchiveIcon />,
+                onPress: () => onAction(project, "archive"),
+              },
+              ...(!archived
+                ? [
+                    {
+                      label: "删除",
+                      icon: <TrashIcon />,
+                      tone: "danger" as const,
+                      onPress: () => onAction(project, "delete"),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ) : (
+          <div className="flex justify-end">
             <span className="text-xs text-muted">只读</span>
-          )}
-        </div>
+          </div>
+        )}
         {error ? (
           <div className="mt-2">
             <ConsoleErrorCard message={error.message} requestId={error.requestId} />

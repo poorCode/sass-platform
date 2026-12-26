@@ -143,6 +143,14 @@
 - 写操作：成功 Toast；失败 Toast/内联显示 `error.message` 与可复制的 `request_id`；提交中按钮 Spinner + 禁用。
 - 敏感操作确认（#8）：改密码、删除项目、移除成员、降级/移除 Owner 要求输入当前密码。
 
+### 列表交互约定（控制台与运维后台共用）
+
+- **操作列**：所有列表的操作列使用图标按钮（32px 圆形，`Button isIconOnly` + `Tooltip`）；危险动作（吊销、删除、撤销邀请、移除成员）用 `danger-soft` 并排在最右，其余用 `tertiary`；`aria-label` 为中文动作名（与 Tooltip 一致）；「操作」表头保留。无权限时的「当前账号 / 只读」提示与成员角色 Select 保持文字形态；无操作列的列表不新增操作列。
+- **筛选行**：列表筛选行不包卡片，直接位于表格上方，由「搜索胶囊」（HeroUI `SearchField`，左侧放大镜、右侧清除 ×）与「筛选胶囊」（HeroUI `Dropdown` 单选菜单，图标 + 名称；已筛选时显示「名称：当前值」并以强调色文字高亮，菜单首项为「全部…」）组成；存在筛选时行尾显示「清除筛选」按钮。非时间筛选统一用漏斗图标，时间范围用日历图标；`aria-label` 沿用各筛选原有名称。
+- **搜索触发**：文本搜索防抖 300ms 后写入 URL（`router.replace`），Enter 与清空立即生效，中文输入法组合输入期间不触发；需要完整值的精确查找（如 `/ops/users` 邮箱、`request_id`）按 Enter 提交。筛选胶囊与时间范围选择用 `router.push`（可后退回上一筛选状态）。
+- **时间范围**：`/logs` 与 `/usage` 均用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 保留时间范围 `Tabs` 作为主切换。
+- **组件优先**：以上组件优先使用已安装的 `@heroui/react` 3.2.9（`SearchField`、`Dropdown`、`Popover`/`DateRangePicker`、`Tabs`、`Button`、`Tooltip`），图标沿用 `web/src/components/icons.tsx` 自有描边图标集。
+
 ## 8. 响应式、本地化与主题
 
 - 响应式：≥768px 桌面侧栏；<768px 顶部菜单 + 312px `Sheet` 抽屉；KPI 网格 `sm:2/lg:4`；图表两列 `lg:2`；表格横向滚动（`Table.ScrollContainer`）；调用详情在移动端全屏 Sheet。E2E 覆盖 1440×900 与 390×844。

@@ -70,7 +70,7 @@ export default async function OpsUsersPage({ searchParams }: UsersPageProps) {
         </p>
       </div>
 
-      <UserSearchForm key={email} email={email} />
+      <UserSearchForm email={email} />
 
       {outcome === null ? (
         <TitledCard title="用户信息">

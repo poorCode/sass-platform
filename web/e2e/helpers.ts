@@ -216,6 +216,26 @@ export async function selectOption(trigger: Locator, option: Locator) {
 }
 
 /**
+ * Picks an option from a filter capsule (HeroUI `Dropdown` with
+ * `selectionMode="single"`): opens the menu if needed, clicks the
+ * `menuitemradio` option and waits for the menu to close. Same retry shape as
+ * `selectOption` — hydration and navigation races can swallow a click.
+ */
+export async function selectCapsuleOption(
+  trigger: Locator,
+  option: Locator,
+) {
+  await expect(async () => {
+    if (!(await option.first().isVisible().catch(() => false))) {
+      await trigger.click({ timeout: 1_000 });
+    }
+    await expect(option.first()).toBeVisible({ timeout: 700 });
+    await option.first().click({ timeout: 1_000 });
+    await expect(option.first()).toBeHidden({ timeout: 1_500 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/**
  * Logs in as the seeded Owner and navigates to `path` (each Playwright test
  * starts with a fresh context, so the session cookie must be established
  * through the login flow first).

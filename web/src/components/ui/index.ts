@@ -24,6 +24,15 @@ export type {
 } from "./SortableTable";
 export { RowActionButtons } from "./RowActionButtons";
 export type { RowActionButton } from "./RowActionButtons";
+export { FilterCapsule, type FilterCapsuleOption, type FilterCapsuleProps } from "./FilterCapsule";
+export { ClearFiltersButton } from "./ClearFiltersButton";
+export { SearchCapsule, type SearchCapsuleProps } from "./SearchCapsule";
+export { DateRangeField, type DateRangeFieldProps } from "./DateRangeField";
+export {
+  TimeRangeCapsule,
+  type TimeRangeCapsuleProps,
+  type TimeRangePreset,
+} from "./TimeRangeCapsule";
 export {
   InitialsAvatar,
   AVATAR_TONE_GRADIENT,

@@ -2,11 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Input, Label, ListBox, Select, Table } from "@heroui/react";
+import { Button, Card, Table, Tabs } from "@heroui/react";
 import { HorizontalBarChart, MultiLineChart } from "@/components/charts";
 import { ConsoleErrorCard, useConsoleAction } from "@/components/console";
 import {
+  ClearFiltersButton,
+  DateRangeField,
   EmptyState,
+  FilterCapsule,
   Kpi,
   Spinner,
   TitledCard,
@@ -25,6 +28,7 @@ import {
   usageRangeToFromTo,
   usageTotals,
   buildUsageSeries,
+  validateDateRange,
   type UsageRange,
   type UsageResp,
 } from "@/lib/consoleModel";
@@ -61,20 +65,10 @@ function ticksFor(max: number): number[] {
   return ticks;
 }
 
-function isoToLocalInput(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  // datetime-local in the browser's local zone: the value is parsed back with
-  // `new Date(...)` so the round trip stays consistent.
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function localInputToIso(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
+const GRANULARITY_OPTIONS = [
+  { value: "hour", label: "小时" },
+  { value: "day", label: "天" },
+];
 
 export function UsageManager({
   project,
@@ -114,8 +108,10 @@ export function UsageManager({
   const ranking = useMemo(() => rankUsageByModel(buckets).slice(0, 6), [buckets]);
 
   const [metric, setMetric] = useState<"requests" | "tokens">("requests");
-  const [customFromValue, setCustomFromValue] = useState(customFrom ? isoToLocalInput(customFrom) : "");
-  const [customToValue, setCustomToValue] = useState(customTo ? isoToLocalInput(customTo) : "");
+  // Draft bounds for the custom range picker (UTC strings, seeded from the URL).
+  const [customFromValue, setCustomFromValue] = useState(customFrom);
+  const [customToValue, setCustomToValue] = useState(customTo);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   const navigate = (updates: {
     range?: string;
@@ -147,21 +143,19 @@ export function UsageManager({
   };
 
   const applyCustom = () => {
-    const fromIso = localInputToIso(customFromValue);
-    const toIso = localInputToIso(customToValue);
-    if (!fromIso || !toIso) {
-      showErrorToast("请输入有效的自定义时间范围");
+    const failure = validateDateRange(customFromValue, customToValue, { maxDays: 366 });
+    if (failure) {
+      showErrorToast(failure);
+      setCustomError(failure);
       return;
     }
-    if (new Date(fromIso) >= new Date(toIso)) {
-      showErrorToast("开始时间必须早于结束时间");
-      return;
-    }
-    if (new Date(toIso).getTime() - new Date(fromIso).getTime() > 366 * 24 * 60 * 60 * 1000) {
-      showErrorToast("时间范围最长为 366 天");
-      return;
-    }
-    navigate({ range: "custom", from: fromIso, to: toIso });
+    setCustomError(null);
+    navigate({ range: "custom", from: customFromValue, to: customToValue });
+  };
+
+  const filtersActive = Boolean(keyFilter || modelFilter || granularity !== "day");
+  const clearFilters = () => {
+    navigate({ key: "", model: "", granularity: "day" });
   };
 
   const chartData = useMemo(
@@ -210,158 +204,88 @@ export function UsageManager({
         />
       </div>
 
-      <TitledCard title="筛选">
-        <Card.Content className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted">时间范围</span>
-            <div role="tablist" aria-label="时间范围" className="inline-flex rounded-xl bg-default p-1">
-              {USAGE_RANGES.map((option) => {
-                const active = option.value === range;
-                return (
-                  <button
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs
+            aria-label="时间范围"
+            variant="secondary"
+            className="max-w-full min-w-0"
+            selectedKey={range}
+            onSelectionChange={(key) => {
+              const next = String(key);
+              if (next === "custom") {
+                // Selecting 自定义 keeps the picker visible and seeds it from
+                // the URL (or the current range bounds) without navigating.
+                setCustomFromValue(customFrom || from);
+                setCustomToValue(customTo || to);
+                setCustomError(null);
+                navigate({ range: "custom", from: customFrom || from, to: customTo || to });
+              } else {
+                navigate({ range: next });
+              }
+            }}
+          >
+            <Tabs.ListContainer className="max-w-full">
+              <Tabs.List aria-label="时间范围" className="w-max min-w-0">
+                {USAGE_RANGES.map((option) => (
+                  <Tabs.Tab
                     key={option.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      if (option.value === "custom") {
-                        navigate({ range: "custom", from: customFrom || from, to: customTo || to });
-                      } else {
-                        navigate({ range: option.value });
-                      }
-                    }}
-                    className={
-                      active
-                        ? "h-7 rounded-md bg-surface px-2.5 text-xs font-medium text-foreground"
-                        : "h-7 rounded-md px-2.5 text-xs font-medium text-muted"
-                    }
+                    id={option.value}
+                    className="w-auto whitespace-nowrap"
                   >
                     {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <Select
-            className="w-[130px]"
-            aria-label="粒度"
-            selectedKey={granularity}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ granularity: String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">粒度</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="粒度选项">
-                <ListBox.Item id="hour" textValue="小时">
-                  小时
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item id="day" textValue="天">
-                  天
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              </ListBox>
-            </Select.Popover>
-          </Select>
-
-          <Select
-            className="w-[180px]"
-            aria-label="Key 筛选"
-            selectedKey={keyFilter || "all"}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ key: String(key) === "all" ? "" : String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">API Key</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="Key 选项">
-                <ListBox.Item id="all" textValue="全部 Key">
-                  全部 Key
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                {keys.map((k) => (
-                  <ListBox.Item key={k.id} id={k.id} textValue={k.name}>
-                    {k.name}
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
                 ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+          <FilterCapsule
+            name="粒度"
+            ariaLabel="粒度"
+            value={granularity}
+            options={GRANULARITY_OPTIONS}
+            active={granularity !== "day"}
+            onChange={(next) => navigate({ granularity: next })}
+          />
+          <FilterCapsule
+            name="API Key"
+            ariaLabel="Key 筛选"
+            value={keyFilter}
+            allLabel="全部 Key"
+            options={keys.map((k) => ({ value: k.id, label: k.name }))}
+            onChange={(next) => navigate({ key: next })}
+          />
+          <FilterCapsule
+            name="模型"
+            ariaLabel="模型筛选"
+            value={modelFilter}
+            allLabel="全部模型"
+            options={models.map((m) => ({ value: m.id, label: m.name }))}
+            onChange={(next) => navigate({ model: next })}
+          />
+          {filtersActive ? <ClearFiltersButton onClear={clearFilters} /> : null}
+        </div>
 
-          <Select
-            className="w-[160px]"
-            aria-label="模型筛选"
-            selectedKey={modelFilter || "all"}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ model: String(key) === "all" ? "" : String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">模型</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="模型选项">
-                <ListBox.Item id="all" textValue="全部模型">
-                  全部模型
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                {models.map((m) => (
-                  <ListBox.Item key={m.id} id={m.id} textValue={m.name}>
-                    {m.name}
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </Card.Content>
         {range === "custom" ? (
-          <Card.Content className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="usage-custom-from" className="text-xs font-medium text-muted">
-                开始时间
-              </label>
-              <Input
-                id="usage-custom-from"
-                type="datetime-local"
-                value={customFromValue}
-                onChange={(event) => setCustomFromValue(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="usage-custom-to" className="text-xs font-medium text-muted">
-                结束时间
-              </label>
-              <Input
-                id="usage-custom-to"
-                type="datetime-local"
-                value={customToValue}
-                onChange={(event) => setCustomToValue(event.target.value)}
-              />
-            </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <DateRangeField
+              from={customFromValue}
+              to={customToValue}
+              onChange={({ from: nextFrom, to: nextTo }) => {
+                setCustomFromValue(nextFrom);
+                setCustomToValue(nextTo);
+                if (customError) setCustomError(null);
+              }}
+              error={customError}
+            />
             <Button size="sm" onPress={applyCustom}>
               应用
             </Button>
             <p className="text-xs text-muted">自定义范围最长 366 天。</p>
-          </Card.Content>
+          </div>
         ) : null}
-      </TitledCard>
+      </div>
 
       {usageError ? <ConsoleErrorCard message={usageError.message} requestId={usageError.requestId} /> : null}
 

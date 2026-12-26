@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Card, Table } from "@heroui/react";
-import { EmptyState } from "@/components/ui";
+import { EmptyState, Tooltip } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
+import { PencilIcon } from "@/components/icons";
 import { formatTime } from "@/lib/format";
 import {
   projectStatusLabel,
@@ -84,12 +85,17 @@ export function OrgProjectsCard({
                           <span className="text-sm text-muted">{formatTime(project.created_at)}</span>
                         </Table.Cell>
                         <Table.Cell className="text-end">
-                          <Link
-                            href={`${baseHref}?project=${encodeURIComponent(project.id)}#quota-form`}
-                            className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-                          >
-                            编辑配额
-                          </Link>
+                          <div className="flex justify-end">
+                            <Tooltip content="编辑配额">
+                              <Link
+                                href={`${baseHref}?project=${encodeURIComponent(project.id)}#quota-form`}
+                                aria-label="编辑配额"
+                                className="inline-flex size-8 items-center justify-center rounded-full bg-default text-foreground outline-none transition-colors hover:bg-default-hover focus-visible:ring-2 focus-visible:ring-focus"
+                              >
+                                <PencilIcon className="size-4" />
+                              </Link>
+                            </Tooltip>
+                          </div>
                         </Table.Cell>
                       </Table.Row>
                     ))}

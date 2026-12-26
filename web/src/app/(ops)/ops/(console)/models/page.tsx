@@ -74,7 +74,7 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
         </OpsNavButton>
       </div>
 
-      <ModelsFilterForm key={`${status}:${q}`} status={status} q={q} />
+      <ModelsFilterForm status={status} q={q} />
 
       <TitledCard title={`模型列表${data.items.length > 0 ? `（${data.items.length}）` : ""}`}>
         {data.items.length === 0 ? (

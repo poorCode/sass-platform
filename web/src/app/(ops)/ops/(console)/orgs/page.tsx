@@ -70,7 +70,7 @@ export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
         <CreateOrgButton />
       </div>
 
-      <OrgsFilterForm key={`${status}:${q}`} status={status} q={q} />
+      <OrgsFilterForm status={status} q={q} />
 
       <TitledCard title={`Organization 列表${data.items.length > 0 ? `（${data.items.length}）` : ""}`}>
         {data.items.length === 0 ? (

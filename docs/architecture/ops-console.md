@@ -152,6 +152,7 @@
 
 - 路由（扁平、无租户 `AppShell`、极简 layout：顶栏品牌 + 当前 ops 用户 + 退出登录）：`/ops/login`（无 layout 或独立 `(ops-auth)` 最小卡片）、`/ops`（模型目录首页，重定向或直接渲染模型列表）、`/ops/models`、`/ops/models/new`、`/ops/models/[id]`、`/ops/orgs`、`/ops/orgs/[id]`、`/ops/users`。界面仅中文、仅 light。
 - 数据获取沿用 #11/ADR-0016 模式：Server Component 取数（转发 cookie、生成 `x-request-id`），`(ops)` 布局先调 `GET /ops/api/session`，401 → 重定向 `/ops/login`；Client Component 做交互并带 `X-CSRF-Token`；URL query 驱动筛选/分页；不引客户端缓存库。
+- 列表交互（操作列图标按钮、搜索胶囊 / 筛选胶囊、清除筛选）沿用 `console-ia.md` §7「列表交互约定」。
 - `/ops/login`：卡片（品牌 + 邮箱 + 密码 + 登录按钮）；统一凭据错误文案；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/ops`。
 - `/ops` / `/ops/models`：模型表格（`model_name`、`provider`、状态 Chip、上下文窗口、输出上限、当前生效价格摘要、更新时间）+ 状态筛选 + 搜索 + 「新建模型」按钮 + 游标分页。
 - `/ops/models/new`：表单（`model_name`、`provider`、`router_model_id`、`modalities` 多选、`context_window`、`max_output_tokens`）；提交成功跳详情；校验错误内联（`error.message` + 可复制 `request_id`）。
