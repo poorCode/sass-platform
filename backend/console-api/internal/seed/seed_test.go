@@ -259,6 +259,13 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE org_id = $1 AND status = 'active'`, res.ConsoleOrgs[0].ID).Scan(&consoleMembers); err != nil || consoleMembers != 2 {
 		t.Fatalf("console org members = %d (%v), want 2", consoleMembers, err)
 	}
+	if res.ConsoleOrgs[0].Project.ID == "" || res.ConsoleOrgs[0].APIKey.Plaintext == "" {
+		t.Fatalf("console org project/key = %+v / %+v", res.ConsoleOrgs[0].Project, res.ConsoleOrgs[0].APIKey)
+	}
+	var consoleKeyProject string
+	if err := db.QueryRow(`SELECT project_id FROM api_keys WHERE key_id = $1`, res.ConsoleOrgs[0].APIKey.ID).Scan(&consoleKeyProject); err != nil || consoleKeyProject != res.ConsoleOrgs[0].Project.ID {
+		t.Fatalf("console key project = %q (%v)", consoleKeyProject, err)
+	}
 	var recentAgg int
 	if err := db.QueryRow(`SELECT count(*) FROM usage_aggregates WHERE org_id = $1 AND bucket_start >= $2`, res.OrgID, time.Now().UTC().Add(-48*time.Hour)).Scan(&recentAgg); err != nil || recentAgg == 0 {
 		t.Fatalf("recent usage aggregates = %d (%v)", recentAgg, err)
