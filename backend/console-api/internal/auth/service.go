@@ -256,14 +256,19 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	// Audit login.succeeded (single-row write; login has no business
 	// transaction). A failed audit write must not be silently dropped: revoke
 	// the fresh session and surface the error (audit-and-privacy §1.4).
-	if scope, serr := tenant.NewScope(current.ID); serr == nil {
-		if aerr := s.audit.WriteTenant(ctx, scope, audit.Event{
-			Actor: user.ID, Action: "login.succeeded", TargetType: "user", TargetID: user.ID,
-			IP: in.IP, UserAgent: in.UserAgent,
-		}); aerr != nil {
-			_ = s.ssha.revoke(ctx, st.TokenHash)
-			return nil, aerr
-		}
+	scope, serr := tenant.NewScope(current.ID)
+	if serr != nil {
+		// A scope-construction failure must not silently drop the audit row
+		// (audit-and-privacy §1.4: audit failures fail the operation).
+		_ = s.ssha.revoke(ctx, st.TokenHash)
+		return nil, fmt.Errorf("login: audit scope: %w", serr)
+	}
+	if aerr := s.audit.WriteTenant(ctx, scope, audit.Event{
+		Actor: user.ID, Action: "login.succeeded", TargetType: "user", TargetID: user.ID,
+		IP: in.IP, UserAgent: in.UserAgent,
+	}); aerr != nil {
+		_ = s.ssha.revoke(ctx, st.TokenHash)
+		return nil, aerr
 	}
 
 	memberships := make([]OrgMembership, len(orgs))
@@ -319,12 +324,14 @@ func (s *Service) Logout(ctx context.Context, tokenPlain string, sess *Session) 
 		return err
 	}
 	if sess != nil {
-		if scope, err := tenant.NewScope(sess.CurrentOrgID); err == nil {
-			if aerr := s.audit.WriteTenant(ctx, scope, audit.Event{
-				Actor: sess.UserID, Action: "logout", TargetType: "session", TargetID: sess.SessionID,
-			}); aerr != nil {
-				return aerr
-			}
+		scope, serr := tenant.NewScope(sess.CurrentOrgID)
+		if serr != nil {
+			return fmt.Errorf("logout: audit scope: %w", serr)
+		}
+		if aerr := s.audit.WriteTenant(ctx, scope, audit.Event{
+			Actor: sess.UserID, Action: "logout", TargetType: "session", TargetID: sess.SessionID,
+		}); aerr != nil {
+			return aerr
 		}
 	}
 	return nil
@@ -374,13 +381,15 @@ func (s *Service) ChangePassword(ctx context.Context, tokenPlain string, in Chan
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET revoked_at = $1 WHERE user_id = $2 AND revoked_at IS NULL`, now, user.ID); err != nil {
 		return nil, fmt.Errorf("change password: revoke sessions: %w", err)
 	}
-	if scope, serr := tenant.NewScope(sess.CurrentOrgID); serr == nil {
-		if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
-			Actor: user.ID, Action: "password.changed", TargetType: "user", TargetID: user.ID,
-			IP: in.IP, UserAgent: in.UserAgent,
-		}); err != nil {
-			return nil, err
-		}
+	scope, serr := tenant.NewScope(sess.CurrentOrgID)
+	if serr != nil {
+		return nil, fmt.Errorf("change password: audit scope: %w", serr)
+	}
+	if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
+		Actor: user.ID, Action: "password.changed", TargetType: "user", TargetID: user.ID,
+		IP: in.IP, UserAgent: in.UserAgent,
+	}); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("change password: commit: %w", err)
@@ -436,13 +445,15 @@ func (s *Service) SwitchOrg(ctx context.Context, sess *Session, orgID, ip, ua st
 	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET current_org_id = $1 WHERE session_id = $2`, orgID, sess.SessionID); err != nil {
 		return nil, fmt.Errorf("switch org: update session: %w", err)
 	}
-	if scope, serr := tenant.NewScope(orgID); serr == nil {
-		if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
-			Actor: sess.UserID, Action: "session.org_switched", TargetType: "organization", TargetID: orgID,
-			IP: ip, UserAgent: ua,
-		}); err != nil {
-			return nil, err
-		}
+	scope, serr := tenant.NewScope(orgID)
+	if serr != nil {
+		return nil, fmt.Errorf("switch org: audit scope: %w", serr)
+	}
+	if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
+		Actor: sess.UserID, Action: "session.org_switched", TargetType: "organization", TargetID: orgID,
+		IP: ip, UserAgent: ua,
+	}); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("switch org: commit: %w", err)
@@ -514,13 +525,15 @@ func (s *Service) ResetPassword(ctx context.Context, in ResetPasswordInput) erro
 	// in the user's first active org, falling back to any membership org so a
 	// reset is always audited (audit-and-privacy §1.4).
 	if orgID, ok := auditOrgForUser(ctx, tx, userID); ok {
-		if scope, serr := tenant.NewScope(orgID); serr == nil {
-			if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
-				Actor: "system", Action: "user.password_reset", TargetType: "user", TargetID: userID,
-				IP: in.IP, UserAgent: in.UserAgent,
-			}); err != nil {
-				return err
-			}
+		scope, serr := tenant.NewScope(orgID)
+		if serr != nil {
+			return fmt.Errorf("reset password: audit scope: %w", serr)
+		}
+		if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
+			Actor: "system", Action: "user.password_reset", TargetType: "user", TargetID: userID,
+			IP: in.IP, UserAgent: in.UserAgent,
+		}); err != nil {
+			return err
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -687,14 +700,16 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInviteInput) (*Acce
 	}
 
 	// Audit invitation.accepted (in the joined org).
-	if scope, serr := tenant.NewScope(orgID); serr == nil {
-		if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
-			Actor: userID, Action: "invitation.accepted", TargetType: "invitation", TargetID: invID,
-			After: map[string]any{"email": email, "role": role, "status": "accepted"},
-			IP:    in.IP, UserAgent: in.UserAgent,
-		}); err != nil {
-			return nil, err
-		}
+	scope, serr := tenant.NewScope(orgID)
+	if serr != nil {
+		return nil, fmt.Errorf("accept invite: audit scope: %w", serr)
+	}
+	if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{
+		Actor: userID, Action: "invitation.accepted", TargetType: "invitation", TargetID: invID,
+		After: map[string]any{"email": email, "role": role, "status": "accepted"},
+		IP:    in.IP, UserAgent: in.UserAgent,
+	}); err != nil {
+		return nil, err
 	}
 
 	// Session handling, inside the same transaction: a new account's session
@@ -917,15 +932,16 @@ func (s *Service) recordLoginFailure(ctx context.Context, key, email string, in 
 	if err != nil || len(orgs) == 0 {
 		return nil
 	}
-	if scope, serr := tenant.NewScope(orgs[0].ID); serr == nil {
-		// A failed audit write is returned, not silently dropped
-		// (audit-and-privacy §1.4).
-		return s.audit.WriteTenant(ctx, scope, audit.Event{
-			Actor: u.ID, Action: "login.failed", TargetType: "user", TargetID: u.ID,
-			IP: in.IP, UserAgent: in.UserAgent,
-		})
+	scope, serr := tenant.NewScope(orgs[0].ID)
+	if serr != nil {
+		return fmt.Errorf("login failed: audit scope: %w", serr)
 	}
-	return nil
+	// A failed audit write is returned, not silently dropped
+	// (audit-and-privacy §1.4).
+	return s.audit.WriteTenant(ctx, scope, audit.Event{
+		Actor: u.ID, Action: "login.failed", TargetType: "user", TargetID: u.ID,
+		IP: in.IP, UserAgent: in.UserAgent,
+	})
 }
 
 func (s *Service) clearLoginFailures(ctx context.Context, key string) {
