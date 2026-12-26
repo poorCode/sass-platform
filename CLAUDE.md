@@ -17,6 +17,12 @@ Single-context (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/
 - Ticket order, scope and acceptance per IMP-01..19: `docs/implementation-plan.md`.
 - `T-*` acceptance IDs and the CI gates every ticket's 验收 cites: `docs/operations/testing-strategy.md`.
 
+### Repo map
+
+- Backend packages, shared libraries and services: `backend/README.md`.
+- Web console routes, BFF/session plumbing, E2E harness: `web/README.md`.
+- Coverage gate package list (single source of truth): `scripts/ci/coverage-packages.txt`.
+
 ## Fresh checkout
 
 Run `make bootstrap` once to initialise the `.ai-context/*` submodules (they are empty until then).
