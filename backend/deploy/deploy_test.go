@@ -755,6 +755,13 @@ func TestGatewayAPIInvariants(t *testing.T) {
 			if hosts := stringsOf(pubRedirect.get("spec", "hostnames")); !hasString(hosts, apiHost) || !hasString(hosts, consoleHost) || hasString(hosts, opsHost) {
 				t.Errorf("public redirect hostnames = %v", hosts)
 			}
+			// Public console.<domain> must not serve /ops (deployment.md §9):
+			// the web Deployment restricts /ops* to the internal ops host via
+			// OPS_ALLOWED_HOSTS (web/src/proxy.ts returns 404 otherwise).
+			webC := container(t, find(docs, "Deployment", "web"))
+			if v, ok := envValue(webC, "OPS_ALLOWED_HOSTS"); !ok || v != opsHost {
+				t.Errorf("web OPS_ALLOWED_HOSTS = %q (present=%v), want %q", v, ok, opsHost)
+			}
 		})
 	}
 }

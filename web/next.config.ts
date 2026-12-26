@@ -26,7 +26,8 @@ const nextConfig: NextConfig = {
   },
   // Same-origin reverse proxy: the browser only talks to the Next.js origin,
   // so the console's host-only `__Host-session` cookie and CSRF Origin check
-  // work unchanged. `/ops/api` is a placeholder for the IMP-16 ops pages.
+  // work unchanged. `/ops/api/*` proxies to ops-api (IMP-16); on the public
+  // console host those paths are blocked by src/proxy.ts (OPS_ALLOWED_HOSTS).
   async rewrites() {
     return [
       {

@@ -46,6 +46,11 @@ spec:
               value: {{ .Values.config.supportEmail | quote }}
             - name: SUPPORT_LINK
               value: {{ .Values.config.supportLink | quote }}
+            # The /ops backoffice is served only on the internal ops host
+            # (deployment.md §9): requests for /ops* on any other host 404
+            # (web/src/proxy.ts).
+            - name: OPS_ALLOWED_HOSTS
+              value: {{ .Values.domains.ops | quote }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ .Values.config.otelEndpoint | quote }}
             - name: OTEL_SAMPLING_RATIO

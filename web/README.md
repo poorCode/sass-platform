@@ -18,8 +18,8 @@ removed (IMP-01 / T-WEB-07).
 
 - **BFF rewrites** (`next.config.ts`): `/console/api/:path*` →
   `CONSOLE_API_URL` (default `http://127.0.0.1:8081`), `/ops/api/:path*` →
-  `OPS_API_URL` (default `http://127.0.0.1:8082`, placeholder for IMP-16). The
-  browser only talks to the Next.js origin (ADR-0016).
+  `OPS_API_URL` (default `http://127.0.0.1:8082`). The browser only talks to
+  the Next.js origin (ADR-0016).
 - **Server Components** fetch via `src/lib/session.ts` (`serverApiFetch`):
   forwards the incoming Cookie header, sends a generated `x-request-id`, and
   calls `console-api` directly at `CONSOLE_API_URL`. `(app)/layout.tsx` calls
@@ -62,6 +62,16 @@ only. Pages: `/ops/login`, `/ops` (redirects to `/ops/models`), `/ops/models`,
 `/ops/users`. Pure helpers (status labels/tones, legal model transitions, form
 validation, error copy) are in `src/lib/opsModel.ts`; shared pieces in
 `src/components/ops/`.
+
+### Host restriction (`OPS_ALLOWED_HOSTS`)
+
+`/ops` and `/ops/api/*` are served only on the internal ops host
+(`docs/operations/deployment.md` §9): `src/proxy.ts` (Next 16 proxy, formerly
+middleware) runs before the `/ops/api` rewrite and returns 404 for any other
+host. The allowed host list is the comma-separated `OPS_ALLOWED_HOSTS` env var
+(`src/lib/opsHost.ts`). The Helm web Deployment sets it to
+`domains.ops` for staging/prod; when unset (local dev, Vitest, E2E — console
+and ops share `127.0.0.1:3000`) all hosts are allowed.
 
 ## E2E (real console-api + ops-api + PostgreSQL + Redis)
 
