@@ -1,3 +1,4 @@
+// T-WEB-01: Vitest pure-logic tests for the console (formatters/query/model).
 import { describe, expect, it } from "vitest";
 import {
   formatDate,

@@ -8,6 +8,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/redact"
 )
 
+// T-OBS-01: log scrubbing + logx.Sensitive redaction of credentials/tokens/PII.
 func TestScrub_ReplacesSensitivePatterns(t *testing.T) {
 	t.Parallel()
 	apiKey := "sk-" + strings.Repeat("A", 43)

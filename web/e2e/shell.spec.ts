@@ -1,3 +1,4 @@
+// T-WEB-03: shell guard / document title / active nav state / 404.
 import { test, expect } from "@playwright/test";
 import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner } from "./helpers";
 import { ROUTES } from "./routes";

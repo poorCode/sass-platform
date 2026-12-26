@@ -11,6 +11,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/usage/internal/rebuild"
 )
 
+// T-MT-06: daily rebuild recomputes day buckets from usage_events (replaces yesterday and earlier).
 func TestRebuildDay_ReplacesDayBucketsFromUsageEvents(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	ctx := context.Background()

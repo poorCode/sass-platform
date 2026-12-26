@@ -26,6 +26,7 @@ func mustScope(org string) tenant.Scope {
 	return s
 }
 
+// T-AUD-03: email masking (`a***@example.com`) on before/after values.
 func TestMaskEmail(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ in, want string }{

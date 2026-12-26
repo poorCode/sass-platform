@@ -18,6 +18,7 @@ func req(xff, remoteAddr string) *http.Request {
 	return r
 }
 
+// T-AUD-04: client IP extraction (X-Forwarded-For leftmost valid / RemoteAddr) and UA truncation.
 func TestClientIP_TakesLeftmostValidXFFEntry(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

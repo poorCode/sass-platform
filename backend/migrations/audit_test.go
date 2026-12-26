@@ -70,6 +70,7 @@ func TestAuditTables_AreMonthlyPartitionedAndMissingPartitionFailsWrite(t *testi
 	assertPgError(t, err, "23514", "no partition")
 }
 
+// T-AUD-06: audit tables deny UPDATE/DELETE/TRUNCATE to sass_app and carry the append-only trigger.
 func TestAuditTables_AppendOnlyPrivilegesAndTrigger(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtest.TempDB(t)
@@ -141,6 +142,7 @@ func TestAuditTables_AppendOnlyPrivilegesAndTrigger(t *testing.T) {
 	assertPgError(t, err, "P0001", "append-only table")
 }
 
+// T-AUD-07: audit query indexes exist and support the query shapes.
 func TestAuditTables_QueryIndexesExistAndAreUsed(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtest.TempDB(t)

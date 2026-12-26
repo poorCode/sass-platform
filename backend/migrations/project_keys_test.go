@@ -34,6 +34,7 @@ func assertPgError(t *testing.T, err error, code string, contains string) {
 	}
 }
 
+// T-ISO-02: composite (org_id, project_id) FK rejects a mismatched org.
 func TestProjectTables_CompositeForeignKeyRejectsWrongOrgID(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtest.TempDB(t)
