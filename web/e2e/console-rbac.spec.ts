@@ -97,8 +97,9 @@ test.describe("developer role", () => {
 test.describe("admin role", () => {
   test("sees last_login_at and member management but cannot grant the Owner role", async ({ page }) => {
     const seed = loadSeed();
-    // The switcher is admin in the main org and developer in the second org.
-    await login(page, seed.switcher);
+    // A dedicated main-org Admin (the switcher's default org is changed by
+    // the sidebar spec in parallel, so it must not be relied on here).
+    await login(page, seed.admin);
     await page.goto("/members");
     const membersTable = page.getByRole("grid", { name: "成员列表" });
     await expect(membersTable.getByRole("columnheader", { name: "最后登录" })).toBeVisible();

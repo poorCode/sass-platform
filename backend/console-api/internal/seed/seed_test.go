@@ -200,10 +200,10 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("second run differs: %+v", res2)
 	}
 	var users int
-	// owner, admin (switcher), developer, viewer, reset + TokenSlots
+	// owner, admin, developer, viewer, reset, switcher + TokenSlots
 	// existing-account invitees + TokenSlots ops target users + 3*ConsoleSlots
 	// console users (owner, member and fresh-org owner per slot).
-	wantUsers := 5 + 2*seed.TokenSlots + 3*seed.ConsoleSlots
+	wantUsers := 6 + 2*seed.TokenSlots + 3*seed.ConsoleSlots
 	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != wantUsers {
 		t.Fatalf("users after re-run = %d (%v), want %d", users, err, wantUsers)
 	}
