@@ -222,22 +222,27 @@ func (s *Service) QueryUsage(ctx context.Context, sess *auth.Session, in QueryIn
 	const sumCols = `coalesce(sum(requests), 0), coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0),
 		coalesce(sum(cache_read_tokens), 0), coalesce(sum(total_tokens), 0),
 		coalesce(sum(interrupted_requests), 0), coalesce(sum(estimated_events), 0)`
-	const where = `WHERE org_id = $1 AND granularity = $2 AND bucket_start >= $3 AND bucket_start < $4
-		AND ($5 = '' OR project_id = $5) AND ($6 = '' OR api_key_id = $6) AND ($7 = '' OR model_id = $7)`
+	const where = `WHERE ua.org_id = $1 AND ua.granularity = $2 AND ua.bucket_start >= $3 AND ua.bucket_start < $4
+		AND ($5 = '' OR ua.project_id = $5) AND ($6 = '' OR ua.api_key_id = $6) AND ($7 = '' OR ua.model_id = $7)`
 	var query string
 	switch dim {
 	case DimensionProject:
-		query = `SELECT bucket_start, project_id, project_id, ''::text, ''::text, ` + sumCols + `
-			FROM usage_aggregates ` + where + `
-			GROUP BY bucket_start, project_id ORDER BY bucket_start ASC, project_id ASC`
+		query = `SELECT ua.bucket_start, ua.project_id, ua.project_id, ''::text, ''::text, ` + sumCols + `
+			FROM usage_aggregates ua ` + where + `
+			GROUP BY ua.bucket_start, ua.project_id ORDER BY ua.bucket_start ASC, ua.project_id ASC`
 	case DimensionKey:
-		query = `SELECT bucket_start, api_key_id, min(project_id), api_key_id, ''::text, ` + sumCols + `
-			FROM usage_aggregates ` + where + `
-			GROUP BY bucket_start, api_key_id ORDER BY bucket_start ASC, api_key_id ASC`
+		query = `SELECT ua.bucket_start, ua.api_key_id, min(ua.project_id), ua.api_key_id, ''::text, ` + sumCols + `
+			FROM usage_aggregates ua ` + where + `
+			GROUP BY ua.bucket_start, ua.api_key_id ORDER BY ua.bucket_start ASC, ua.api_key_id ASC`
 	default: // DimensionModel
-		query = `SELECT bucket_start, model_id, ''::text, ''::text, model_id, ` + sumCols + `
-			FROM usage_aggregates ` + where + `
-			GROUP BY bucket_start, model_id ORDER BY bucket_start ASC, model_id ASC`
+		// dimension_value carries the public model_name (falling back to the
+		// internal id when the catalog row is gone) so the console can render a
+		// model ranking without a second id->name lookup.
+		query = `SELECT ua.bucket_start, coalesce(m.model_name, ua.model_id), ''::text, ''::text, ua.model_id, ` + sumCols + `
+			FROM usage_aggregates ua
+			LEFT JOIN models m ON m.id = ua.model_id ` + where + `
+			GROUP BY ua.bucket_start, ua.model_id, m.model_name
+			ORDER BY ua.bucket_start ASC, coalesce(m.model_name, ua.model_id) ASC`
 	}
 	rows, err := scoped.Query(ctx, query, gran, from, to, in.Project, in.Key, modelID)
 	if err != nil {
