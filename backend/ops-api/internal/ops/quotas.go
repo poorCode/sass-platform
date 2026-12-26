@@ -9,17 +9,10 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/zeromicro/go-zero/core/logx"
 )
-
-// QuotaCacheKeyPrefix is the Redis key prefix for the effective-quota cache
-// (quota:cfg:<project_id>), matching internal/ratelimit.InvalidateQuota /
-// ratelimit.QuotaCacheKey (IMP-09). PATCH /projects/:id/quota deletes it after
-// commit so the change takes effect immediately for new requests
-// (docs/data/quota-and-rate-limit.md §7, docs/architecture/ops-console.md
-// §4.5).
-const QuotaCacheKeyPrefix = "quota:cfg:"
 
 // Quota is the effective quota of a project plus its optimistic-lock version
 // and the last-30-day peak daily usage (ops-console §4.2).
@@ -206,11 +199,15 @@ func (s *Service) PatchProjectQuota(ctx context.Context, actor Actor, in PatchQu
 	return out, nil
 }
 
+// invalidateQuotaCache deletes the per-project effective-quota cache key
+// (ratelimit.QuotaCacheKey, the single source of truth shared with the
+// gateway's ratelimit package) after commit so the change takes effect
+// immediately for new requests (quota-and-rate-limit §7, ops-console §4.5).
 func (s *Service) invalidateQuotaCache(ctx context.Context, projectID string) {
 	if s.rds == nil {
 		return
 	}
-	if _, err := s.rds.DelCtx(ctx, QuotaCacheKeyPrefix+projectID); err != nil {
-		logx.WithContext(ctx).Errorf("ops: delete quota cache: %v", err)
+	if err := ratelimit.InvalidateQuota(ctx, s.rds, projectID); err != nil {
+		logx.WithContext(ctx).Errorf("ops: %v", err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
@@ -39,18 +40,19 @@ type Config struct {
 	ResetTTL time.Duration
 }
 
-// Default quota values (docs/data/quota-and-rate-limit.md §1): a project
-// without a quotas row inherits these.
-const (
-	DefaultRPM               = 600
-	DefaultTPM               = 200000
-	DefaultConcurrency       = 50
-	DefaultMonthlyTokenQuota = 10000000
+// Quota defaults come from the single source of truth internal/ratelimit
+// (ratelimit.DefaultQuota): a project without a quotas row inherits them.
+// Re-exported here for the ops tests and callers of the ops package.
+var (
+	DefaultRPM               = ratelimit.DefaultQuota().RPM
+	DefaultTPM               = ratelimit.DefaultQuota().TPM
+	DefaultConcurrency       = ratelimit.DefaultQuota().Concurrency
+	DefaultMonthlyTokenQuota = ratelimit.DefaultQuota().MonthlyTokenQuota
 )
 
 // CatalogVersionKey is the Redis version counter the gateway polls to reload
-// its catalog/quota snapshot (ADR-0012).
-const CatalogVersionKey = "catalog:version"
+// its catalog/quota snapshot (ADR-0012); shared with internal/ratelimit.
+const CatalogVersionKey = ratelimit.CatalogVersionKey
 
 // Service implements the ops API business logic.
 type Service struct {
@@ -95,15 +97,16 @@ func (a Actor) opsActor() string { return a.OpsUserID }
 func (a Actor) dualActor() string { return "ops_admin:" + a.OpsUserID }
 
 // bumpCatalogVersion increments the gateway snapshot version key after a
-// catalog, price or quota write commits (ADR-0012, ops-console §4.5). The DB
-// write is already committed; a Redis failure is logged (the gateway's 30s
-// poll is the safety net) and never turns the committed write into an error.
+// catalog, price or quota write commits (ADR-0012, ops-console §4.5) via the
+// shared ratelimit.BumpCatalogVersion. The DB write is already
+// committed; a Redis failure is logged (the gateway's 30s poll is the safety
+// net) and never turns the committed write into an error.
 func (s *Service) bumpCatalogVersion(ctx context.Context) {
 	if s.rds == nil {
 		return
 	}
-	if _, err := s.rds.IncrCtx(ctx, CatalogVersionKey); err != nil {
-		logx.WithContext(ctx).Errorf("ops: increment %s: %v", CatalogVersionKey, err)
+	if _, err := ratelimit.BumpCatalogVersion(ctx, s.rds); err != nil {
+		logx.WithContext(ctx).Errorf("ops: %v", err)
 	}
 }
 
