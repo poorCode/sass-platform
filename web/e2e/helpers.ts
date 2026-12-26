@@ -90,6 +90,26 @@ export type SeedResult = {
   login_lock_email: string;
   request_ids: string[];
   error_request_ids: string[];
+  disabled_key?: { id: string; name: string; plaintext: string; last4: string };
+  revoked_key?: { id: string; name: string; plaintext: string; last4: string };
+  console_orgs: {
+    id: string;
+    name: string;
+    owner: SeedIdentity;
+    member: SeedIdentity;
+    project: { id: string; name: string; status: string };
+    empty_project: { id: string; name: string; status: string };
+    api_key: { id: string; name: string; plaintext: string; last4: string };
+    fresh_org_id: string;
+    fresh_org_name: string;
+    fresh_owner: SeedIdentity;
+  }[];
+  recent_request_ids: string[];
+  recent_error_request_ids: string[];
+  detail_request_id: string;
+  estimated_request_id: string;
+  error_detail_request_id: string;
+  unknown_request_id: string;
 };
 
 let cachedSeed: SeedResult | null = null;
