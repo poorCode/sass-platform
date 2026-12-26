@@ -19,7 +19,7 @@ import (
 
 func sharedRDS(t *testing.T) *redis.Redis {
 	t.Helper()
-	return redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	return dbtest.Redis(t)
 }
 
 func testOrg() string { return "org_" + strings.ToLower(ids.Real("idem")) }

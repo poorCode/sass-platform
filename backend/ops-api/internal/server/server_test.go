@@ -61,7 +61,7 @@ func freePort(t *testing.T) int {
 func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string) {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 
 	suffix := strings.ToLower(ids.Real("o_"))
 	// The fake clock starts at the real current time (so audit rows land in
@@ -132,7 +132,7 @@ func startServer(t *testing.T, opts ...func(*config.Config, *env)) (*env, string
 	}
 	// Honour a Redis override from opts (e.g. closed port for /readyz tests).
 	if c.Redis.Host != dbtest.RedisAddr() {
-		rds = redis.MustNewRedis(c.Redis)
+		rds = dbtest.RedisFromConf(t, c.Redis)
 		e.rds = rds
 	}
 

@@ -43,7 +43,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	seedAuditPartitions(t, db, now)
 	f := &fixture{

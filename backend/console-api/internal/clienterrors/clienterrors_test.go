@@ -13,7 +13,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/redact"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 func TestValidate_WhitelistSizeCapsAndRoute(t *testing.T) {
@@ -61,7 +60,7 @@ func TestValidate_WhitelistSizeCapsAndRoute(t *testing.T) {
 
 func TestSubmit_ScrubsLogsNeverStoresIPAndRateLimits(t *testing.T) {
 	t.Parallel()
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	svc := clienterrors.NewService(rds)
 	svc.RateLimit = 2
 	var accepted int

@@ -32,7 +32,7 @@ type testEnv struct {
 func newTestEnv(t *testing.T, opts ...func(*consumer.Config)) *testEnv {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	suffix := strings.ToLower(ids.Real("mt_"))
 	stream := "metering:test:" + suffix
 	dead := "metering:dead:test:" + suffix
@@ -495,7 +495,7 @@ func TestDecodeEvent(t *testing.T) {
 // Config defaults are applied on New (zero config works).
 func TestNew_AppliesDefaults(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	c := consumer.New(db, rds, consumer.Config{})
 	defer c.Close()
 	ctx := context.Background()
@@ -516,7 +516,7 @@ func TestNew_AppliesDefaults(t *testing.T) {
 // pending for XAUTOCLAIM (never ACKs unprocessed data).
 func TestConsumer_DependencyFailures(t *testing.T) {
 	// Redis down: EnsureGroup errors (no panic).
-	dead := redis.MustNewRedis(redis.RedisConf{Host: closedAddr(t), Type: "node", NonBlock: true, PingTimeout: 50 * time.Millisecond})
+	dead := dbtest.RedisAt(t, closedAddr(t))
 	deadConsumer := consumer.New(nil, dead, consumer.Config{})
 	defer deadConsumer.Close()
 	if err := deadConsumer.EnsureGroup(context.Background()); err == nil {

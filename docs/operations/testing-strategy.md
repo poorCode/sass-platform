@@ -34,6 +34,7 @@
 - 测试从环境变量读连接地址：`TEST_DATABASE_URL`、`TEST_REDIS_ADDR`（本地默认值与 Compose 一致）；CI 与本地用同一文件，不硬编码地址。
 - 每个集成测试自建唯一租户（工厂函数生成 `org_...` / `project_...`），不共享状态、不依赖执行顺序、可并行（`t.Parallel()`）；migration 每套件跑一次。
 - **例外（记录在案）**：`console-api/internal/server` 与 `ops-api/internal/server` 的 HTTP 集成测试串行执行（不使用 `t.Parallel()`），因为 go-zero 的 `rest.Server` 注册表（`httpx` 错误处理器 / validator）与 `proc.Shutdown()` 是进程全局状态；各包内测试仍用 `dbtest.TempDB(t)` 隔离数据库与每测试 Redis key。
+- **共享测试栈约束**（多测试进程/多 agent 并行共用同一个 Compose PG+Redis）：测试 Redis 客户端一律用 `dbtest.Redis(t)` / `dbtest.RedisAt(t, addr)` / `dbtest.RedisFromConf(t, conf)`（跳过 go-zero 建连时的 1s ping，`NonBlock`），不用裸 `redis.MustNewRedis`（`internal/dbtest/guard_test.go` 守卫）；`dbtest.Open` 每池最多 8 连接；被杀测试遗留超过 30 分钟的 `sass_tmp_*` 库在下次 `NewTempDB` 时清掉，`make compose-clean` 手动清理残留的 `sass_tmp_*` 与 `sass_platform_e2e_*`（保留 `sass_platform_test_v1`）；E2E harness 退出时用 `console-api drop-e2e-db` 删掉自己的 `sass_platform_e2e_*` 库。本地并行跑用 `-p 2` 控制并发。
 
 ### 2.3 时间、ID、随机数
 
@@ -185,7 +186,7 @@ GitHub Actions（`ubuntu-latest`，仓库已启用 Actions）；两个必跑 job
 2. `gofmt -l .`（非空即失败）→ `go vet ./...` → `go build ./...`；
 3. `docker compose -f backend/docker-compose.test.yml up -d --wait`（PG + Redis）；
 4. `go test -race ./...`（单元 + 契约 + 集成；测试从 `TEST_DATABASE_URL`、`TEST_REDIS_ADDR` 读连接）；
-5. 覆盖率脚本：输出 `go test -cover` 摘要；对关键包（网关管线、配额/限流、计量 consumer、鉴权、tenant-scoped 仓储、`redact`；IMP-02 已纳入：`migrations`、`internal/partition`、`internal/catalog`、`cmd/migrate`；IMP-03 已纳入：`internal/redact`、`internal/tenant`、`internal/audit`、`internal/estimator` 及 `apperror`/`httpmw`/`errorcatalog`/`cataloggen`/`token`/`clientinfo`/`pagination`/`ids`/`clock`/`reqid`；IMP-05 已纳入：`internal/password`、`internal/validate`、`console-api/internal/auth`、`console-api/internal/server`；IMP-06 已纳入：`internal/rbac`、`console-api/internal/middleware`、`console-api/internal/org`；IMP-09 已纳入：`internal/ratelimit`；IMP-15 已纳入：`ops-api/internal/auth`、`ops-api/internal/ops`、`ops-api/internal/server`、`cmd/opsctl`；IMP-10 已纳入：`gateway/internal/auth`、`gateway/internal/catalog`、`gateway/internal/httpmw`、`gateway/internal/proxy`、`gateway/internal/server`、`gateway/internal/tracing`、`internal/metering`；IMP-07 已纳入：`internal/apikey`、`internal/idempotency`、`console-api/internal/access`、`console-api/internal/projects`、`console-api/internal/keys`；IMP-11 沿用上述网关包（流式代理、重试/熔断/超时、快照热更新与优雅关闭测试在 `gateway/internal/{proxy,catalog,server}`；`gateway/internal/config` 纯类型无语句不纳入阈值）；IMP-12 已纳入：`usage/internal/consumer`、`usage/internal/cost`、`usage/internal/jobs`、`usage/internal/probe`、`usage/internal/rebuild`、`usage/internal/retention`、`usage/internal/server`；IMP-08 已纳入：`console-api/internal/timeparams`、`console-api/internal/quota`、`console-api/internal/catalog`、`console-api/internal/audit`、`console-api/internal/callrecords`、`console-api/internal/usage`、`console-api/internal/clienterrors`；IMP-17 已纳入：`internal/obslog`、`internal/otelx`、`internal/metrics`；IMP-18 已纳入：`gateway/internal/canary`；部署清单不变量由 `backend/deploy` 包测试（shell 出 `helm lint`/`helm template`，CI 的 `backend` job 通过 `azure/setup-helm@v4` 安装 Helm v4.3.3））检查行覆盖率 **≥80%**，不足则 job 失败；其余包只报告。
+5. 覆盖率脚本：输出 `go test -cover` 摘要；对 `scripts/ci/coverage-packages.txt` 列出的关键包（单一事实来源，与 `make coverage-gate` 共用；每个包按引入它的 IMP 分批加入，行覆盖率 **≥80%**，不足则 job 失败）检查行覆盖率；其余包只报告。
 
 ### 5.2 `web` job
 

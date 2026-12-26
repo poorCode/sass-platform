@@ -14,7 +14,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/token"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 var (
@@ -142,7 +141,7 @@ func TestAuthCacheEntry_EncodeDecodeRoundTrip(t *testing.T) {
 
 func TestInvalidateAuthCache_DeletesEntriesInRedis(t *testing.T) {
 	t.Parallel()
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	suffix := strings.ToLower(ids.Real("t_"))
 	h1 := apikey.Hash("sk-a-" + suffix)

@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/auth"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 func TestLogin_SuccessCreatesOpsSession(t *testing.T) {
@@ -219,7 +219,7 @@ func TestAuthenticate_RedisDownFallsBackToPG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dead := redis.MustNewRedis(redis.RedisConf{Host: "127.0.0.1:1", Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	dead := dbtest.RedisAt(t, "127.0.0.1:1")
 	svc := auth.NewService(f.db, dead, f.clk, auth.Config{
 		SessionSecret: testSecret, IdleTTL: 30 * time.Minute, AbsoluteTTL: 8 * time.Hour,
 		LoginMaxFailures: 10, LoginWindow: 15 * time.Minute,

@@ -25,7 +25,7 @@ const testSecret = "test-session-secret"
 // using a unique email/IP suffix per fixture (see seedIdentity).
 func newTestRedis(t *testing.T) *redis.Redis {
 	t.Helper()
-	return redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	return dbtest.Redis(t)
 }
 
 type fixture struct {
@@ -302,7 +302,7 @@ func TestAuthenticate_RedisDownFallsBackToPG(t *testing.T) {
 	sess := out.Session
 	// Point the Redis client at a closed port: validation must still succeed
 	// from PG (T-AUTH-05).
-	dead := redis.MustNewRedis(redis.RedisConf{Host: "127.0.0.1:1", Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	dead := dbtest.RedisAt(t, "127.0.0.1:1")
 	svc := auth.NewService(f.db, dead, f.clk, auth.Config{
 		SessionSecret: testSecret, IdleTTL: 2 * time.Hour, AbsoluteTTL: 12 * time.Hour,
 		LoginMaxFailures: 10, LoginWindow: 15 * time.Minute, ResetPasswordMaxPerIP: 10,

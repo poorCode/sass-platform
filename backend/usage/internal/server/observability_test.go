@@ -116,7 +116,7 @@ func startUsage(t *testing.T, db *sql.DB, rds *redis.Redis, stream string) strin
 // on the business port (internal DevServer only).
 func TestOBS_UsageSummaryLogAndNoMetricsOnBusinessPort(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	rds := dbtest.Redis(t)
 	base := startUsage(t, db, rds, strings.ToLower(ids.Real("u_obs_")))
 	buf := captureLogx(t)
 	if code, body := get(t, base+"/readyz"); code != http.StatusOK || body != "{\"status\":\"ok\"}\n" {
@@ -158,7 +158,7 @@ func TestOBS_ConsumerSpansBreakdown(t *testing.T) {
 	exp.Reset()
 
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	suffix := strings.ToLower(ids.Real("u_span_"))
 	stream := "metering:test:" + suffix
 	at := time.Now().UTC()
@@ -237,7 +237,7 @@ func spanNames(stubs []tracetest.SpanStub) []string {
 // requests: they must not increment console_api_requests_total.
 func TestOBS_UsageProbesDoNotIncrementConsoleRequests(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	rds := dbtest.Redis(t)
 	base := startUsage(t, db, rds, strings.ToLower(ids.Real("u_obs_m_")))
 	before := testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/readyz", "2xx")) +
 		testutil.ToFloat64(metrics.Default().ConsoleRequests.WithLabelValues("/healthz", "2xx"))

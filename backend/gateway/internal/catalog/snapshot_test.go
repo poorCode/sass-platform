@@ -9,7 +9,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 func seedModels(t *testing.T, db *sql.DB) {
@@ -150,7 +149,7 @@ func TestSnapshot_HotReloadOnVersionBump(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtest.TempDB(t)
 	seedModels(t, db)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 
 	s := catalog.NewSnapshotterWithConfig(db, rds, catalog.Config{

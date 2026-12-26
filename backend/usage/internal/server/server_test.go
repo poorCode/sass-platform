@@ -87,7 +87,7 @@ func get(t *testing.T, url string) (int, string) {
 
 func TestHTTP_HealthzAndReadyz(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	rds := dbtest.Redis(t)
 	base := start(t, db, rds)
 	if code, body := get(t, base+"/healthz"); code != http.StatusOK || body != "{\"status\":\"ok\"}\n" {
 		t.Fatalf("healthz = %d %q", code, body)
@@ -96,7 +96,7 @@ func TestHTTP_HealthzAndReadyz(t *testing.T) {
 		t.Fatalf("readyz = %d %q", code, body)
 	}
 	// Unready when Redis is unreachable.
-	down := redis.MustNewRedis(redis.RedisConf{Host: closedAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	down := dbtest.RedisAt(t, closedAddr(t))
 	base2 := start(t, db, down)
 	if code, _ := get(t, base2+"/readyz"); code != http.StatusServiceUnavailable {
 		t.Fatalf("readyz with redis down = %d, want 503", code)
@@ -129,7 +129,7 @@ func closedAddr(t *testing.T) string {
 // no-op.
 func TestProcess_StartBackgroundAndStop(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	port := freePort(t)
 	c := config.Config{
 		RestConf: rest.RestConf{
@@ -157,7 +157,7 @@ func TestProcess_StartBackgroundAndStop(t *testing.T) {
 // reply ([pending, min-id, max-id, ...]), not a bare int64.
 func TestHTTP_ReadyzSetsConsumerLagFromXPending(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	rds := dbtest.Redis(t)
 	stream := "metering:lag_test_" + fmt.Sprint(time.Now().UnixNano())
 	group := "usage_" + stream
 	base := startUsage(t, db, rds, stream)

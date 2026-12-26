@@ -11,7 +11,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/password"
 	"github.com/poorCode/sass-platform/backend/internal/token"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // T-OPS-11 / T-AUD-14: opsctl ops-admin create / list / disable / enable /
@@ -232,7 +231,7 @@ func TestRun_RejectsPasswordArgument(t *testing.T) {
 func TestRun_CanarySet(t *testing.T) {
 	// The canary commands talk to Redis only (no PG). Use a unique project id
 	// so shared-Redis state from other tests does not interfere; clean up after.
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	proj := "prj_canary_" + strings.ToLower(strings.ReplaceAll(token.HashSecret("canary-" + t.Name())[:16], "-", ""))
 	addr := dbtest.RedisAddr()

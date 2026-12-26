@@ -21,7 +21,7 @@ import (
 // unique project id per test (newProjectID) and never flush the database.
 func sharedRDS(t *testing.T) *redis.Redis {
 	t.Helper()
-	return redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	return dbtest.Redis(t)
 }
 
 // newProjectID returns a unique project id for key isolation on the shared
@@ -278,14 +278,14 @@ func closedRedis(t *testing.T) *redis.Redis {
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
-	return redis.MustNewRedis(redis.RedisConf{Host: addr, Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	return dbtest.RedisAt(t, addr)
 }
 
 // liveRedisViaProxy returns a Redis client routed through a stoppable proxy.
 func liveRedisViaProxy(t *testing.T) (*redis.Redis, *tcpProxy) {
 	t.Helper()
 	p := newTCPProxy(t, dbtest.RedisAddr())
-	rds := redis.MustNewRedis(redis.RedisConf{Host: p.Addr(), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	rds := dbtest.RedisAt(t, p.Addr())
 	return rds, p
 }
 

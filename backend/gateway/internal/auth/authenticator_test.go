@@ -37,7 +37,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	suffix := strings.ToLower(ids.Real("t_"))
 	f := &fixture{
 		t:      t,
@@ -371,7 +371,7 @@ func TestAuthenticate_InvalidateAuthCache(t *testing.T) {
 func TestAuthenticate_RedisDownFallsBackToPG(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	down := redis.MustNewRedis(redis.RedisConf{Host: closedRedisAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	down := dbtest.RedisAt(t, closedRedisAddr(t))
 	a := auth.New(f.db, down, auth.Config{}, f.clk)
 
 	p, appErr := a.Authenticate(context.Background(), bearer(f.key))
@@ -390,7 +390,7 @@ func TestAuthenticate_PGDownFailsClosed(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	// Close the DB connection pool so every query fails immediately.
 	_ = db.Close()
-	down := redis.MustNewRedis(redis.RedisConf{Host: closedRedisAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	down := dbtest.RedisAt(t, closedRedisAddr(t))
 	a := auth.New(db, down, auth.Config{}, clock.System{})
 
 	_, appErr := a.Authenticate(context.Background(), bearer("sk-"+strings.Repeat("C", 43)))
@@ -471,7 +471,7 @@ func TestAuthenticate_FallbackHookOnCacheMissAndRedisError(t *testing.T) {
 		t.Fatalf("fallback hook calls after warm cache = %d, want 1", calls)
 	}
 	// Redis down -> fallback to PG -> hook fires again.
-	down := redis.MustNewRedis(redis.RedisConf{Host: closedRedisAddr(t), Type: "node", NonBlock: true, PingTimeout: 100 * time.Millisecond})
+	down := dbtest.RedisAt(t, closedRedisAddr(t))
 	a2 := auth.New(f.db, down, auth.Config{FallbackHook: func() { calls++ }}, f.clk)
 	if _, appErr := a2.Authenticate(context.Background(), bearer(f.key)); appErr != nil {
 		t.Fatalf("auth with redis down: %v", appErr)

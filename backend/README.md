@@ -57,9 +57,10 @@ make lint              # gofmt + go vet + goctl api validate + web lint
 `go test ./...` includes `backend/deploy` (`deploy_test.go`), which shells out
 to `helm lint`/`helm template` for `deploy/helm/sass-platform`; install Helm
 v4.3.3 locally (CI uses `azure/setup-helm@v4`) or run the package tests
-selectively. `make test` does not run the coverage gate (`scripts/ci/check-coverage.sh`
-with the package list from `.github/workflows/backend.yml`) — see
-`docs/operations/testing-strategy.md` §5; CI runs the same steps plus coverage.
+selectively. `make test` does not run the coverage gate (`make coverage-gate` runs
+`scripts/ci/check-coverage.sh`, whose package list lives in
+`scripts/ci/coverage-packages.txt`) — see `docs/operations/testing-strategy.md` §5;
+CI runs the same steps plus coverage.
 
 `cmd/migrate` subcommands (DSN from `-dsn`, `DATABASE_URL`, or `TEST_DATABASE_URL`):
 
@@ -96,7 +97,15 @@ Schema notes for later tickets:
   interval exclusion constraint.
 - Test helpers that need an isolated database use `dbtest.TempDB(t)` (creates a throwaway database
   on the Compose PostgreSQL instance, migrates it, drops it afterwards); `dbtest.NewTempDB(t)` opens
-  an empty throwaway database when a test exercises the migration itself.
+  an empty throwaway database when a test exercises the migration itself. Each test pool is capped
+  at 8 connections (`maxOpenConns`); `sass_tmp_*` databases left behind by killed test runs older
+  than 30 minutes are dropped on the next `NewTempDB` call, and `make compose-clean` clears
+  leftovers on demand.
+- Test Redis clients come from `dbtest.Redis(t)` / `dbtest.RedisAt(t, addr)` /
+  `dbtest.RedisFromConf(t, conf)` — never a bare `redis.MustNewRedis`, whose connect-time ping
+  uses a 1s timeout that flakes when many test binaries share the test Redis
+  (`internal/dbtest/guard_test.go` enforces this). Tests namespace their keys/streams per test and
+  never call `FLUSHDB`. Locally, `go test -race -p 2 ./...` keeps the shared stack comfortable.
 
 Regenerate the v1 error catalog after editing the error table in `docs/api/v1-contract.md` §5.2 (one command writes both the Go package data and the web console JSON consumed by `/docs` and the call-record detail):
 

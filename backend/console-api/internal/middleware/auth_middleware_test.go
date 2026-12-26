@@ -16,7 +16,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/httpmw"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/password"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // seedSessionService creates a real auth.Service backed by a temp DB and
@@ -24,7 +23,7 @@ import (
 func seedSessionService(t *testing.T) (*auth.Service, *sql.DB, func(t *testing.T) string) {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 	clk := clock.NewFake(now)
 	// The audit writer follows the injected clock (review A19); provision the

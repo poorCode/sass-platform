@@ -18,7 +18,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // seedUsageFixture inserts a project, key, model, aggregate buckets, call
@@ -724,7 +723,7 @@ func TestHTTP_ClientErrors_WhitelistScrubNoDBAndRateLimit(t *testing.T) {
 	// counter afterwards) so runs never collide.
 	raw := strings.ToLower(ids.Real("ce"))
 	ip := fmt.Sprintf("10.%d.%d.%d", int(raw[0])%250+1, int(raw[1])%250+1, int(raw[2])%250+1)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	t.Cleanup(func() {
 		_, _ = rds.DelCtx(context.Background(), "ratelimit:client-errors:ip:"+ip)
 

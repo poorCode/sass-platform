@@ -13,7 +13,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // assertGoldenBody compares the live JSON body to a golden fixture with
@@ -486,7 +485,7 @@ func TestHTTP_IdempotencyKey(t *testing.T) {
 func TestHTTP_KeyStateChangesInvalidateGatewayAuthCache(t *testing.T) {
 	e, _ := startServer(t)
 	ownerCookies, ownerCSRF := e.login(e.email, e.pw)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	ctx := t.Context()
 
 	resp, body := e.doJSON(http.MethodPost, "/console/api/projects", map[string]string{"name": "cache-proj"}, ownerCookies, ownerCSRF)

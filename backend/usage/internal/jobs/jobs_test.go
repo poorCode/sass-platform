@@ -17,7 +17,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/usage/internal/jobs"
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 type obs struct {
@@ -43,7 +42,7 @@ func (o *obs) kinds() map[metering.SignalKind]int {
 
 func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
 	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
@@ -157,7 +156,7 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 // cannot acquire the advisory lock and returns Skipped.
 func TestRunDaily_AdvisoryLockMakesReplicasSafe(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	r2 := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abce, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
 	// Hold the lock on a dedicated connection (simulating replica 1 mid-run).
@@ -187,7 +186,7 @@ func TestRunDaily_AdvisoryLockMakesReplicasSafe(t *testing.T) {
 // Run loops on the configured intervals and stops on context cancel.
 func TestRun_StopsOnContextCancel(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	runner := jobs.New(db, rds, jobs.Config{
 		Clock:               clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)),
 		LockKey:             0x1234abcf,
@@ -223,7 +222,7 @@ func TestNew_DefaultsAndNilDatabase(t *testing.T) {
 // error) and mismatches do not fail the daily run.
 func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	runner := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abd0, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
 	rep, err := runner.RunDaily(context.Background())
 	if err != nil {
@@ -239,7 +238,7 @@ func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
 // catalog probe) still run.
 func TestRunDaily_RetentionFailureDoesNotStopLaterSteps(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
 	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {

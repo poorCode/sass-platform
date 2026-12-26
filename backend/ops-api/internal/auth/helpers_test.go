@@ -32,7 +32,7 @@ type fixture struct {
 
 func newTestRedis(t *testing.T) *redis.Redis {
 	t.Helper()
-	return redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	return dbtest.Redis(t)
 }
 
 func seedOpsAdmin(t *testing.T) *fixture {

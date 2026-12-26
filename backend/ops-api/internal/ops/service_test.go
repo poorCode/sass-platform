@@ -35,7 +35,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, _ := dbtest.TempDB(t)
-	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node"})
+	rds := dbtest.Redis(t)
 	now := time.Now().UTC().Truncate(time.Second)
 	for i := 0; i < 3; i++ {
 		for _, tbl := range []string{"audit_events", "ops_audit_events"} {

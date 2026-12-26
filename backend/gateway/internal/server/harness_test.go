@@ -97,7 +97,7 @@ func startFullServer(t *testing.T, opts ...func(*config.Config, *fullEnv)) *full
 	if c.Redis.Host == "" {
 		c.Redis = redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true}
 	}
-	fe.rds = redis.MustNewRedis(c.Redis)
+	fe.rds = dbtest.RedisFromConf(t, c.Redis)
 	srv := server.NewWithClock(c, db, fe.rds, fe.clk)
 	fe.env = &env{t: t}
 	startAndWait(t, srv, port, fe.env)
