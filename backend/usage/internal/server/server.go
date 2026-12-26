@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -220,7 +221,7 @@ func (s *service) refreshMeteringGauges(ctx context.Context) {
 	}
 	if s.group != "" && s.stream != "" {
 		if v, err := s.rds.DoCtx(ctx, "XPENDING", s.stream, s.group); err == nil {
-			if n, ok := v.(int64); ok {
+			if n, ok := pendingCount(v); ok {
 				s.metrics.SetConsumerLag(n)
 			}
 		}
@@ -232,6 +233,30 @@ func (s *service) refreshMeteringGauges(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// pendingCount unwraps the XPENDING <stream> <group> summary reply:
+// [pending, min-id, max-id, [[consumer, count], ...]]. go-zero returns the
+// count as int64 or string depending on the reply parser; both are accepted.
+func pendingCount(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case string:
+		i, err := strconv.ParseInt(n, 10, 64)
+		return i, err == nil
+	case []byte:
+		i, err := strconv.ParseInt(string(n), 10, 64)
+		return i, err == nil
+	case []any:
+		if len(n) == 0 {
+			return 0, false
+		}
+		return pendingCount(n[0])
+	}
+	return 0, false
 }
 
 // observeMeteringMetric maps metering signals to the metering business
