@@ -1,10 +1,5 @@
 import { test, expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
 import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner } from "./helpers";
-
-function confirmDialog(page: Page) {
-  return page.locator("[data-slot='alert-dialog-dialog']");
-}
 
 /**
  * T-WEB-04 (read-only pages): overview KPIs + usage curve + recent anomalies

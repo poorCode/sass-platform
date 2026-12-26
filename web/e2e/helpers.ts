@@ -60,6 +60,8 @@ export type SeedResult = {
   other_org_id: string;
   other_org_name: string;
   owner: SeedIdentity;
+  admin: SeedIdentity;
+  developer: SeedIdentity;
   viewer: SeedIdentity;
   reset_user: SeedIdentity;
   switcher: SeedIdentity;
