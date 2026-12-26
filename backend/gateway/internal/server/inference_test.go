@@ -263,18 +263,27 @@ func TestHTTP_PipelineOrder(t *testing.T) {
 	if _, err := ratelimit.BumpCatalogVersion(t.Context(), e.rds); err != nil {
 		t.Fatal(err)
 	}
+	// A 200 alone does not prove the refreshed quota is live: before the
+	// snapshot swap the default RPM (600) allows the call too. Wait until the
+	// response advertises the new limit (RPM=1) so the next call hits 429.
+	// Each probe clears the RPM window first so probes issued before the
+	// refresh cannot consume the single slot once the new quota goes live.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
+		if _, err := e.rds.DelCtx(t.Context(), ratelimit.RPMKey(e.projID)); err != nil {
+			t.Fatal(err)
+		}
 		resp = e.do(http.MethodPost, "/v1/chat/completions", chatBody("gpt-x"), map[string]string{
 			"Authorization":       "Bearer " + e.key,
 			"X-Client-Request-Id": "cli-2",
 		})
 		_ = readBody(t, resp)
-		if resp.StatusCode == http.StatusOK {
+		if resp.StatusCode == http.StatusOK && resp.Header.Get("x-ratelimit-limit-requests") == "1" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("quota change never became effective: status = %d", resp.StatusCode)
+			t.Fatalf("quota change never became effective: status = %d limit = %q",
+				resp.StatusCode, resp.Header.Get("x-ratelimit-limit-requests"))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
