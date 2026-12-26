@@ -257,3 +257,47 @@ func TestMiddleware_UnsampledRequestsStillGetTraceIDButNoExport(t *testing.T) {
 		t.Errorf("ratio 0 exported spans: %+v", exp.GetSpans())
 	}
 }
+
+// Review A11: the server span never carries raw invite/reset tokens or
+// resource ids in its attributes; http.url is the normalised route label.
+func TestMiddleware_SpanAttrsDoNotLeakTokens(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	shutdown, err := otelx.SetupWithExporter(otelx.Config{ServiceName: "console-api", SamplingRatio: 1.0}, exp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = shutdown(context.Background()) })
+	exp.Reset()
+
+	mw := otelx.Middleware("console-api")
+	h := mw(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+	const token = "InviteSecretToken1234567890ABCDEF"
+	req := httptest.NewRequest(http.MethodGet, "/console/api/auth/invitations/"+token, nil)
+	h(httptest.NewRecorder(), req)
+	req2 := httptest.NewRequest(http.MethodGet, "/invite/"+token, nil)
+	h(httptest.NewRecorder(), req2)
+
+	spans := exp.GetSpans()
+	if len(spans) != 2 {
+		t.Fatalf("spans = %d, want 2", len(spans))
+	}
+	for _, s := range spans {
+		for _, a := range s.Attributes {
+			if strings.Contains(a.Value.Emit(), token) {
+				t.Errorf("span %q attr %s leaks raw token: %q", s.Name, a.Key, a.Value.Emit())
+			}
+		}
+		if s.Name == "GET /console/api/auth/invitations/:id" {
+			attrs := map[string]string{}
+			for _, a := range s.Attributes {
+				attrs[string(a.Key)] = a.Value.Emit()
+			}
+			if attrs["http.url"] != "/console/api/auth/invitations/:id" {
+				t.Errorf("http.url = %q, want normalised route label", attrs["http.url"])
+			}
+			if attrs["http.route"] != "/console/api/auth/invitations/:id" {
+				t.Errorf("http.route = %q", attrs["http.route"])
+			}
+		}
+	}
+}

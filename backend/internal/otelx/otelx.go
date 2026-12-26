@@ -324,7 +324,10 @@ func Middleware(service string) func(http.HandlerFunc) http.HandlerFunc {
 				trace.WithAttributes(
 					semconv.HTTPMethodKey.String(r.Method),
 					semconv.HTTPRouteKey.String(route),
-					semconv.HTTPURLKey.String(r.URL.Path),
+					// http.url carries the normalised route label, never the raw
+					// path: invite/reset tokens and resource IDs must not reach
+					// span attributes (observability.md §7 / ADR-0017).
+					semconv.HTTPURLKey.String(route),
 					attribute.String("service.name", service),
 				),
 			)
