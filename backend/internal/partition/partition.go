@@ -83,6 +83,14 @@ func policyFor(table string) (Policy, bool) {
 	return Policy{}, false
 }
 
+// IsPermissionDenied reports whether err is PostgreSQL insufficient_privilege
+// (SQLSTATE 42501): the connected role lacks DDL privileges (e.g. the
+// least-privilege application role cannot CREATE/DROP partitions).
+func IsPermissionDenied(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42501"
+}
+
 // Partition identifies one child partition and its [From, To) range.
 type Partition struct {
 	Table string

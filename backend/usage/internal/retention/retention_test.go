@@ -317,3 +317,94 @@ func TestCleanup_Errors(t *testing.T) {
 		t.Fatal("EnsureUpcomingMeteringPartitions(nil) succeeded")
 	}
 }
+
+// Review A13: when the connected role has no DDL privileges (the application
+// role sass_app cannot DROP partitions), the partition drop is skipped and
+// reported, while the row cleanups still run and the run does not fail.
+func TestCleanup_PartitionDropPermissionDeniedDegradesGracefully(t *testing.T) {
+	db, dsn := dbtest.TempDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	// An expired partition the app role cannot drop.
+	oldMonth := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	if _, err := partition.EnsureMonth(ctx, db, "usage_events", oldMonth); err != nil {
+		t.Fatal(err)
+	}
+	// A session past retention the app role can delete.
+	mustExec(t, db, `INSERT INTO organizations (id, name, status) VALUES ('org_r', 'R', 'active')`)
+	mustExec(t, db, `INSERT INTO users (user_id, email, password_hash) VALUES ('usr_live', 'live@example.com', 'h')`)
+	mustExec(t, db, `INSERT INTO sessions (session_id, token_hash, user_id, idle_expires_at, absolute_expires_at) VALUES
+		('s_old', 'th_s_old', 'usr_live', $1, $1)`, now.AddDate(0, 0, -31))
+
+	// Same database, but a single connection with SET ROLE sass_app.
+	appDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = appDB.Close() })
+	appDB.SetMaxOpenConns(1)
+	if _, err := appDB.ExecContext(ctx, `SET ROLE sass_app`); err != nil {
+		t.Fatalf("SET ROLE sass_app: %v", err)
+	}
+
+	rep, err := retention.Cleanup(ctx, appDB, now)
+	if err != nil {
+		t.Fatalf("Cleanup as sass_app: %v (want graceful skip)", err)
+	}
+	if rep.PartitionDropSkipped == "" {
+		t.Errorf("PartitionDropSkipped is empty; want the permission error recorded")
+	}
+	if len(rep.DroppedPartitions) != 0 {
+		t.Errorf("DroppedPartitions = %+v, want none as sass_app", rep.DroppedPartitions)
+	}
+	if rep.Sessions != 1 {
+		t.Errorf("Sessions deleted = %d, want 1 (row cleanup must still run)", rep.Sessions)
+	}
+	// The partition was not dropped (the migration role owns the DROP).
+	if !hasPartition(t, db, "usage_events", "usage_events_2024_01") {
+		t.Error("usage_events_2024_01 dropped despite permission denied")
+	}
+	// The migration/owner role still performs the DROP.
+	rep2, err := retention.Cleanup(ctx, db, now)
+	if err != nil {
+		t.Fatalf("Cleanup as owner: %v", err)
+	}
+	if rep2.PartitionDropSkipped != "" {
+		t.Errorf("owner PartitionDropSkipped = %q, want empty", rep2.PartitionDropSkipped)
+	}
+	if hasPartition(t, db, "usage_events", "usage_events_2024_01") {
+		t.Error("usage_events_2024_01 not dropped by the owner role")
+	}
+}
+
+// Review A13: EnsureUpcomingMeteringPartitions as the least-privilege app role
+// (no CREATE) is a graceful no-op, not a job-aborting error; the migration
+// role still provisions partitions.
+func TestEnsureUpcomingMeteringPartitions_PermissionDeniedIsGraceful(t *testing.T) {
+	db, dsn := dbtest.TempDB(t)
+	ctx := context.Background()
+	now := time.Date(2032, 3, 15, 12, 0, 0, 0, time.UTC)
+	appDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = appDB.Close() })
+	appDB.SetMaxOpenConns(1)
+	if _, err := appDB.ExecContext(ctx, `SET ROLE sass_app`); err != nil {
+		t.Fatalf("SET ROLE sass_app: %v", err)
+	}
+	created, err := retention.EnsureUpcomingMeteringPartitions(ctx, appDB, now)
+	if err != nil {
+		t.Fatalf("EnsureUpcomingMeteringPartitions as sass_app: %v (want graceful skip)", err)
+	}
+	if len(created) != 0 {
+		t.Errorf("created = %v, want none as sass_app", created)
+	}
+	// The owner role creates them.
+	if _, err := retention.EnsureUpcomingMeteringPartitions(ctx, db, now); err != nil {
+		t.Fatalf("EnsureUpcomingMeteringPartitions as owner: %v", err)
+	}
+	if !hasPartition(t, db, "usage_events", "usage_events_2032_03") || !hasPartition(t, db, "usage_events", "usage_events_2032_04") {
+		t.Error("owner did not create current/next partitions")
+	}
+}

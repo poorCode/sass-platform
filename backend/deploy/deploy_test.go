@@ -1057,7 +1057,7 @@ func TestReleaseWorkflowInvariants(t *testing.T) {
 	if err != nil {
 		t.Fatalf("missing backend/Dockerfile: %v", err)
 	}
-	for _, needle := range []string{"SERVICE=gateway", "go build", "console-api)", "ops-api)", "cmd/migrate", "cmd/opsctl", "configs/"} {
+	for _, needle := range []string{"SERVICE=gateway", "go build", "console-api|usage)", "ops-api)", "cmd/migrate", "cmd/opsctl", "configs/", "postgresql17-client"} {
 		if !strings.Contains(string(df), needle) {
 			t.Errorf("backend/Dockerfile missing %q", needle)
 		}

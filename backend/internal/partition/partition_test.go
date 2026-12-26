@@ -479,3 +479,33 @@ func TestDropExpiredTables_PrunesDedupKeys(t *testing.T) {
 		t.Fatalf("dedup keys old=%d new=%d, want 0/1", oldCount, newCount)
 	}
 }
+
+// Review A13: the least-privilege application role (sass_app membership) has
+// no DDL privileges; a CREATE/DROP refusal is detectable via
+// IsPermissionDenied so callers can degrade gracefully.
+func TestIsPermissionDenied_ForAppRoleDDL(t *testing.T) {
+	t.Parallel()
+	db, dsn := dbtest.TempDB(t)
+	ctx := context.Background()
+	appDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = appDB.Close() })
+	appDB.SetMaxOpenConns(1)
+	if _, err := appDB.ExecContext(ctx, `SET ROLE sass_app`); err != nil {
+		t.Fatalf("SET ROLE sass_app: %v", err)
+	}
+	if _, err := partition.EnsureMonth(ctx, appDB, "usage_events", time.Date(2033, 1, 15, 0, 0, 0, 0, time.UTC)); err == nil {
+		t.Fatal("EnsureMonth as sass_app succeeded, want permission denied")
+	} else if !partition.IsPermissionDenied(err) {
+		t.Fatalf("EnsureMonth as sass_app err = %v, want IsPermissionDenied", err)
+	}
+	// The owner role succeeds and the error helper ignores unrelated errors.
+	if _, err := partition.EnsureMonth(ctx, db, "usage_events", time.Date(2033, 1, 15, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("EnsureMonth as owner: %v", err)
+	}
+	if partition.IsPermissionDenied(errors.New("boom")) {
+		t.Error("IsPermissionDenied(errors.New) = true")
+	}
+}

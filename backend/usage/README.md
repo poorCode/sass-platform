@@ -123,11 +123,24 @@ an injected clock (`internal/clock`).
 
 The application role `sass_app` has `INSERT`/`SELECT` on `usage_events`,
 `call_records`, `usage_event_keys` and `call_record_keys` (append-only), and
-read/write on `usage_aggregates`. Retention partition `DROP` needs DDL
-privileges (`DROP TABLE` on the partitioned parents), i.e. the
-migration/cleanup role or delegation to `cmd/migrate partition`; the usage
-deployment must connect with a role that can drop metering partitions (tests
-run as the migration/superuser `sass` role).
+read/write on `usage_aggregates`. Retention partition `DROP` (and `CREATE`)
+needs DDL privileges, i.e. the migration/owner role.
+
+- If the usage Pod connects with a DDL-capable role (tests run as the
+  migration/superuser `sass` role), the daily retention job drops expired
+  metering partitions itself.
+- If it connects with the least-privilege application role, the DROP is
+  refused (SQLSTATE 42501): `retention.Cleanup` records the reason in
+  `Report.PartitionDropSkipped`, skips the DROP and still runs the row
+  cleanups; the daily job reports `partition_drop_skipped` via
+  `SignalRetention` and continues. Partition maintenance is then owned by the
+  migration/owner role: the usage image bundles `/app/migrate`, so
+  `kubectl -n <ns> exec deploy/usage -- /app/migrate partition -dsn "$DSN"`
+  (with the migration DSN) or the Helm pre-upgrade `migrate` Job performs the
+  partition DROP/CREATE (runbook.md §3.6).
+- A retention cleanup error is non-fatal for the daily run: it is logged and
+  reported via `SignalRetention` (detail `error: ...`), and the catalog probe
+  still runs.
 
 ## Running
 

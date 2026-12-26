@@ -128,12 +128,16 @@ func (r *Runner) Run(ctx context.Context) error {
 		if rep.Skipped {
 			return
 		}
+		dropped := 0
+		if rep.Retention != nil {
+			dropped = len(rep.Retention.DroppedPartitions)
+		}
 		logc.Infow(ctx, "usage jobs: daily run complete",
 			logc.Field("now", rep.Now.Format(time.RFC3339)),
 			logc.Field("rebuild_days", len(rep.Rebuild.Days)),
 			logc.Field("reconcile_checked", rep.Reconcile.ProjectsChecked),
 			logc.Field("reconcile_fixed", rep.Reconcile.FixedCount),
-			logc.Field("dropped_partitions", len(rep.Retention.DroppedPartitions)))
+			logc.Field("dropped_partitions", dropped))
 	}
 	run()
 	t := time.NewTicker(r.cfg.Interval)
@@ -150,9 +154,11 @@ func (r *Runner) Run(ctx context.Context) error {
 
 // RunDaily runs one pass of all daily tasks under a PostgreSQL advisory lock
 // so multiple replicas do not duplicate work. It is the direct test entry
-// point (with an injected clock). A task error stops the run and is returned;
-// individual probe mismatches and reconciliation differences are reported in
-// the reports/observer, not as errors.
+// point (with an injected clock). A rebuild/reconcile/probe error stops the
+// run and is returned; retention cleanup errors are non-fatal (reported via
+// SignalRetention, the run continues); individual probe mismatches and
+// reconciliation differences are reported in the reports/observer, not as
+// errors.
 func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 	rep := DailyReport{Now: r.cfg.Clock.Now().UTC()}
 	if r.db == nil {
@@ -212,25 +218,40 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 	}
 	rep.Reconcile = rec
 
-	// 4. Retention cleanup (T-MT-07, T-AUD-12).
-	ret, err := retention.Cleanup(ctx, r.db, now)
-	if err != nil {
-		return rep, fmt.Errorf("jobs: retention: %w", err)
+	// 4. Retention cleanup (T-MT-07, T-AUD-12). Errors are non-fatal: a
+	// failed cleanup (e.g. DROP lacking privilege if the Pod connects with the
+	// app role) is reported via SignalRetention and logged, but the daily run
+	// still continues to the catalog probe below. Partition DROP in
+	// staging/prod is owned by the migration/owner role via
+	// `/app/migrate partition` (runbook.md §3.6); Cleanup itself already
+	// degrades gracefully on a permission-denied DROP.
+	ret, retErr := retention.Cleanup(ctx, r.db, now)
+	if retErr != nil {
+		logc.Errorw(ctx, "usage jobs: retention cleanup failed",
+			logc.Field("error", retErr))
+		r.cfg.Observer.Observe(metering.Signal{
+			Kind: metering.SignalRetention, Detail: "error: " + retErr.Error(), Time: now,
+		})
+	} else {
+		rep.Retention = &ret
+		for _, d := range ret.DroppedPartitions {
+			logc.Infow(ctx, "usage jobs: retention dropped partition",
+				logc.Field("table", d.Table), logc.Field("partition", d.Name),
+				logc.Field("from", d.From.UTC().Format(time.RFC3339)),
+				logc.Field("to", d.To.UTC().Format(time.RFC3339)))
+		}
+		detail := fmt.Sprintf("sessions=%d ops_sessions=%d reset_tokens=%d invitations=%d users=%d",
+			ret.Sessions, ret.OpsSessions, ret.PasswordResetTokens, ret.Invitations, ret.Users)
+		if ret.PartitionDropSkipped != "" {
+			detail += " partition_drop_skipped=" + ret.PartitionDropSkipped
+		}
+		r.cfg.Observer.Observe(metering.Signal{
+			Kind:   metering.SignalRetention,
+			Count:  int64(len(ret.DroppedPartitions)),
+			Detail: detail,
+			Time:   now,
+		})
 	}
-	rep.Retention = &ret
-	for _, d := range ret.DroppedPartitions {
-		logc.Infow(ctx, "usage jobs: retention dropped partition",
-			logc.Field("table", d.Table), logc.Field("partition", d.Name),
-			logc.Field("from", d.From.UTC().Format(time.RFC3339)),
-			logc.Field("to", d.To.UTC().Format(time.RFC3339)))
-	}
-	r.cfg.Observer.Observe(metering.Signal{
-		Kind:  metering.SignalRetention,
-		Count: int64(len(ret.DroppedPartitions)),
-		Detail: fmt.Sprintf("sessions=%d ops_sessions=%d reset_tokens=%d invitations=%d users=%d",
-			ret.Sessions, ret.OpsSessions, ret.PasswordResetTokens, ret.Invitations, ret.Users),
-		Time: now,
-	})
 
 	// 5. Daily catalog probe (T-CAT-04) — disabled when no Router endpoints are
 	// configured.

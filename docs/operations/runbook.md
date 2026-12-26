@@ -44,7 +44,14 @@
 以下命令以 Helm release 名 `sass-platform`、命名空间 `<ns>`（如 `sass-platform-staging` / `sass-platform-prod`）、
 镜像仓库与 GitHub Environment `staging` / `prod` 为约定。演练记录见 `docs/operations/launch-drill-report.md`。
 `opsctl` 与 `migrate` 的全局 `-dsn` / `-redis` 标志取自 `backend/cmd/opsctl` 与 `backend/cmd/migrate` 的用法说明
-（DSN 默认 `DATABASE_URL`）。
+（DSN 默认 `DATABASE_URL`）。四个 Go 镜像均内置 `psql`（`backend/Dockerfile`），`usage` 与 `console-api`
+镜像均内置 `/app/migrate`（`migrate` / `seed-catalog` / `partition`）。
+
+> 数据库角色：应用运行时使用最小权限的应用角色（`sass_app` 成员，计量/审计表仅 `SELECT, INSERT`），
+> 没有分区 `DROP`/`CREATE` 权限；分区维护（`migrate partition`）与迁移需要 DDL 权限的迁移/owner 角色。
+> `usage` 每日保留任务遇到权限不足（SQLSTATE 42501）时跳过分区 DROP 并继续行级清理，记录
+> `partition_drop_skipped`（`SignalRetention`），不会中断当日任务；过期分区由迁移角色执行
+> `migrate partition` 删除（Helm pre-upgrade 的 `migrate` Job 或上文的手工命令）。
 
 ### 3.1 发布回滚 / canary 清空
 
@@ -186,9 +193,14 @@ kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c "SELECT * FRO
 kubectl -n <ns> exec deploy/console-api -- psql "$DATABASE_URL" -c \
   "SELECT relname FROM pg_class WHERE relname LIKE 'audit_events_%' OR relname LIKE 'ops_audit_events_%' ORDER BY 1;"
 
-# 2) 首选：重跑分区维护（幂等）
+# 2) 首选：重跑分区维护（幂等）。
+#    注意：CREATE/DROP 分区需要 DDL 权限（迁移/owner 角色）。usage 镜像与
+#    console-api 镜像都带 /app/migrate，但 Pod 的 DATABASE_URL 若是最小权限
+#    应用角色（sass_app），DROP 会被跳过（usage 日志记录 partition_drop_skipped，
+#    行级清理照常执行）；此时请使用具备 DDL 权限的 DSN（迁移角色）执行：
 kubectl -n <ns> exec deploy/usage -- /app/migrate partition -dsn "$DATABASE_URL"
-# 本地/排障：go run ./cmd/migrate partition -dsn "$DATABASE_URL"
+# 或：由迁移角色在集群内跑一次临时 Pod（console-api 镜像，command /app/migrate partition），
+#     或本地/排障：go run ./cmd/migrate partition -dsn "<migration-role-dsn>"
 
 # 3) 兜底：手工 SQL 创建缺失月份分区（以 2026-01 为例；对 audit_events 与 ops_audit_events 各执行一次）
 #    CREATE TABLE IF NOT EXISTS audit_events_2026_01 PARTITION OF audit_events

@@ -69,7 +69,7 @@
 
 | 项 | 作用域 | 来源 | 备注 |
 |---|---|---|---|
-| `DATABASE_URL`（PG DSN） | 四 Go 服务 + `opsctl` + `migrate` | SOPS → K8s Secret | staging/prod 各一套独立实例 |
+| `DATABASE_URL`（PG DSN） | 四 Go 服务 + `opsctl` + `migrate` | SOPS → K8s Secret | staging/prod 各一套独立实例；应用角色最小权限（`sass_app`），无分区 DDL 权限；分区维护/迁移用迁移角色执行 `migrate partition`（runbook §3.6） |
 | `REDIS_ADDR` / `REDIS_PASSWORD` | 四 Go 服务 + `opsctl` | SOPS → Secret | 各环境独立实例 |
 | `X-Platform-Service-Token` | `gateway` | SOPS → Secret | 网关→Router 内部凭据；与 Router 团队约定**新旧并存窗口**（双头/Router 侧同时接受新旧两个值）轮换 |
 | `ROUTER_ENDPOINTS`（静态 endpoints） | `gateway` | values-<env>.yaml | 非敏感；变更走重新部署（ADR-0012） |

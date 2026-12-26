@@ -14,8 +14,14 @@
 #     `seed-catalog` + `partition`) and /app/configs/models.yaml. The Helm
 #     pre-upgrade hook Job runs this image with command ["/app/migrate","migrate"]
 #     (deployment.md §7).
+#   - usage: /app/migrate as well (partition maintenance runs `migrate partition`
+#     with the migration/owner role; the usage Pod's own roll-up degrades
+#     gracefully when its role has no DDL privileges).
 #   - ops-api: /app/opsctl (backend/cmd/opsctl: ops-admin bootstrap + canary
 #     add/remove/list; run from the ops network only, ADR-0020).
+#   - All images include the PostgreSQL client (`psql`) so the runbook's
+#     `kubectl exec ... -- psql "$DATABASE_URL"` commands work in the deployed
+#     Pods (runbook.md §3).
 #
 # Images contain no credentials: etc/*.yaml uses ${ENV} placeholders expanded
 # at startup from Kubernetes env (conf.UseEnv; deployment.md §3.1).
@@ -39,9 +45,11 @@ RUN set -eux; \
     export CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}"; \
     go build -trimpath -ldflags="-s -w" -o "/out/bin/${SERVICE}" "./${SERVICE}"; \
     case "${SERVICE}" in \
-      console-api) \
+      console-api|usage) \
         go build -trimpath -ldflags="-s -w" -o /out/bin/migrate ./cmd/migrate; \
         ;; \
+      esac; \
+    case "${SERVICE}" in \
       ops-api) \
         go build -trimpath -ldflags="-s -w" -o /out/bin/opsctl ./cmd/opsctl; \
         ;; \
@@ -51,7 +59,7 @@ RUN set -eux; \
 
 FROM alpine:3.22
 
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata postgresql17-client \
     && addgroup -g 65532 -S nonroot \
     && adduser -u 65532 -S -G nonroot -h /app nonroot
 

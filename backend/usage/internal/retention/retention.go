@@ -4,7 +4,10 @@
 //
 //   - metering partitions: call_records 90 days, usage_events and
 //     usage_aggregates 24 months (whole-month partition DROP from the bucket
-//     end via internal/partition; the dedup registries are pruned alongside);
+//     end via internal/partition; the dedup registries are pruned alongside;
+//     a permission-denied DROP is reported in Report.PartitionDropSkipped and
+//     does not abort the row cleanups — the migration role's `migrate
+//     partition` owns the DROP);
 //   - sessions / ops_sessions: expired or revoked + 30 days;
 //   - password_reset_tokens: expired or used + 7 days;
 //   - invitations: terminal (accepted/revoked/expired) + 90 days, or
@@ -43,6 +46,10 @@ type Report struct {
 	Now time.Time
 	// DroppedPartitions lists the expired metering partitions dropped.
 	DroppedPartitions []partition.Partition
+	// PartitionDropSkipped is set (with the underlying error text) when the
+	// partition DROP was refused for lack of DDL privileges (SQLSTATE 42501);
+	// the remaining row cleanups still ran. Empty in the normal case.
+	PartitionDropSkipped string
 	// Sessions, OpsSessions, PasswordResetTokens, Invitations, Users are the
 	// rows deleted per table.
 	Sessions            int64
@@ -57,11 +64,12 @@ type Report struct {
 //
 // Note: dropping partitions requires DDL privileges (the migration/owner
 // role); the application role sass_app has INSERT/SELECT on the append-only
-// detail tables and cannot DROP. In tests the Prometheus test user is the
-// migration role (superuser `sass`), so DROP succeeds. The DEPLOYED usage
-// binary must use a role with DROP on the metering partitions (deployment
-// docs: migration/cleanup role) or delegate the partition step to
-// `cmd/migrate partition`.
+// detail tables and cannot DROP. When the Drop error is a permission error
+// (SQLSTATE 42501) the partition DROP is skipped and recorded in
+// Report.PartitionDropSkipped (with the reason) instead of failing the run:
+// the row cleanups below still apply, and partition maintenance is delegated
+// to the migration/owner role via `/app/migrate partition` (the usage image
+// bundles it; runbook.md §3.6). Other DROP errors are still returned.
 func Cleanup(ctx context.Context, db *sql.DB, now time.Time) (Report, error) {
 	if db == nil {
 		return Report{}, fmt.Errorf("retention: nil database")
@@ -74,9 +82,13 @@ func Cleanup(ctx context.Context, db *sql.DB, now time.Time) (Report, error) {
 	dropped, err := partition.DropExpiredTables(ctx, db, now,
 		"usage_events", "call_records", "usage_aggregates")
 	if err != nil {
-		return rep, fmt.Errorf("retention: drop expired metering partitions: %w", err)
+		if !partition.IsPermissionDenied(err) {
+			return rep, fmt.Errorf("retention: drop expired metering partitions: %w", err)
+		}
+		rep.PartitionDropSkipped = err.Error()
+	} else {
+		rep.DroppedPartitions = dropped
 	}
-	rep.DroppedPartitions = dropped
 
 	// 2. Short-lived PII rows.
 	if rep.Sessions, err = deleteCount(ctx, db, `
@@ -132,7 +144,9 @@ func deleteCount(ctx context.Context, db *sql.DB, query string, args ...any) (in
 // EnsureUpcomingMeteringPartitions provisions the current and next month
 // partitions for the three metering tables (not audit tables). The usage
 // scheduled job runs this before its daily work so a month rollover never
-// hits a missing partition.
+// hits a missing partition. A permission-denied CREATE (the application role
+// has no DDL privileges) is skipped rather than returned as an error: the
+// migration/owner role owns partition maintenance via `migrate partition`.
 func EnsureUpcomingMeteringPartitions(ctx context.Context, db *sql.DB, now time.Time) ([]string, error) {
 	if db == nil {
 		return nil, fmt.Errorf("retention: nil database")
@@ -145,6 +159,9 @@ func EnsureUpcomingMeteringPartitions(ctx context.Context, db *sql.DB, now time.
 		for _, m := range []time.Time{month, next} {
 			ok, err := partition.EnsureMonth(ctx, db, table, m)
 			if err != nil {
+				if partition.IsPermissionDenied(err) {
+					return created, nil
+				}
 				return created, fmt.Errorf("retention: ensure %s partition for %s: %w", table, m.Format("2006-01"), err)
 			}
 			if ok {

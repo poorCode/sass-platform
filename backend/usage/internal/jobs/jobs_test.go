@@ -233,3 +233,64 @@ func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
 		t.Fatalf("probe ran without endpoints: %+v", rep.Probe)
 	}
 }
+
+// Review A13: a retention cleanup failure is non-fatal: it is reported via
+// SignalRetention, the daily run returns no error, and later steps (the
+// catalog probe) still run.
+func TestRunDaily_RetentionFailureDoesNotStopLaterSteps(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	rds := redis.MustNewRedis(redis.RedisConf{Host: dbtest.RedisAddr(), Type: "node", NonBlock: true})
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+		if _, err := partition.EnsureMonth(ctx, db, tb, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer probeSrv.Close()
+	if _, err := db.Exec(`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status)
+		VALUES ('mdl_jobs2', 'm-jobs2', 'openai', 'openai/m-jobs2', '{text}', 128000, 4096, 'active')`); err != nil {
+		t.Fatal(err)
+	}
+	// Force the retention row cleanup to fail (missing table) after the
+	// partition step succeeds.
+	if _, err := db.Exec(`DROP TABLE sessions`); err != nil {
+		t.Fatal(err)
+	}
+
+	o := &obs{}
+	runner := jobs.New(db, rds, jobs.Config{
+		Clock:               clock.NewFake(now),
+		LookbackDays:        1,
+		ProbeEndpoints:      []string{probeSrv.URL},
+		Observer:            o,
+		LockKey:             0x1234abd1,
+		ReconcileProjectIDs: []string{"prj_none_" + t.Name()},
+	})
+	rep, err := runner.RunDaily(ctx)
+	if err != nil {
+		t.Fatalf("RunDaily must tolerate a retention failure: %v", err)
+	}
+	if rep.Retention != nil {
+		t.Errorf("Retention report = %+v, want nil after failure", rep.Retention)
+	}
+	if rep.Probe == nil || rep.Probe.Checked != 1 || rep.Probe.OK != 1 {
+		t.Fatalf("catalog probe did not run after retention failure: %+v", rep.Probe)
+	}
+	var retSig *metering.Signal
+	o.mu.Lock()
+	for i := range o.signals {
+		if o.signals[i].Kind == metering.SignalRetention {
+			retSig = &o.signals[i]
+		}
+	}
+	o.mu.Unlock()
+	if retSig == nil || !strings.HasPrefix(retSig.Detail, "error: ") {
+		t.Fatalf("retention failure signal = %+v, want SignalRetention with error detail", retSig)
+	}
+}
