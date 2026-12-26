@@ -27,6 +27,13 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           goctl --version
 
+      # backend/deploy tests shell out to helm lint/template for the IMP-18
+      # manifest invariants (docs/operations/deployment.md §9).
+      - name: Install Helm v4.3.3
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.3
+
       - name: goctl api validate (contracts)
         run: |
           goctl api validate -api backend/console-api/console-api.api

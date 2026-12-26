@@ -15,7 +15,8 @@ image:
   pullPolicy: IfNotPresent
   pullSecrets: []
 
-# Domains (placeholders in values.yaml; real values in values-<env>.yaml).
+# Full hostnames per environment (placeholders in values.yaml; real values in
+# values-<env>.yaml): api.<domain>, console.<domain>, ops.<domain>.
 domains:
   api: api.example.com
   console: console.example.com

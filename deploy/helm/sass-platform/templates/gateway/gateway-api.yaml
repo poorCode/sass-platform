@@ -25,7 +25,7 @@ spec:
     - name: http
       protocol: HTTP
       port: 80
-      hostname: {{ printf "api.%s" .Values.domains.api }}
+      hostname: {{ .Values.domains.api }}
       allowedRoutes:
         namespaces:
           from: Same
@@ -39,7 +39,7 @@ spec:
     - name: https-api
       protocol: HTTPS
       port: 443
-      hostname: {{ printf "api.%s" .Values.domains.api }}
+      hostname: {{ .Values.domains.api }}
       tls:
         mode: Terminate
         certificateRefs:
@@ -122,7 +122,7 @@ spec:
     - name: sass-platform-gw
       sectionName: https-api
   hostnames:
-    - {{ printf "api.%s" .Values.domains.api }}
+    - {{ .Values.domains.api }}
   rules:
     - matches:
         - path:
@@ -187,7 +187,7 @@ spec:
     - name: sass-platform-gw
       sectionName: http-console
   hostnames:
-    - {{ printf "api.%s" .Values.domains.api }}
+    - {{ .Values.domains.api }}
     - {{ .Values.domains.console }}
   rules:
     - matches:
