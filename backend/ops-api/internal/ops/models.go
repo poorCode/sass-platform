@@ -13,6 +13,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 )
 
 // Model is the ops view of a catalog model (docs/data/model-catalog.md §1).
@@ -238,7 +239,7 @@ func (s *Service) ListModels(ctx context.Context, in ListModelsInput) (*ModelPag
 	}
 	if q := strings.TrimSpace(in.Q); q != "" {
 		where = append(where, fmt.Sprintf("model_name ILIKE $%d", n))
-		args = append(args, "%"+escapeLike(q)+"%")
+		args = append(args, sqllike.Contains(q))
 		n++
 	}
 	cursorTS, cursorID, hasCursor, err := decodeIDCursor(in.Cursor)
@@ -820,12 +821,6 @@ func (s *Service) AddModelPrice(ctx context.Context, actor Actor, in AddPriceInp
 	}
 	s.bumpCatalogVersion(ctx)
 	return newRow, nil
-}
-
-// escapeLike escapes LIKE/ILIKE wildcards so user input matches literally.
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
 }
 
 // sameTimePtr reports whether two optional timestamps are both nil or equal.

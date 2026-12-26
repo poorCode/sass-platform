@@ -31,7 +31,7 @@ func NewListProjectsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *List
 // ListProjects returns the current org's non-deleted projects (cursor).
 func (l *ListProjectsLogic) ListProjects(req *types.ListQuery) (resp *types.ProjectListResp, err error) {
 	page, err := l.svcCtx.Projects.ListProjects(l.ctx, sessionauth.SessionFromContext(l.ctx), projects.ListInput{
-		Limit: req.Limit, Cursor: req.Cursor,
+		Q: req.Q, Limit: req.Limit, Cursor: req.Cursor,
 	})
 	if err != nil {
 		return nil, err

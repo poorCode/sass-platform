@@ -11,7 +11,10 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - All endpoints act on the session's current Organization; `org_id` never
   appears in URLs or parameters (ADR-0014).
 - Cursor pagination: `limit` default 50 max 100, opaque base64url `cursor`,
-  response `{"items":[...],"next_cursor":"..."|null}`.
+  response `{"items":[...],"next_cursor":"..."|null}`. List endpoints
+  (`/members`, `/invitations`, `/projects`, `/models`) accept `q`: a
+  case-insensitive literal substring match (`ILIKE`, wildcards escaped) on
+  email / email / name / model_name.
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
@@ -34,15 +37,15 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | auth | GET | `/console/api/auth/reset-password/:token` | `auth.ValidateResetTokenHandler` | unauthenticated reset token validation `{valid}` (no token-state distinction) |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
-| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor) |
+| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor, `q` email search) |
 | org | PATCH | `/console/api/members/:id` | `org.PatchMemberHandler` | role change |
 | org | DELETE | `/console/api/members/:id` | `org.RemoveMemberHandler` | remove member (last owner rejected) |
 | org | POST | `/console/api/members/leave` | `org.LeaveOrgHandler` | leave current org |
-| org | GET | `/console/api/invitations` | `org.ListInvitationsHandler` | invitations (cursor) |
+| org | GET | `/console/api/invitations` | `org.ListInvitationsHandler` | invitations (cursor, `q` email search) |
 | org | POST | `/console/api/invitations` | `org.CreateInvitationHandler` | create invite → link + one-time token |
 | org | POST | `/console/api/invitations/:id/resend` | `org.ResendInvitationHandler` | rotate token (max 3 resends) |
 | org | DELETE | `/console/api/invitations/:id` | `org.RevokeInvitationHandler` | revoke invite |
-| projects | GET | `/console/api/projects` | `projects.ListProjectsHandler` | project list (cursor) |
+| projects | GET | `/console/api/projects` | `projects.ListProjectsHandler` | project list (cursor, `q` name search) |
 | projects | POST | `/console/api/projects` | `projects.CreateProjectHandler` | create project |
 | projects | GET | `/console/api/projects/:id` | `projects.GetProjectHandler` | project detail |
 | projects | PATCH | `/console/api/projects/:id` | `projects.PatchProjectHandler` | rename project |
@@ -214,7 +217,7 @@ events and client-errors (`internal/quota`, `internal/usage`,
   `usage_event` locator (`request_id`, `found`, `status` from `usage_events`);
   cross-org/unknown → 404.
 - `GET /models`: `active` + `deprecated` models (ordered by `model_name`,
-  cursor-paginated) with the price version effective now
+  cursor-paginated; `q` case-insensitive substring on `model_name`) with the price version effective now
   (`effective_from <= now < effective_to`) and `billing_unit=per_1m_tokens`;
   `router_model_id` is never exposed; `disabled`/`retired` are hidden.
 - `GET /audit-events`: Owner/Admin only (Developer/Viewer 403 `forbidden`);

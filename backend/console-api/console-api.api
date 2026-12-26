@@ -31,8 +31,10 @@ type StatusResp {
 }
 
 // ListQuery is the cursor pagination query shared by list endpoints
-// (docs/api/console-api.md §4: limit default 50 max 100, opaque cursor).
+// (docs/api/console-api.md §4: limit default 50 max 100, opaque cursor,
+// optional case-insensitive `q` substring search).
 type ListQuery {
+	Q      string `form:"q,optional"`
 	Limit  int    `form:"limit,optional"`
 	Cursor string `form:"cursor,optional"`
 }

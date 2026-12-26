@@ -13,6 +13,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -101,7 +102,7 @@ func (s *Service) ListOrgs(ctx context.Context, in ListOrgsInput) (*OrgPage, err
 	}
 	if q := strings.TrimSpace(in.Q); q != "" {
 		where = append(where, fmt.Sprintf("(o.name ILIKE $%d OR o.id = $%d)", n+1, n))
-		args = append(args, q, "%"+escapeLike(q)+"%")
+		args = append(args, q, sqllike.Contains(q))
 		n += 2
 	}
 	cursorTS, cursorID, hasCursor, err := decodeIDCursor(in.Cursor)

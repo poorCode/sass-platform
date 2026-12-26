@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 )
@@ -72,6 +73,7 @@ type RevokeInvitationInput struct {
 
 // ListInvitationsInput is the input of ListInvitations.
 type ListInvitationsInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -434,6 +436,10 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 			return nil, pagination.CursorError()
 		}
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	scope, err := scopeFor(sess)
 	if err != nil {
 		return nil, err
@@ -445,9 +451,10 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 		FROM invitations
 		WHERE org_id = $1
 		  AND ($2::timestamptz IS NULL OR (created_at, inv_id) < ($2, $3))
+		  AND ($4::text IS NULL OR email ILIKE $4)
 		ORDER BY created_at DESC, inv_id DESC
-		LIMIT $4`,
-		nullableTime(cursorCreated), cursorID, limit+1)
+		LIMIT $5`,
+		nullableTime(cursorCreated), cursorID, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("org: list invitations: %w", err)
 	}

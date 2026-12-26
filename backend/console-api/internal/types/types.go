@@ -237,6 +237,7 @@ type ListKeysReq struct {
 }
 
 type ListQuery struct {
+	Q      string `form:"q,optional"`
 	Limit  int    `form:"limit,optional"`
 	Cursor string `form:"cursor,optional"`
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 )
 
 // BillingUnit is the price unit returned in ModelItem.billing_unit.
@@ -46,6 +47,7 @@ type Model struct {
 
 // ListInput is the input of ListModels.
 type ListInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -72,6 +74,8 @@ func NewService(db *sql.DB, clk clock.Clock) *Service {
 
 // ListModels returns callable models (active + deprecated) ordered by
 // model_name ascending, cursor-paginated, each with its current price version.
+// A non-empty Q matches model_name as a case-insensitive substring (ILIKE,
+// wildcards escaped).
 func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInput) (*ModelPage, error) {
 	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
@@ -88,6 +92,10 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 		}
 		after = v
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	now := s.clk.Now().UTC()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.model_name, m.provider, array_to_json(m.modalities)::text, m.context_window, m.max_output_tokens,
@@ -98,8 +106,9 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 		  AND p.effective_from <= $1 AND (p.effective_to IS NULL OR p.effective_to > $1)
 		WHERE m.status IN ('active', 'deprecated')
 		  AND ($2 = '' OR m.model_name > $2)
+		  AND ($3::text IS NULL OR m.model_name ILIKE $3)
 		ORDER BY m.model_name ASC
-		LIMIT $3`, now, after, limit+1)
+		LIMIT $4`, now, after, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list models: %w", err)
 	}

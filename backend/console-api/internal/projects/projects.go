@@ -23,6 +23,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -35,6 +36,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -66,6 +68,7 @@ type CreateInput struct {
 
 // ListInput is the input of ListProjects.
 type ListInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -187,7 +190,8 @@ func (s *Service) CreateProject(ctx context.Context, sess *auth.Session, in Crea
 // ListProjects lists non-deleted projects of the session's current org
 // (GET /projects), newest first (created_at DESC, id DESC), cursor-paginated.
 // All roles may read. Archived projects are included with their status and
-// archived_at.
+// archived_at. A non-empty Q matches the project name as a case-insensitive
+// substring (ILIKE, wildcards escaped).
 func (s *Service) ListProjects(ctx context.Context, sess *auth.Session, in ListInput) (*ProjectPage, error) {
 	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
@@ -208,6 +212,10 @@ func (s *Service) ListProjects(ctx context.Context, sess *auth.Session, in ListI
 			return nil, pagination.CursorError()
 		}
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
@@ -217,9 +225,10 @@ func (s *Service) ListProjects(ctx context.Context, sess *auth.Session, in ListI
 		FROM projects
 		WHERE org_id = $1 AND deleted_at IS NULL
 		  AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+		  AND ($4::text IS NULL OR name ILIKE $4)
 		ORDER BY created_at DESC, id DESC
-		LIMIT $4`,
-		nullableTime(cursorCreated), cursorID, limit+1)
+		LIMIT $5`,
+		nullableTime(cursorCreated), cursorID, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("projects: list: %w", err)
 	}

@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 )
 
@@ -27,6 +29,7 @@ type Member struct {
 
 // ListMembersInput is the input of ListMembers.
 type ListMembersInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -40,7 +43,8 @@ type MemberPage struct {
 // ListMembers returns the active memberships of the session's current org,
 // newest first (joined_at DESC, mem_id DESC), cursor-paginated
 // (docs/api/console-api.md §4). last_login_at is included only for
-// Owner/Admin callers (T-AUD-09).
+// Owner/Admin callers (T-AUD-09). A non-empty Q matches the member email as
+// a case-insensitive substring (ILIKE, wildcards escaped).
 func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMembersInput) (*MemberPage, error) {
 	_, role, err := s.requirePermission(ctx, sess, rbac.Read)
 	if err != nil {
@@ -62,6 +66,10 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 			return nil, pagination.CursorError()
 		}
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	scope, err := scopeFor(sess)
 	if err != nil {
 		return nil, err
@@ -77,9 +85,10 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 		JOIN users u ON u.user_id = m.user_id
 		WHERE m.org_id = $1 AND m.status = 'active' AND m.deleted_at IS NULL
 		  AND ($2::timestamptz IS NULL OR (m.joined_at, m.mem_id) < ($2, $3))
+		  AND ($4::text IS NULL OR u.email ILIKE $4)
 		ORDER BY m.joined_at DESC, m.mem_id DESC
-		LIMIT $4`,
-		nullableTime(cursorJoined), cursorID, limit+1)
+		LIMIT $5`,
+		nullableTime(cursorJoined), cursorID, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("org: list members: %w", err)
 	}

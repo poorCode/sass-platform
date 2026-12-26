@@ -36,11 +36,11 @@
 |---|---|---|
 | GET | `/org` | 当前 Org 信息（id、name、status、created_at） |
 | PATCH | `/org` | 改 Org 名称 |
-| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at） |
+| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at）；`q` 按邮箱模糊搜索（大小写不敏感） |
 | PATCH | `/members/:id` | 改角色（非 Owner 目标；Owner 只能由 Owner 授予/撤销） |
 | DELETE | `/members/:id` | 移除成员（最后一名 active Owner 拒绝） |
 | POST | `/members/leave` | 当前用户退出当前 Org（最后一名 Owner 拒绝） |
-| GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by） |
+| GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by）；`q` 按邮箱模糊搜索（大小写不敏感） |
 | POST | `/invitations` | 创建邀请（email、role）；响应含邀请链接与一次性令牌 |
 | POST | `/invitations/:id/resend` | 重发（覆盖令牌；最多 3 次） |
 | DELETE | `/invitations/:id` | 撤销邀请 |
@@ -49,7 +49,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/projects` | 项目列表（含 status、归档/创建时间） |
+| GET | `/projects` | 项目列表（含 status、归档/创建时间）；`q` 按名称模糊搜索（大小写不敏感） |
 | POST | `/projects` | 创建项目（name，同 Org 活动项目内唯一） |
 | GET | `/projects/:id` | 项目详情 |
 | PATCH | `/projects/:id` | 改名 |
@@ -97,7 +97,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；不暴露 `router_model_id` |
+| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；`q` 按模型名模糊搜索（大小写不敏感）；不暴露 `router_model_id` |
 | GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
 
 > 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
@@ -121,6 +121,7 @@
 ## 4. 分页、过滤、排序
 
 - 列表一律**游标分页**：`limit`（默认 50，最大 100）+ `cursor`（不透明 base64url）；响应 `{"items": [...], "next_cursor": "..." | null}`。
+- 列表搜索用 `q`（`/members` 邮箱、`/invitations` 邮箱、`/projects` 名称、`/models` 模型名）：大小写不敏感的**子串**匹配（`ILIKE`，`%`/`_`/`\` 按字面匹配），与 `cursor` 组合使用（搜索条件变化时丢弃 `cursor`）。
 - 默认按创建/事件时间倒序；`call-records` 可按事件时间或耗时排序（**白名单字段**，非法字段 400 `validation_failed`）。
 - 时间参数 `from`/`to` 为 RFC 3339 UTC；`usage` 范围最长 **366 天**；`call-records` 默认最近 24 小时。
 - 用量聚合返回时间桶数组（不是分页列表），桶按 `bucket_start` 升序。
