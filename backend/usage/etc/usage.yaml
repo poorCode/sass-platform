@@ -5,6 +5,7 @@ Timeout: 30000
 DatabaseURL: "${DATABASE_URL}"
 Redis:
   Host: "${REDIS_ADDR}"
+  Pass: "${REDIS_PASSWORD}"
   Type: node
   NonBlock: true
   PingTimeout: 1s

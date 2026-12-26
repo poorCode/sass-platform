@@ -1,0 +1,37 @@
+{{- /* Cluster-internal Services + metrics-only Services (deployment.md §2.1, §4). */ -}}
+{{- range $component := list (dict "name" "console-api" "port" 8080 "target" 8081) (dict "name" "usage" "port" 8080 "target" 8083) (dict "name" "ops-api" "port" 8080 "target" 8082) (dict "name" "web" "port" 3000 "target" 3000) }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $component.name }}
+  labels:
+    {{- include "sass-platform.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component.name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sass-platform.selectorLabels" (dict "root" $ "component" $component.name) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $component.port }}
+      targetPort: http
+{{- if ne $component.name "web" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $component.name }}-metrics
+  labels:
+    {{- include "sass-platform.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $component.name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "sass-platform.selectorLabels" (dict "root" $ "component" $component.name) | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 6060
+      targetPort: metrics
+{{- end }}
+---
+{{- end }}

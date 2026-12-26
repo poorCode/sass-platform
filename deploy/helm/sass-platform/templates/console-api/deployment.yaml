@@ -1,0 +1,67 @@
+{{- $svc := .Values.consoleApi }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: console-api
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: console-api
+spec:
+  replicas: {{ $svc.replicaCount }}
+  strategy:
+    {{- include "sass-platform.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" . "component" "console-api") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "console-api") | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: console-api
+          image: {{ include "sass-platform.image" (dict "root" . "component" "console-api") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/console-api", "-f", "/app/etc/console-api.yaml"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8081
+            - name: metrics
+              containerPort: 6060
+          env:
+            {{- include "sass-platform.goCommonEnv" . | nindent 12 }}
+            - name: SITE_ORIGIN
+              value: {{ printf "https://%s" .Values.domains.console | quote }}
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sass-platform.secretName" . }}
+                  key: SESSION_SECRET
+            - name: USAGE_EXPORT_DIR
+              value: {{ .Values.config.usageExportDir | quote }}
+            - name: SUPPORT_EMAIL
+              value: {{ .Values.config.supportEmail | quote }}
+            - name: SUPPORT_LINK
+              value: {{ .Values.config.supportLink | quote }}
+          {{- include "sass-platform.goProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          volumeMounts:
+            - name: exports
+              mountPath: {{ .Values.config.usageExportDir }}
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: exports
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}

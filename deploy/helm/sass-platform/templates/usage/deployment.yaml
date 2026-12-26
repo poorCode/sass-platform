@@ -1,0 +1,52 @@
+{{- $svc := .Values.usage }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: usage
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: usage
+spec:
+  replicas: {{ $svc.replicaCount }}
+  strategy:
+    {{- include "sass-platform.rollingUpdate" . | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "sass-platform.selectorLabels" (dict "root" . "component" "usage") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sass-platform.selectorLabels" (dict "root" . "component" "usage") | nindent 8 }}
+    spec:
+      terminationGracePeriodSeconds: {{ $svc.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "sass-platform.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: usage
+          image: {{ include "sass-platform.image" (dict "root" . "component" "usage") }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/app/usage", "-f", "/app/etc/usage.yaml"]
+          securityContext:
+            {{- include "sass-platform.containerSecurityContext" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: 8083
+            - name: metrics
+              containerPort: 6060
+          env:
+            {{- include "sass-platform.goCommonEnv" . | nindent 12 }}
+            - name: ROUTER_ENDPOINTS
+              value: {{ toJson .Values.config.routerEndpoints | quote }}
+          {{- include "sass-platform.goProbes" . | nindent 10 }}
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

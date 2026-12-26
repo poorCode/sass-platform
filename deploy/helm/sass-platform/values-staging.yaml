@@ -1,0 +1,59 @@
+# Staging environment overrides (namespace sass-platform-staging,
+# docs/operations/deployment.md §1). Placeholder domain — replace <domain>
+# with the real staging domain before the first deploy.
+# 1 replica per workload, HPA/PDB off, 100% trace sampling, free cert-manager.
+
+domains:
+  api: api.staging.example.com
+  console: console.staging.example.com
+  ops: ops.staging.example.com
+
+tls:
+  secretName: sass-platform-staging-tls
+  certManager:
+    enabled: true
+    issuerRef:
+      group: cert-manager.io
+      kind: ClusterIssuer
+      name: letsencrypt-staging
+
+config:
+  otelSamplingRatio: "1.0"
+  supportEmail: support-staging@example.com
+  supportLink: https://staging.example.com/docs
+
+networkPolicy:
+  enabled: true
+  # Placeholder ingress/monitoring namespaces; override to the staging cluster's values.
+  ingressNamespace: higress-system
+  monitoringNamespace: monitoring
+
+gateway:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  podDisruptionBudget:
+    enabled: false
+
+consoleApi:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  podDisruptionBudget:
+    enabled: false
+
+usage:
+  replicaCount: 1
+
+opsApi:
+  replicaCount: 1
+
+web:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+  podDisruptionBudget:
+    enabled: false
+
+canary:
+  enabled: false

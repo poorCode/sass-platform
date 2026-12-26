@@ -1,0 +1,251 @@
+{{- $ga := .Values.gatewayApi }}
+{{- $ns := .Release.Namespace }}
+# ---------------------------------------------------------------------------
+# Higress Gateway API entry layer (deployment.md §2.2, ADR-0021)
+#   Public Gateway sass-platform-gw: api.<domain> → gateway, console.<domain> → web,
+#     HTTP 80 → 301 HTTPS. No ops.<domain> listener or route: /ops and /ops/api
+#     have no match on the public Gateway (Higress returns 404).
+#   Internal Gateway sass-platform-internal-gw: ops.<domain> → web only; must
+#     not be assigned a public IP.
+# ---------------------------------------------------------------------------
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: sass-platform-gw
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-public
+spec:
+  gatewayClassName: {{ $ga.gatewayClassName }}
+  {{- with $ga.public.addresses }}
+  addresses:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: {{ printf "api.%s" .Values.domains.api }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: http-console
+      protocol: HTTP
+      port: 80
+      hostname: {{ .Values.domains.console }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-api
+      protocol: HTTPS
+      port: 443
+      hostname: {{ printf "api.%s" .Values.domains.api }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ .Values.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-console
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.domains.console }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ .Values.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+  # Public Gateway Service annotations (LoadBalancer / platform public LB).
+  # Override per cloud in values-<env>.yaml (gatewayApi.public.annotations).
+  {{- with $ga.public.annotations }}
+  infrastructure:
+    annotations:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: sass-platform-internal-gw
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-internal
+spec:
+  gatewayClassName: {{ $ga.gatewayClassName }}
+  listeners:
+    - name: http-ops
+      protocol: HTTP
+      port: 80
+      hostname: {{ .Values.domains.ops }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https-ops
+      protocol: HTTPS
+      port: 443
+      hostname: {{ .Values.domains.ops }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ .Values.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+  # Internal Gateway Service annotations (internal LB or ClusterIP + VPN
+  # entry; MUST NOT be assigned a public IP). Set the cloud-specific internal
+  # LB annotation in values-<env>.yaml (gatewayApi.internal.annotations).
+  {{- with $ga.internal.annotations }}
+  infrastructure:
+    annotations:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+---
+# Public api.<domain>: strict path allowlist → gateway Service :8080,
+# timeouts.request 35m (covers the gateway's 30min stream ceiling), and NO
+# retry configuration (Higress only retries when explicitly configured;
+# retrying POST would double-meter and double-call upstream).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: api-v1
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-public
+spec:
+  parentRefs:
+    - name: sass-platform-gw
+      sectionName: https-api
+  hostnames:
+    - {{ printf "api.%s" .Values.domains.api }}
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /v1/chat/completions
+          method: POST
+        - path:
+            type: Exact
+            value: /v1/embeddings
+          method: POST
+        - path:
+            type: Exact
+            value: /v1/models
+          method: GET
+        - path:
+            type: RegularExpression
+            value: /v1/models/[^/]+
+          method: GET
+      timeouts:
+        request: {{ $ga.apiRequestTimeout }}
+      backendRefs:
+        - name: gateway
+          port: 8080
+---
+# Public console.<domain>: all paths → web Service :3000 (web proxies
+# /console/api/* internally to console-api; console-api/ops-api/usage have no
+# Gateway entry of their own).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: console-web
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-public
+spec:
+  parentRefs:
+    - name: sass-platform-gw
+      sectionName: https-console
+  hostnames:
+    - {{ .Values.domains.console }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 3000
+---
+# Public HTTP 80 → 301 HTTPS redirect for both public hostnames.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: public-https-redirect
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-public
+spec:
+  parentRefs:
+    - name: sass-platform-gw
+      sectionName: http
+    - name: sass-platform-gw
+      sectionName: http-console
+  hostnames:
+    - {{ printf "api.%s" .Values.domains.api }}
+    - {{ .Values.domains.console }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+# Internal ops.<domain>: /ops prefix → web Service :3000 (web rewrites
+# /ops/api/* to ops-api's cluster-internal Service). Not referenced by the
+# public Gateway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: ops-web
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-internal
+spec:
+  parentRefs:
+    - name: sass-platform-internal-gw
+      sectionName: https-ops
+  hostnames:
+    - {{ .Values.domains.ops }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /ops
+      backendRefs:
+        - name: web
+          port: 3000
+---
+# Internal HTTP 80 → 301 HTTPS redirect for ops.<domain>.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: internal-https-redirect
+  labels:
+    {{- include "sass-platform.labels" . | nindent 4 }}
+    app.kubernetes.io/component: gateway-api-internal
+spec:
+  parentRefs:
+    - name: sass-platform-internal-gw
+      sectionName: http-ops
+  hostnames:
+    - {{ .Values.domains.ops }}
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
