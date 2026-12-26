@@ -54,6 +54,11 @@ const TokenSlots = 18
 // SlotsPerTest is the number of token slots reserved per consuming E2E test.
 const SlotsPerTest = 6
 
+// ConsoleSlots is the number of isolated console Organizations (indexed like
+// token slots: testIndex*6 + project*3 + retry) covering the write-heavy and
+// RBAC console E2E specs (6 test indices x 6 slots).
+const ConsoleSlots = 36
+
 // Options configures one seed run.
 type Options struct {
 	// DatabaseURL is the PostgreSQL DSN. The database is created when missing
@@ -376,7 +381,7 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 		Last4: revokedPlain[len(revokedPlain)-4:],
 	}
 
-	for i := 0; i < TokenSlots; i++ {
+	for i := 0; i < ConsoleSlots; i++ {
 		keyPlain := deterministicAPIKey(fmt.Sprintf("console-api-key-%s-%d", suffix, i))
 		res.ConsoleOrgs = append(res.ConsoleOrgs, ConsoleOrgResult{
 			ID:           fmt.Sprintf("org_e2e_%s_console_%d", suffix, i),

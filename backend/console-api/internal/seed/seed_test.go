@@ -201,10 +201,11 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	}
 	var users int
 	// owner, admin (switcher), developer, viewer, reset + TokenSlots
-	// existing-account invitees + TokenSlots ops target users + 3*TokenSlots
+	// existing-account invitees + TokenSlots ops target users + 3*ConsoleSlots
 	// console users (owner, member and fresh-org owner per slot).
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 5+5*seed.TokenSlots {
-		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 5+5*seed.TokenSlots)
+	wantUsers := 5 + 2*seed.TokenSlots + 3*seed.ConsoleSlots
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != wantUsers {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, wantUsers)
 	}
 
 	// Console business-page fixtures: extra key states, recent call records
@@ -252,8 +253,8 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM audit_events WHERE org_id = $1 AND target_type = 'api_key' AND target_id = $2`, res.OrgID, res.APIKey.ID).Scan(&keyAudit); err != nil || keyAudit != 1 {
 		t.Fatalf("key audit rows = %d (%v)", keyAudit, err)
 	}
-	if len(res.ConsoleOrgs) != seed.TokenSlots {
-		t.Fatalf("console orgs = %d, want %d", len(res.ConsoleOrgs), seed.TokenSlots)
+	if len(res.ConsoleOrgs) != seed.ConsoleSlots {
+		t.Fatalf("console orgs = %d, want %d", len(res.ConsoleOrgs), seed.ConsoleSlots)
 	}
 	var consoleMembers int
 	if err := db.QueryRow(`SELECT count(*) FROM memberships WHERE org_id = $1 AND status = 'active'`, res.ConsoleOrgs[0].ID).Scan(&consoleMembers); err != nil || consoleMembers != 2 {
