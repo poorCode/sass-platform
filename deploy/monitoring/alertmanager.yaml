@@ -1,0 +1,63 @@
+# Alertmanager routing for sass-platform (docs/operations/observability.md §4,
+# docs/operations/deployment.md §4).
+#
+# The on-call IM group webhook address is a secret and lives in
+# deploy/secrets/<env>.enc.yaml (`monitoring.data.ALERTMANAGER_WEBHOOK`); it is
+# NOT in git. Alertmanager itself does not expand environment variables, so
+# the deploy step substitutes the placeholder from the decrypted secret:
+#
+#   ALERTMANAGER_WEBHOOK="$(sops -d deploy/secrets/prod.enc.yaml | yq '.monitoring.data.ALERTMANAGER_WEBHOOK')" \
+#     envsubst '${ALERTMANAGER_WEBHOOK}' < deploy/monitoring/alertmanager.yaml \
+#     | kubectl -n monitoring create secret generic alertmanager-config \
+#         --from-file=alertmanager.yaml=/dev/stdin --dry-run=client -o yaml \
+#     | kubectl apply -f -
+#
+# (alertmanager-config is mounted as /etc/alertmanager/alertmanager.yaml and
+# reloaded with `curl -X POST http://alertmanager.monitoring:9093/-/reload`.)
+# See deploy/monitoring/README.md for the full procedure.
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: oncall-im
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Critical alerts page the on-call IM group immediately.
+    - matchers:
+        - severity = "critical"
+      receiver: oncall-im
+      group_wait: 10s
+      repeat_interval: 1h
+      continue: false
+    # Warnings also go to the on-call IM group on the slower schedule.
+    - matchers:
+        - severity = "warning"
+      receiver: oncall-im
+      repeat_interval: 4h
+
+receivers:
+  - name: oncall-im
+    webhook_configs:
+      # Generic IM group webhook (WeCom/DingTalk/Feishu compatible): the
+      # on-call integration bridges Alertmanager's webhook JSON to the group
+      # message format. Address comes from the SOPS secret.
+      - url: '${ALERTMANAGER_WEBHOOK}'
+        send_resolved: true
+        max_alerts: 20
+
+inhibit_rules:
+  # While a dependency (PG/Redis) is down, suppress the derived data-plane
+  # and metering alerts for the same service burst.
+  - source_matchers:
+      - alertname = "DependencyUnavailable"
+    target_matchers:
+      - alertname =~ "GatewayHigh5xxRate|MeteringConsumerLag|MeteringXADDFailures"
+  # A fully open Router pool (all breakers open) subsumes per-instance alerts.
+  - source_matchers:
+      - alertname = "RouterCircuitBreakerOpen"
+    target_matchers:
+      - alertname = "GatewayHigh5xxRate"
+    equal: [service]

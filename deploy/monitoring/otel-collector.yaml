@@ -1,0 +1,59 @@
+# OpenTelemetry Collector config for sass-platform (docs/operations/deployment.md §4,
+# docs/operations/observability.md §5).
+# Receives OTLP/gRPC on :4317 from the four Go services (OTEL_EXPORTER_OTLP_ENDPOINT
+# = http://otel-collector.monitoring.svc.cluster.local:4317) and exports to
+# Tempo in the monitoring namespace. Deployed in namespace `monitoring`.
+# See deploy/monitoring/README.md for the Deployment/Service manifest.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      # HTTP is not used by the services (otlpgrpc exporter only); kept off.
+      http: null
+
+processors:
+  # Bound memory and batch spans before export.
+  memory_limiter:
+    check_interval: 5s
+    limit_mib: 256
+    spike_limit_mib: 64
+  batch:
+    timeout: 5s
+    send_batch_size: 2048
+    send_batch_max_size: 4096
+  # Never forward credentials or tenant PII as span attributes.
+  attributes/scrub:
+    actions:
+      - key: http.request.header.authorization
+        action: delete
+      - key: http.request.header.cookie
+        action: delete
+      - key: http.request.header.x_csrf_token
+        action: delete
+
+exporters:
+  otlp/tempo:
+    endpoint: tempo.monitoring.svc.cluster.local:4317
+    tls:
+      insecure: true
+    retry_on_failure:
+      enabled: true
+    sending_queue:
+      enabled: true
+      queue_size: 1000
+
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, attributes/scrub, batch]
+      exporters: [otlp/tempo]
+  telemetry:
+    metrics:
+      level: basic
