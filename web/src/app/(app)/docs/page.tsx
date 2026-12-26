@@ -59,6 +59,18 @@ export default function DocsPage() {
           完整的接入文档与模型价格表将在控制台业务页面接入（IMP-14）。
         </p>
       </TitledCard>
+      <TitledCard title="数据处理说明">
+        {/* 对外说明文本：docs/operations/audit-and-privacy.md §6.1 原文（T-AUD-15）。 */}
+        <p className="text-sm leading-6 text-muted">
+          {"删除 Organization / Project 会移除组织与项目元数据（软删 30 天后硬删，API Key 立即失效）。UsageEvent、UsageAggregate、CallRecord 与审计事件作为计量与安全审计事实数据，按各自保留期继续保留（UsageEvent/UsageAggregate/审计 24 个月、CallRecord 90 天），不随租户删除而删除；它们不与活租户提供任何服务，仅用于对账与安全审计。"}
+        </p>
+        <ul className="mt-4 list-disc space-y-1 pl-5 text-sm leading-6 text-muted">
+          <li>数据存储于单一区域，不做多区域/多活部署。</li>
+          <li>不收集请求/响应内容：应用日志不记 body/SSE 帧；CallRecord 无 body/IP/UA。</li>
+          <li>计量事件只存 token 与元数据，不落金额。</li>
+          <li>不主动做跨境数据传输：部署区域即数据所在区域，无跨境复制。</li>
+        </ul>
+      </TitledCard>
     </PageContainer>
   );
 }
