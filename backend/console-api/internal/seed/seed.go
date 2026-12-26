@@ -134,12 +134,19 @@ type InvitationsResult struct {
 // member, no projects and no invitations, so renaming the Organization,
 // creating/removing members and leaving never races the shared tenant Org.
 type ConsoleOrgResult struct {
-	ID      string        `json:"id"`
-	Name    string        `json:"name"`
-	Owner   Identity      `json:"owner"`
-	Member  Identity      `json:"member"`
-	Project ProjectResult `json:"project"`
-	APIKey  APIKeyResult  `json:"api_key"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Owner        Identity      `json:"owner"`
+	Member       Identity      `json:"member"`
+	Project      ProjectResult `json:"project"`
+	EmptyProject ProjectResult `json:"empty_project"`
+	APIKey       APIKeyResult  `json:"api_key"`
+	// FreshOrg/FreshOwner: an Organization with no projects, calls or
+	// invitations for the console pages' empty states (/, /usage, /logs,
+	// /projects, /members).
+	FreshOrgID   string   `json:"fresh_org_id"`
+	FreshOrgName string   `json:"fresh_org_name"`
+	FreshOwner   Identity `json:"fresh_owner"`
 }
 
 // ResetTokensResult holds one-time password reset tokens for ResetUser (the
@@ -368,17 +375,21 @@ func buildResult(suffix, pw, siteOrigin string) *Result {
 	for i := 0; i < TokenSlots; i++ {
 		keyPlain := deterministicAPIKey(fmt.Sprintf("console-api-key-%s-%d", suffix, i))
 		res.ConsoleOrgs = append(res.ConsoleOrgs, ConsoleOrgResult{
-			ID:      fmt.Sprintf("org_e2e_%s_console_%d", suffix, i),
-			Name:    fmt.Sprintf("E2E 控制台组织 %s %d", suffix, i),
-			Owner:   Identity{ID: fmt.Sprintf("usr_e2e_%s_console_owner_%d", suffix, i), Email: fmt.Sprintf("console-owner-%s-%d@example.com", suffix, i), Password: pw, Role: "owner"},
-			Member:  Identity{ID: fmt.Sprintf("usr_e2e_%s_console_member_%d", suffix, i), Email: fmt.Sprintf("console-member-%s-%d@example.com", suffix, i), Password: pw, Role: "viewer"},
-			Project: ProjectResult{ID: fmt.Sprintf("prj_e2e_%s_console_%d", suffix, i), Name: fmt.Sprintf("E2E 控制台项目 %s %d", suffix, i), Status: "active"},
+			ID:           fmt.Sprintf("org_e2e_%s_console_%d", suffix, i),
+			Name:         fmt.Sprintf("E2E 控制台组织 %s %d", suffix, i),
+			Owner:        Identity{ID: fmt.Sprintf("usr_e2e_%s_console_owner_%d", suffix, i), Email: fmt.Sprintf("console-owner-%s-%d@example.com", suffix, i), Password: pw, Role: "owner"},
+			Member:       Identity{ID: fmt.Sprintf("usr_e2e_%s_console_member_%d", suffix, i), Email: fmt.Sprintf("console-member-%s-%d@example.com", suffix, i), Password: pw, Role: "viewer"},
+			Project:      ProjectResult{ID: fmt.Sprintf("prj_e2e_%s_console_%d", suffix, i), Name: fmt.Sprintf("E2E 控制台项目 %s %d", suffix, i), Status: "active"},
+			EmptyProject: ProjectResult{ID: fmt.Sprintf("prj_e2e_%s_console_empty_%d", suffix, i), Name: fmt.Sprintf("E2E 空项目 %s %d", suffix, i), Status: "active"},
 			APIKey: APIKeyResult{
 				ID:        fmt.Sprintf("key_e2e_%s_console_%d", suffix, i),
 				Name:      fmt.Sprintf("E2E 控制台 Key %d", i),
 				Plaintext: keyPlain,
 				Last4:     keyPlain[len(keyPlain)-4:],
 			},
+			FreshOrgID:   fmt.Sprintf("org_e2e_%s_fresh_%d", suffix, i),
+			FreshOrgName: fmt.Sprintf("E2E 空组织 %s %d", suffix, i),
+			FreshOwner:   Identity{ID: fmt.Sprintf("usr_e2e_%s_fresh_owner_%d", suffix, i), Email: fmt.Sprintf("fresh-owner-%s-%d@example.com", suffix, i), Password: pw, Role: "owner"},
 		})
 	}
 
@@ -608,11 +619,10 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 		}
 	}
 	for i := range res.ConsoleOrgs {
-		if err := insertUser(res.ConsoleOrgs[i].Owner); err != nil {
-			return err
-		}
-		if err := insertUser(res.ConsoleOrgs[i].Member); err != nil {
-			return err
+		for _, u := range []Identity{res.ConsoleOrgs[i].Owner, res.ConsoleOrgs[i].Member, res.ConsoleOrgs[i].FreshOwner} {
+			if err := insertUser(u); err != nil {
+				return err
+			}
 		}
 	}
 	// Seeded ops admin account for the /ops E2E flows (IMP-16). ops_users is
@@ -671,16 +681,29 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 				return err
 			}
 		}
-		// One active Project + Key + quota per console org so the /keys and
-		// /projects write flows never race the shared tenant fixtures.
+		// Two active Projects (one with a Key, one empty for the /keys empty
+		// state) per console org so the /keys and /projects write flows never
+		// race the shared tenant fixtures.
+		for k, proj := range []ProjectResult{org.Project, org.EmptyProject} {
+			if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at)
+				VALUES ($1, $2, $3, 'active', $4, $4, NULL) ON CONFLICT (id) DO NOTHING`,
+				proj.ID, org.ID, proj.Name, now.Add(time.Duration(i*2+k)*time.Second)); err != nil {
+				return err
+			}
+			if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
+				VALUES ($1, $2, 600, 200000, 50, 10000000) ON CONFLICT (project_id) DO NOTHING`, org.ID, proj.ID); err != nil {
+				return err
+			}
+		}
 		proj := org.Project
-		if err := exec(`INSERT INTO projects (id, org_id, name, status, created_at, updated_at, archived_at)
-			VALUES ($1, $2, $3, 'active', $4, $4, NULL) ON CONFLICT (id) DO NOTHING`,
-			proj.ID, org.ID, proj.Name, now.Add(time.Duration(i)*time.Second)); err != nil {
+		// Fresh org: no projects, no calls, no invitations (console empty states).
+		if err := exec(`INSERT INTO organizations (id, name, status) VALUES ($1, $2, 'active')
+			ON CONFLICT (id) DO NOTHING`, org.FreshOrgID, org.FreshOrgName); err != nil {
 			return err
 		}
-		if err := exec(`INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
-			VALUES ($1, $2, 600, 200000, 50, 10000000) ON CONFLICT (project_id) DO NOTHING`, org.ID, proj.ID); err != nil {
+		if err := exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, 'owner', 'active')
+			ON CONFLICT (mem_id) DO NOTHING`,
+			fmt.Sprintf("mem_e2e_%s_fresh_%d", res.Suffix, i), org.FreshOwner.ID, org.FreshOrgID); err != nil {
 			return err
 		}
 		if err := exec(`INSERT INTO api_keys (key_id, org_id, project_id, name, key_hash, last4, status, created_by, created_at)

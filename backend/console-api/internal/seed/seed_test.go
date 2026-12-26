@@ -201,10 +201,10 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	}
 	var users int
 	// owner, viewer, reset, switcher + TokenSlots existing-account invitees +
-	// TokenSlots ops target users + 2*TokenSlots console-org users (owner +
-	// member per slot).
-	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+4*seed.TokenSlots {
-		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+4*seed.TokenSlots)
+	// TokenSlots ops target users + 3*TokenSlots console users (owner, member
+	// and fresh-org owner per slot).
+	if err := db.QueryRow(`SELECT count(*) FROM users WHERE email LIKE $1 OR email LIKE $2`, "%-"+suffix+"-%@example.com", "%-"+suffix+"@example.com").Scan(&users); err != nil || users != 4+5*seed.TokenSlots {
+		t.Fatalf("users after re-run = %d (%v), want %d", users, err, 4+5*seed.TokenSlots)
 	}
 
 	// Console business-page fixtures: extra key states, recent call records
@@ -265,6 +265,13 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	var consoleKeyProject string
 	if err := db.QueryRow(`SELECT project_id FROM api_keys WHERE key_id = $1`, res.ConsoleOrgs[0].APIKey.ID).Scan(&consoleKeyProject); err != nil || consoleKeyProject != res.ConsoleOrgs[0].Project.ID {
 		t.Fatalf("console key project = %q (%v)", consoleKeyProject, err)
+	}
+	var emptyProjectKeys, freshProjects int
+	if err := db.QueryRow(`SELECT count(*) FROM api_keys WHERE project_id = $1 AND deleted_at IS NULL`, res.ConsoleOrgs[0].EmptyProject.ID).Scan(&emptyProjectKeys); err != nil || emptyProjectKeys != 0 {
+		t.Fatalf("console empty project keys = %d (%v)", emptyProjectKeys, err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM projects WHERE org_id = $1 AND deleted_at IS NULL`, res.ConsoleOrgs[0].FreshOrgID).Scan(&freshProjects); err != nil || freshProjects != 0 {
+		t.Fatalf("fresh org projects = %d (%v)", freshProjects, err)
 	}
 	var recentAgg int
 	if err := db.QueryRow(`SELECT count(*) FROM usage_aggregates WHERE org_id = $1 AND bucket_start >= $2`, res.OrgID, time.Now().UTC().Add(-48*time.Hour)).Scan(&recentAgg); err != nil || recentAgg == 0 {
