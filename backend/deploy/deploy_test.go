@@ -1104,4 +1104,33 @@ func TestReleaseWorkflowInvariants(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repoRoot, "web", "Dockerfile")); err != nil {
 		t.Errorf("missing web/Dockerfile: %v", err)
 	}
+	// The build stage runs `COPY backend/ ./` then copies the service config
+	// from the build context: the source must be <service>/etc/<service>.yaml
+	// (the etc file lives under each service directory, not backend/etc/).
+	// The Helm chart runs the binaries with -f /app/etc/<service>.yaml.
+	const cfgCopy = "cp \"${SERVICE}/etc/${SERVICE}.yaml\" \"/out/etc/${SERVICE}.yaml\""
+	if !strings.Contains(string(df), cfgCopy) {
+		t.Errorf("backend/Dockerfile must copy the config from ${SERVICE}/etc/${SERVICE}.yaml to /out/etc/")
+	}
+	for _, svc := range []string{"gateway", "console-api", "usage", "ops-api"} {
+		cfg := filepath.Join(repoRoot, "backend", svc, "etc", svc+".yaml")
+		if _, err := os.Stat(cfg); err != nil {
+			t.Errorf("missing config for %s: %v", svc, err)
+		}
+	}
+	// The staging gate must tolerate workflow_run firing for one workflow
+	// before the other has completed (wait loop), and must not double-deploy:
+	// it only runs for the `web` workflow's completion.
+	if !strings.Contains(s, "github.event.workflow_run.name == 'web'") {
+		t.Error("release.yml staging job must trigger once per SHA (on the web workflow_run)")
+	}
+	if !strings.Contains(s, "deadline=") {
+		t.Error("release.yml CI gate must wait for both backend and web CI to complete")
+	}
+	// poorCode is a GitHub user, not an organization: the GHCR package check
+	// must use the user-scoped endpoint and the package name without the
+	// owner prefix.
+	if !strings.Contains(s, "/users/poorCode/packages/container/") || strings.Contains(s, "/orgs/poorcode/packages/") {
+		t.Error("release.yml GHCR check must use the user-scoped packages endpoint for poorCode")
+	}
 }

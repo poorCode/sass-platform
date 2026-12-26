@@ -52,7 +52,10 @@ jobs:
   # Build + push all 5 images from the commit that passed backend + web CI,
   # then auto-deploy staging (deployment.md §6.1).
   build-and-deploy-staging:
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    # Trigger only on the `web` workflow's completion: backend and web run on
+    # the same master push, and waiting for one of them (plus the gate below)
+    # avoids building/deploying staging twice for the same SHA.
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.name == 'web'
     runs-on: ubuntu-latest
     environment: staging
     outputs:
@@ -72,15 +75,33 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          for wf in backend web; do
-            conclusion="$(gh api "repos/${REPO}/actions/workflows/${wf}.yml/runs?head_sha=${SHA}&per_page=1" \
-              --jq '.workflow_runs[0].conclusion // "missing"')"
-            echo "${wf}: ${conclusion}"
-            if [ "${conclusion}" != "success" ]; then
-              echo "::error::${wf} CI has not succeeded for ${SHA}; refusing to release"
+          # workflow_run fires once per workflow; the other one may still be
+          # running (or not yet listed) when this job starts. Wait up to ~15
+          # minutes for both backend and web to complete for this SHA.
+          deadline=$(( $(date +%s) + 900 ))
+          while :; do
+            pending=0
+            for wf in backend web; do
+              conclusion="$(gh api "repos/${REPO}/actions/workflows/${wf}.yml/runs?head_sha=${SHA}&per_page=1" \
+                --jq '.workflow_runs[0].conclusion // "missing"' 2>/dev/null || echo missing)"
+              case "${conclusion}" in
+                success) ;;
+                failure|cancelled|timed_out|action_required|stale) echo "${wf}: ${conclusion}"; exit 1 ;;
+                *) # in_progress / queued / missing
+                  pending=1 ;;
+              esac
+            done
+            [ "${pending}" = "0" ] && break
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::backend/web CI did not both succeed for ${SHA} within 15m; refusing to release"
+              for wf in backend web; do
+                echo "${wf}: $(gh api "repos/${REPO}/actions/workflows/${wf}.yml/runs?head_sha=${SHA}&per_page=1" --jq '.workflow_runs[0].conclusion // "missing"' 2>/dev/null || echo missing)"
+              done
               exit 1
             fi
+            sleep 20
           done
+          echo "backend and web CI: success for ${SHA}"
 
       - name: Resolve release SHA
         id: resolve
@@ -288,17 +309,20 @@ jobs:
           set -euo pipefail
           # ghcr.io packages owned by the repository can be inspected with the
           # workflow token via the GitHub API (container registry manifest).
+          # GHCR package names exclude the owner namespace: ghcr.io/poorcode/
+          # sass-platform/gateway lives in the user-owned package
+          # "sass-platform/gateway" (poorCode is a GitHub user, not an org).
           for svc in ${SERVICES}; do
-            pkg="poorcode/sass-platform/${svc}"
+            pkg="sass-platform/${svc}"
             encoded="$(printf '%s' "${pkg}" | sed 's|/|%2F|g')"
             version="${pkg}:${SHORT_SHA}"
-            gh api "/orgs/poorcode/packages/container/${encoded}/versions" --paginate \
+            gh api "/users/poorCode/packages/container/${encoded}/versions" --paginate \
               --jq ".[] | select(.metadata.container.tags | index(\"${SHORT_SHA}\")) | .name" \
               | grep -q . || {
-                echo "::error::image ghcr.io/${pkg}:${SHORT_SHA} was not found; build it on master first (prod promotes the same SHA, no rebuild)"
+                echo "::error::image ghcr.io/poorcode/${pkg}:${SHORT_SHA} was not found; build it on master first (prod promotes the same SHA, no rebuild)"
                 exit 1
               }
-            echo "found ghcr.io/${version}"
+            echo "found ghcr.io/poorcode/${version}"
           done
 
       - name: Deploy (helm upgrade --install, SOPS-decrypted secrets)
