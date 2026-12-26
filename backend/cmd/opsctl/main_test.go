@@ -469,3 +469,30 @@ func TestRun_ListWithLastLoginAndPasswordEdgeCases(t *testing.T) {
 		t.Fatalf("create broken stdin exit=%d stderr=%q", code, errOut.String())
 	}
 }
+
+// Review A14: the canary commands read the Redis password from REDIS_PASSWORD
+// (password-protected Redis in staging/prod), never from argv.
+func TestCanaryRedisConf_ReadsPasswordFromEnv(t *testing.T) {
+	t.Setenv("REDIS_PASSWORD", "s3cr3t-redis-pass")
+	conf := canaryRedisConf("redis.internal:6379")
+	if conf.Host != "redis.internal:6379" || conf.Type != "node" || conf.Pass != "s3cr3t-redis-pass" {
+		t.Fatalf("canaryRedisConf = %+v, want host/type/pass from env", conf)
+	}
+	t.Setenv("REDIS_PASSWORD", "")
+	conf = canaryRedisConf("127.0.0.1:16379")
+	if conf.Pass != "" {
+		t.Fatalf("Pass = %q, want empty when REDIS_PASSWORD is unset", conf.Pass)
+	}
+	// The password must never be accepted as a command-line flag.
+	_, dsn := dbtest.TempDB(t)
+	for _, args := range [][]string{
+		{"canary", "list", "-redis-password", "x"},
+		{"canary", "list", "--redis-password=x"},
+	} {
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), args, dsn, dbtest.RedisAddr(), strings.NewReader(""), &out, &errOut)
+		if code == 0 {
+			t.Errorf("args %v accepted a password flag", args)
+		}
+	}
+}

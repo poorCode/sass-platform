@@ -106,7 +106,10 @@ go run ./cmd/opsctl canary remove prj_...
 ```
 
 `-dsn` overrides `DATABASE_URL`/`TEST_DATABASE_URL`; `-redis` overrides
-`REDIS_ADDR`/`TEST_REDIS_ADDR` for the `canary` commands. Account actions
+`REDIS_ADDR`/`TEST_REDIS_ADDR` for the `canary` commands. The Redis password
+(for password-protected Redis in staging/prod) is read from the
+`REDIS_PASSWORD` env var only — it is never accepted as a command-line flag:
+`REDIS_PASSWORD=... opsctl canary list -redis "$REDIS_ADDR"`. Account actions
 write `ops_audit_events` (`actor=system`, action `ops_admin.*`, masked email +
 status only, no IP/UA).
 

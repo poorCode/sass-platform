@@ -61,9 +61,10 @@ helm history sass-platform -n <ns>
 kubectl -n <ns> get deploy gateway gateway-canary console-api ops-api usage -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[0].image}{"\n"}{end}'
 
 # 2) 清空灰度：从 Redis Set canary:projects 移除该 Project（或整集清空）
-opsctl canary list -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
-opsctl canary remove <project_id> -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
-# 兜底（opsctl 不可达时）：redis-cli -h "$REDIS_ADDR" DEL canary:projects
+#    密码从 REDIS_PASSWORD 环境变量读取（不接受命令行参数）
+REDIS_PASSWORD="$REDIS_PASSWORD" opsctl canary list -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
+REDIS_PASSWORD="$REDIS_PASSWORD" opsctl canary remove <project_id> -dsn "$DATABASE_URL" -redis "$REDIS_ADDR"
+# 兜底（opsctl 不可达时）：REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli -h "$REDIS_ADDR" DEL canary:projects
 
 # 3) 回退 gateway-canary（灰度镜像异常时）
 kubectl -n <ns> rollout undo deploy/gateway-canary

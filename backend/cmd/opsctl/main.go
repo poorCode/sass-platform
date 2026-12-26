@@ -13,7 +13,8 @@
 //	opsctl canary list                       list the canary projects
 //
 // It connects directly to PostgreSQL (DATABASE_URL / TEST_DATABASE_URL or
-// -dsn) and reuses the shared Argon2id/password policy packages. Account
+// -dsn) and to Redis with the shared REDIS_ADDR / REDIS_PASSWORD env (the
+// password is never accepted as a command-line argument). Account
 // actions write ops_audit_events (actor=system, action=ops_admin.*,
 // target_type=ops_user, masked email + status only, no ip/user_agent) in the
 // same transaction as the change. It does NOT run migrations, seed the
@@ -419,6 +420,14 @@ func adminResetPassword(ctx context.Context, svc *adminService, ref string, stdi
 	return 0
 }
 
+// canaryRedisConf builds the go-zero Redis config for the canary commands.
+// The password comes from the REDIS_PASSWORD env only (never from argv, so it
+// cannot leak via process listings or shell history); unset/empty works with
+// Redis instances that have no auth.
+func canaryRedisConf(addr string) redis.RedisConf {
+	return redis.RedisConf{Host: addr, Pass: os.Getenv("REDIS_PASSWORD"), Type: "node"}
+}
+
 // ---------------------------------------------------------------------------
 // canary subcommands (Redis Set canary:projects)
 // ---------------------------------------------------------------------------
@@ -434,7 +443,7 @@ func runCanary(ctx context.Context, args []string, redisAddr string, stdout, std
 		fmt.Fprintln(stderr, "opsctl canary: REDIS_ADDR is not set (pass -redis or set REDIS_ADDR / TEST_REDIS_ADDR)")
 		return 1
 	}
-	rds := redis.MustNewRedis(redis.RedisConf{Host: redisAddr, Type: "node"})
+	rds := redis.MustNewRedis(canaryRedisConf(redisAddr))
 	switch sub {
 	case "list":
 		if len(rest) != 0 {
