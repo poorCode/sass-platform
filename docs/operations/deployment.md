@@ -174,6 +174,9 @@
 - [ ] HPA/PDB/NetworkPolicy 生效；`gateway-canary` 灰度演练（加入一个 Project → 15–30 分钟观察 → 清空）。
 - [ ] 回滚演练：`helm rollback` 或重跑上一 SHA 的 deploy 成功。
 
+> 状态归档（仓库可验证 `[x]` 证据 vs 待人工 `[ ]` 项）见 `docs/operations/deployment-checklist-archive.md`（IMP-19）；
+> 负载与演练记录模板见 `docs/operations/launch-drill-report.md`。
+
 ## 10. 与其它文档的同步
 
 - `docs/architecture/data-plane-gateway.md` §13 悬挂点：部署票项标记已由本文件关闭；§8 部署单元四个 + 入口引用本文件；§9 灰度载体引用 §6.2。
