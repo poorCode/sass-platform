@@ -1,0 +1,191 @@
+/**
+ * JSON shapes of the `/console/api` responses consumed by the W2 console
+ * pages (docs/api/console-api.md §2, backend/console-api/console-api.api).
+ */
+import type { UsageBucket, UsageResp } from "./consoleModel";
+
+export type { UsageBucket, UsageResp };
+
+export type ProjectItem = {
+  id: string;
+  name: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+  archived_at: string | null;
+};
+
+export type ProjectListResp = {
+  items: ProjectItem[];
+  next_cursor: string | null;
+};
+
+export type APIKeyItem = {
+  id: string;
+  name: string;
+  last4: string;
+  status: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_by: string;
+  created_at: string;
+};
+
+export type APIKeyListResp = {
+  items: APIKeyItem[];
+  next_cursor: string | null;
+};
+
+export type APIKeySecretResp = {
+  key: APIKeyItem;
+  secret: string;
+};
+
+export type MemberItem = {
+  id: string;
+  user_id: string;
+  email: string;
+  role: string;
+  status: string;
+  joined_at: string;
+  last_login_at?: string | null;
+};
+
+export type MemberListResp = {
+  items: MemberItem[];
+  next_cursor: string | null;
+};
+
+export type InvitationItem = {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  expires_at: string;
+  invited_by: string;
+  created_at: string;
+};
+
+export type InvitationListResp = {
+  items: InvitationItem[];
+  next_cursor: string | null;
+};
+
+export type InvitationCreatedResp = {
+  invitation: InvitationItem;
+  invite_link: string;
+  token: string;
+};
+
+export type OrgItem = {
+  id: string;
+  name: string;
+  status: string;
+  created_at: string;
+};
+
+export type UsageSummarySeriesPoint = {
+  bucket_start: string;
+  requests: number;
+  total_tokens: number;
+  error_rate: number;
+};
+
+export type UsageSummaryResp = {
+  requests: number;
+  total_tokens: number;
+  error_rate: number;
+  avg_latency_ms: number;
+  series: UsageSummarySeriesPoint[];
+};
+
+export type ExportJobResp = {
+  id: string;
+  status: string;
+  download_url: string | null;
+  row_count: number | null;
+  error: string | null;
+  created_at: string;
+  completed_at: string | null;
+};
+
+export type CallRecordItem = {
+  request_id: string;
+  project_id: string;
+  api_key_id: string;
+  endpoint: string;
+  stream: boolean;
+  model: string | null;
+  http_status: number;
+  error_code: string | null;
+  error_message: string | null;
+  latency_ms: number;
+  ttft_ms: number | null;
+  metered: boolean;
+  usage_note: string | null;
+  token_snapshot: Record<string, unknown> | null;
+  upstream_error: Record<string, unknown> | null;
+  recorded_at: string;
+};
+
+export type CallRecordListResp = {
+  items: CallRecordItem[];
+  next_cursor: string | null;
+};
+
+export type UsageEventLocator = {
+  request_id: string;
+  found: boolean;
+  status: string;
+};
+
+export type CallRecordDetailResp = {
+  record: CallRecordItem;
+  usage_event_found: boolean;
+  usage_event: UsageEventLocator;
+};
+
+export type ModelPriceItem = {
+  input_price: number;
+  output_price: number;
+  cache_read_price: number | null;
+  effective_from: string;
+  effective_to: string | null;
+};
+
+export type ModelItem = {
+  id: string;
+  model_name: string;
+  provider: string;
+  modalities: string[];
+  context_window: number;
+  max_output_tokens: number;
+  status: string;
+  deprecated_at: string | null;
+  price: ModelPriceItem;
+  billing_unit: string;
+  created: number;
+};
+
+export type ModelListResp = {
+  items: ModelItem[];
+  next_cursor: string | null;
+};
+
+export type AuditEventItem = {
+  event_id: string;
+  actor: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  ip: string;
+  user_agent: string;
+  created_at: string;
+};
+
+export type AuditEventListResp = {
+  items: AuditEventItem[];
+  next_cursor: string | null;
+};

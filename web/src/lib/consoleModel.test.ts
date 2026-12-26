@@ -206,9 +206,9 @@ describe("usage range and query builders", () => {
 
 describe("usage aggregation helpers", () => {
   const buckets = [
-    { bucket_start: "2026-06-14T00:00:00Z", dimension_value: "gpt-x", model_id: "mdl_a", requests: 10, input_tokens: 1000, output_tokens: 500, cache_read_tokens: 200, total_tokens: 1700, interrupted_requests: 0, estimated_events: 0 },
-    { bucket_start: "2026-06-14T00:00:00Z", dimension_value: "claude-x", model_id: "mdl_b", requests: 4, input_tokens: 900, output_tokens: 300, cache_read_tokens: 0, total_tokens: 1200, interrupted_requests: 0, estimated_events: 0 },
-    { bucket_start: "2026-06-15T00:00:00Z", dimension_value: "gpt-x", model_id: "mdl_a", requests: 6, input_tokens: 600, output_tokens: 200, cache_read_tokens: 0, total_tokens: 800, interrupted_requests: 1, estimated_events: 1 },
+    { bucket_start: "2026-06-14T00:00:00Z", dimension_value: "gpt-x", model_id: "mdl_a", project_id: "prj_1", api_key_id: "key_1", requests: 10, input_tokens: 1000, output_tokens: 500, cache_read_tokens: 200, total_tokens: 1700, interrupted_requests: 0, estimated_events: 0 },
+    { bucket_start: "2026-06-14T00:00:00Z", dimension_value: "claude-x", model_id: "mdl_b", project_id: "prj_1", api_key_id: "key_1", requests: 4, input_tokens: 900, output_tokens: 300, cache_read_tokens: 0, total_tokens: 1200, interrupted_requests: 0, estimated_events: 0 },
+    { bucket_start: "2026-06-15T00:00:00Z", dimension_value: "gpt-x", model_id: "mdl_a", project_id: "prj_1", api_key_id: "key_1", requests: 6, input_tokens: 600, output_tokens: 200, cache_read_tokens: 0, total_tokens: 800, interrupted_requests: 1, estimated_events: 1 },
   ];
 
   it("sums totals across buckets", () => {
