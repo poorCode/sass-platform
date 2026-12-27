@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalkeys"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/types"
 )
 
@@ -39,4 +40,24 @@ func keyResp(view *personalkeys.View) *types.PersonalAPIKeyResp {
 
 func keySecretResp(out *personalkeys.CreateOutput) *types.PersonalAPIKeySecretResp {
 	return &types.PersonalAPIKeySecretResp{Key: keyItemFromView(&out.Key), Secret: out.Secret}
+}
+
+func quotaResp(v *personalquota.View) *types.PersonalQuotaResp {
+	return &types.PersonalQuotaResp{
+		MonthlyPTMicro:        v.MonthlyPTMicro,
+		UsedPTMicro:           v.UsedPTMicro,
+		RemainingPTMicro:      v.RemainingPTMicro,
+		Source:                v.Source,
+		DefaultMonthlyPTMicro: v.DefaultMonthlyPTMicro,
+		PeriodStart:           v.PeriodStart.UTC().Format(time.RFC3339),
+		PeriodEnd:             v.PeriodEnd.UTC().Format(time.RFC3339),
+		ResetAt:               v.PeriodEnd.UTC().Format(time.RFC3339),
+		Exhausted:             v.Exhausted,
+		Month: types.PersonalQuotaPeriodKPI{
+			Requests:      v.Month.Requests,
+			TotalTokens:   v.Month.TotalTokens,
+			PTMicro:       v.Month.PTMicro,
+			CoveredModels: v.Month.CoveredModels,
+		},
+	}
 }

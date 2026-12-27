@@ -221,6 +221,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Handler: org.RemoveMemberHandler(serverCtx),
 				},
 				{
+					Method:  http.MethodPatch,
+					Path:    "/members/:id/personal-quota",
+					Handler: org.PatchMemberPersonalQuotaHandler(serverCtx),
+				},
+				{
 					Method:  http.MethodPost,
 					Path:    "/members/leave",
 					Handler: org.LeaveOrgHandler(serverCtx),
@@ -258,6 +263,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Method:  http.MethodPost,
 					Path:    "/personal/api-key/rotate",
 					Handler: personal.RotatePersonalAPIKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/personal/quota",
+					Handler: personal.GetPersonalQuotaHandler(serverCtx),
 				},
 			}...,
 		),

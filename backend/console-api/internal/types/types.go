@@ -260,13 +260,14 @@ type MemberIDReq struct {
 }
 
 type MemberItem struct {
-	ID          string  `json:"id"`
-	UserID      string  `json:"user_id"`
-	Email       string  `json:"email"`
-	Role        string  `json:"role"`
-	Status      string  `json:"status"`
-	JoinedAt    string  `json:"joined_at"`
-	LastLoginAt *string `json:"last_login_at,omitempty"`
+	ID            string             `json:"id"`
+	UserID        string             `json:"user_id"`
+	Email         string             `json:"email"`
+	Role          string             `json:"role"`
+	Status        string             `json:"status"`
+	JoinedAt      string             `json:"joined_at"`
+	LastLoginAt   *string            `json:"last_login_at,omitempty"`
+	PersonalQuota *PersonalQuotaItem `json:"personal_quota,omitempty"`
 }
 
 type MemberListResp struct {
@@ -345,6 +346,11 @@ type PatchKeyReq struct {
 	Name string `json:"name" validate:"required"`
 }
 
+type PatchMemberPersonalQuotaReq struct {
+	ID             string `path:"id"`
+	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+}
+
 type PatchMemberReq struct {
 	ID       string `path:"id"`
 	Role     string `json:"role" validate:"required"`
@@ -380,6 +386,32 @@ type PersonalAPIKeyResp struct {
 type PersonalAPIKeySecretResp struct {
 	Key    PersonalAPIKeyItem `json:"key"`
 	Secret string             `json:"secret"`
+}
+
+type PersonalQuotaItem struct {
+	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+	UsedPTMicro    int64  `json:"used_pt_micro"`
+	Source         string `json:"source"`
+}
+
+type PersonalQuotaPeriodKPI struct {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
+type PersonalQuotaResp struct {
+	MonthlyPTMicro        int64                  `json:"monthly_pt_micro"`
+	UsedPTMicro           int64                  `json:"used_pt_micro"`
+	RemainingPTMicro      int64                  `json:"remaining_pt_micro"`
+	Source                string                 `json:"source"`
+	DefaultMonthlyPTMicro int64                  `json:"default_monthly_pt_micro"`
+	PeriodStart           string                 `json:"period_start"`
+	PeriodEnd             string                 `json:"period_end"`
+	ResetAt               string                 `json:"reset_at"`
+	Exhausted             bool                   `json:"exhausted"`
+	Month                 PersonalQuotaPeriodKPI `json:"month"`
 }
 
 type ProjectIDReq struct {

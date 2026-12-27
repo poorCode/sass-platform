@@ -1,10 +1,10 @@
 # console-api
 
 Control-plane API service (`/console/api`), generated with goctl `--style go_zero`.
-The full contract lives in `console-api.api` (50 endpoints across auth/session,
-org/members/invitations, projects, API keys, personal API key, quota, usage,
-call records, model catalog and audit); handlers, logic and types are generated
-from it.
+The full contract lives in `console-api.api` (52 endpoints across auth/session,
+org/members/invitations, projects, API keys, personal API key, personal quota,
+quota, usage, call records, model catalog and audit); handlers, logic and types
+are generated from it.
 Endpoint reference: `API.md`.
 
 IMP-04 defines the contract and generated skeletons. IMP-05 implements the
@@ -24,7 +24,14 @@ wired on create project / create key / rotate key / create invitation; created
 resources return 201). IMP-08 implements quota, usage + CSV exports, call
 records, model catalog, audit events and client-errors (`internal/quota`,
 `internal/usage`, `internal/callrecords`, `internal/catalog`,
-`internal/audit`, `internal/clienterrors`, `internal/timeparams`). Personal
+`internal/audit`, `internal/clienterrors`, `internal/timeparams`). PQ-05
+adds Personal Quota reads/settings (`GET /personal/quota`,
+`PATCH /members/:id/personal-quota`, `GET /members` `personal_quota`) in
+`internal/personalquota`, `internal/org/personal_quota.go`,
+`internal/handler/personal`, `internal/handler/org` and the shared config-cache
+helpers in `internal/ratelimit/personal_quota.go`; the platform default
+personal quota is configurable via `PersonalQuota.DefaultMonthlyPTMicro`
+(default 200 pt = `200000000` micro-pt, code fallback 200 pt). Personal
 quota PQ-02 implements the Personal API Key endpoints
 (`GET/POST /personal/api-key`, `POST /personal/api-key/rotate`) in
 `internal/personalkeys`, `internal/handler/personal` and

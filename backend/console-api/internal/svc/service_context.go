@@ -16,6 +16,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/middleware"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalkeys"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
@@ -30,19 +31,20 @@ import (
 type ServiceContext struct {
 	Config config.Config
 
-	DB           *sql.DB
-	RDS          *redis.Redis
-	Auth         *auth.Service
-	Org          *org.Service
-	Projects     *projects.Service
-	Keys         *keys.Service
-	PersonalKeys *personalkeys.Service
-	Quota        *quota.Service
-	Catalog      *catalog.Service
-	Audit        *audit.Service
-	CallRecords  *callrecords.Service
-	Usage        *usage.Service
-	ClientErrors *clienterrors.Service
+	DB            *sql.DB
+	RDS           *redis.Redis
+	Auth          *auth.Service
+	Org           *org.Service
+	Projects      *projects.Service
+	Keys          *keys.Service
+	PersonalKeys  *personalkeys.Service
+	PersonalQuota *personalquota.Service
+	Quota         *quota.Service
+	Catalog       *catalog.Service
+	Audit         *audit.Service
+	CallRecords   *callrecords.Service
+	Usage         *usage.Service
+	ClientErrors  *clienterrors.Service
 
 	// Metrics is the process-wide Prometheus business metrics registry
 	// (observability.md §3.4).
@@ -74,10 +76,15 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	})
 	clientErrorsSvc := clienterrors.NewService(rds)
 	clientErrorsSvc.OnAccepted = reg.ClientError
-	orgSvc := org.NewService(db, rds, clock.System{}, org.Config{SiteOrigin: c.Auth.SiteOrigin})
+	personalQuotaDefault := config.EffectivePersonalQuotaMicro(c.PersonalQuota)
+	orgSvc := org.NewService(db, rds, clock.System{}, org.Config{
+		SiteOrigin:                c.Auth.SiteOrigin,
+		DefaultPersonalQuotaMicro: personalQuotaDefault,
+	})
 	projectsSvc := projects.NewService(db, rds, clock.System{})
 	keysSvc := keys.NewService(db, rds, clock.System{})
 	personalKeysSvc := personalkeys.NewService(db, rds, clock.System{})
+	personalQuotaSvc := personalquota.NewService(db, clock.System{}, personalquota.Config{DefaultMonthlyPTMicro: personalQuotaDefault})
 	quotaSvc := quota.NewService(db, clock.System{})
 	catalogSvc := catalog.NewService(db, clock.System{})
 	auditSvc := audit.NewService(db)
@@ -88,21 +95,22 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	// the next export request).
 	usageSvc.Start()
 	ctx := &ServiceContext{
-		Config:       c,
-		DB:           db,
-		RDS:          rds,
-		Auth:         authSvc,
-		Org:          orgSvc,
-		Projects:     projectsSvc,
-		Keys:         keysSvc,
-		PersonalKeys: personalKeysSvc,
-		Quota:        quotaSvc,
-		Catalog:      catalogSvc,
-		Audit:        auditSvc,
-		CallRecords:  callRecordsSvc,
-		Usage:        usageSvc,
-		ClientErrors: clientErrorsSvc,
-		Metrics:      reg,
+		Config:        c,
+		DB:            db,
+		RDS:           rds,
+		Auth:          authSvc,
+		Org:           orgSvc,
+		Projects:      projectsSvc,
+		Keys:          keysSvc,
+		PersonalKeys:  personalKeysSvc,
+		PersonalQuota: personalQuotaSvc,
+		Quota:         quotaSvc,
+		Catalog:       catalogSvc,
+		Audit:         auditSvc,
+		CallRecords:   callRecordsSvc,
+		Usage:         usageSvc,
+		ClientErrors:  clientErrorsSvc,
+		Metrics:       reg,
 	}
 	ctx.AuthMiddleware = middleware.NewAuthMiddleware(authSvc).Handle
 	ctx.CSRFMiddleware = httpmw.CSRFConfig{SiteOrigin: c.Auth.SiteOrigin}.Handler

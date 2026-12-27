@@ -6,6 +6,7 @@ package config
 import (
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
 )
@@ -22,6 +23,34 @@ type Config struct {
 	// Auth configures the console session and CSRF behaviour
 	// (docs/architecture/console-identity.md §3-§5).
 	Auth AuthConf
+
+	// PersonalQuota configures the platform default personal quota
+	// (ADR-0023, docs/data/quota-and-rate-limit.md §1).
+	PersonalQuota PersonalQuotaConf
+}
+
+// DefaultMonthlyPTMicroDefault is the platform default personal quota: 200 pt
+// (= 200_000_000 micro-pt; 1 pt = 1_000_000 micro-pt). A member without a
+// personal_quotas row inherits this value; an explicit 0 row forbids calls.
+const DefaultMonthlyPTMicroDefault = ratelimit.DefaultPersonalQuotaMicro
+
+// PersonalQuotaConf configures the platform default personal quota
+// (gateway and console-api each carry their own copy, both defaulting to
+// 200 pt when omitted).
+type PersonalQuotaConf struct {
+	// DefaultMonthlyPTMicro is the default monthly personal quota in
+	// micro-pt; defaults to 200 pt (200_000_000) when omitted.
+	DefaultMonthlyPTMicro int64 `json:",default=200000000"`
+}
+
+// EffectivePersonalQuotaMicro returns the configured default personal quota
+// in micro-pt, falling back to 200 pt when the config is omitted or
+// non-positive.
+func EffectivePersonalQuotaMicro(cfg PersonalQuotaConf) int64 {
+	if cfg.DefaultMonthlyPTMicro <= 0 {
+		return DefaultMonthlyPTMicroDefault
+	}
+	return cfg.DefaultMonthlyPTMicro
 }
 
 // AuthConf is the console auth configuration.

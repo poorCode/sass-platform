@@ -58,9 +58,12 @@ var (
 	invitationKeys  = []string{"email", "role", "status", "expires_at"}
 	projectKeys     = []string{"name", "status"}
 	quotaKeys       = []string{"rpm", "tpm", "concurrency", "monthly_token_quota"}
-	orgKeys         = []string{"name", "status"}
-	userKeys        = []string{"status"}
-	modelKeys       = []string{
+	// personalQuotaKeys: before/after only the effective quota (micro-pt) and
+	// its source (default | set) — never other members' data (audit-and-privacy §1.3).
+	personalQuotaKeys = []string{"monthly_pt_micro", "source"}
+	orgKeys           = []string{"name", "status"}
+	userKeys          = []string{"status"}
+	modelKeys         = []string{
 		"model_name", "provider", "router_model_id", "modalities",
 		"context_window", "max_output_tokens", "status", "deprecated_at",
 		"pt_multiplier_micro",
@@ -101,7 +104,8 @@ var allowedKeys = map[string][]string{
 	"project.unarchived": projectKeys,
 	"project.deleted":    projectKeys,
 
-	"quota.updated": quotaKeys,
+	"quota.updated":         quotaKeys,
+	"personal_quota.update": personalQuotaKeys,
 
 	"org.created":   orgKeys,
 	"org.renamed":   orgKeys,

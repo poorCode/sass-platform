@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
@@ -15,16 +16,17 @@ import (
 )
 
 // Member is one membership row joined with its user (GET /members,
-// PATCH /members/:id). LastLoginAt is only populated for Owner/Admin callers
-// (docs/operations/audit-and-privacy.md §2).
+// PATCH /members/:id). LastLoginAt and PersonalQuota are only populated for
+// Owner/Admin callers (docs/operations/audit-and-privacy.md §2; ADR-0023).
 type Member struct {
-	ID          string
-	UserID      string
-	Email       string
-	Role        string
-	Status      string
-	JoinedAt    time.Time
-	LastLoginAt *time.Time
+	ID            string
+	UserID        string
+	Email         string
+	Role          string
+	Status        string
+	JoinedAt      time.Time
+	LastLoginAt   *time.Time
+	PersonalQuota *personalquota.MemberQuota
 }
 
 // ListMembersInput is the input of ListMembers.
@@ -114,6 +116,24 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("org: list members rows: %w", err)
+	}
+	if seeLastLogin && len(items) > 0 {
+		// Owner/Admin also see each member's effective personal quota and
+		// this month's used pt (batch: one query per table for the page).
+		userIDs := make([]string, len(items))
+		for i := range items {
+			userIDs[i] = items[i].UserID
+		}
+		quotas, qerr := personalquota.BatchMemberQuotas(ctx, s.db, scope, userIDs, s.personalQuota.DefaultMicro(), s.clk.Now())
+		if qerr != nil {
+			return nil, qerr
+		}
+		for i := range items {
+			if qv, ok := quotas[items[i].UserID]; ok {
+				v := qv
+				items[i].PersonalQuota = &v
+			}
+		}
 	}
 	var next *string
 	if len(items) > limit {
