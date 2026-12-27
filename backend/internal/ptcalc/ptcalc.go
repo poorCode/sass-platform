@@ -6,7 +6,10 @@
 // a usage event) and the gateway (personal quota reservation).
 package ptcalc
 
-import "math"
+import (
+	"math"
+	"math/bits"
+)
 
 // DefaultMultiplierMicro is the canonical pt multiplier of a model priced at
 // list price: 1.000000 in micro-units (1_000_000 = 1.0).
@@ -71,4 +74,96 @@ func DiscountPrices(in UnitPrices, multiplier int64) UnitPrices {
 		CacheWrite: DiscountPtr(in.CacheWrite, multiplier),
 		Reasoning:  DiscountPtr(in.Reasoning, multiplier),
 	}
+}
+
+// UsagePrices is the subset of a ModelPrice version needed to cost a
+// UsageEvent (per 1M tokens, integer micro-units; docs/data/metering-model.md
+// §6). CacheRead is nil when the price version does not configure it.
+type UsagePrices struct {
+	Input     int64
+	Output    int64
+	CacheRead *int64
+}
+
+// ListCostMicro returns the USD list cost of one usage event in integer
+// micro-units:
+//
+//	component(input_tokens, input_price)
+//	+ component(output_tokens, output_price)
+//	+ component(cache_read_tokens, cache_read_price)   (0 when nil)
+//
+// Each component is tokens × price / 1_000_000 rounded half up (integer
+// arithmetic, saturating at math.MaxInt64 on overflow). It is the single
+// rounding rule used by the usage_events cost helper and the usage_costs pt
+// ledger (T-PQ-10).
+func ListCostMicro(p UsagePrices, inputTokens, outputTokens, cacheReadTokens int64) int64 {
+	total := component(inputTokens, p.Input)
+	total = satAdd(total, component(outputTokens, p.Output))
+	if p.CacheRead != nil {
+		total = satAdd(total, component(cacheReadTokens, *p.CacheRead))
+	}
+	return total
+}
+
+// EventPT returns the list cost (USD micro-units) and the pt cost (pt
+// micro-units) of one usage event:
+//
+//	list_cost_micro = ListCostMicro(prices, tokens...)
+//	pt_micro        = Discount(list_cost_micro, multiplier)
+//
+// A zero multiplier (不扣预算模型) yields 0 pt while the list cost is still
+// reported. Both values saturate at math.MaxInt64 instead of wrapping.
+func EventPT(p UsagePrices, inputTokens, outputTokens, cacheReadTokens, multiplier int64) (listMicro, ptMicro int64) {
+	listMicro = ListCostMicro(p, inputTokens, outputTokens, cacheReadTokens)
+	ptMicro = Discount(listMicro, multiplier)
+	return listMicro, ptMicro
+}
+
+// component computes tokens/1e6 × price, rounded half up, with saturation at
+// math.MaxInt64 (no int64 wraparound for huge token counts or prices).
+func component(tokens, price int64) int64 {
+	if tokens <= 0 || price <= 0 {
+		return 0
+	}
+	millions := tokens / 1_000_000
+	rem := tokens % 1_000_000
+	total := satMul(millions, price)
+	if rem == 0 {
+		return total
+	}
+	// rem < 1e6; rem*price may still overflow int64 for huge prices, so
+	// compute the 128-bit product and divide by 1e6 with half-up rounding.
+	hi, lo := bits.Mul64(uint64(rem), uint64(price))
+	quot, r := bits.Div64(hi, lo, uint64(microUnit))
+	// bits.Div64 panics when hi >= microUnit, which cannot happen here because
+	// rem < 1e6 and price <= MaxInt64 => rem*price < 1e6 * 2^63 => hi < 2^63.
+	if r >= uint64(microUnit/2) {
+		if quot == math.MaxUint64 {
+			return math.MaxInt64
+		}
+		quot++
+	}
+	if quot > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return satAdd(total, int64(quot))
+}
+
+// satMul multiplies two non-negative int64 values, saturating at MaxInt64.
+func satMul(a, b int64) int64 {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt64/b {
+		return math.MaxInt64
+	}
+	return a * b
+}
+
+// satAdd adds two non-negative int64 values, saturating at MaxInt64.
+func satAdd(a, b int64) int64 {
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }

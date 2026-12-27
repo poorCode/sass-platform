@@ -162,7 +162,7 @@ func TestOBS_ConsumerSpansBreakdown(t *testing.T) {
 	suffix := strings.ToLower(ids.Real("u_span_"))
 	stream := "metering:test:" + suffix
 	at := time.Now().UTC()
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}

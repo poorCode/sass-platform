@@ -532,6 +532,7 @@ func (st *streamState) setMetering(status int, errCode *string, usage proxy.Usag
 		OrgID:           st.rec.OrgID,
 		ProjectID:       st.rec.ProjectID,
 		APIKeyID:        st.rec.APIKeyID,
+		UserID:          st.rec.UserID,
 		ModelID:         st.model.ID,
 		ModelName:       st.model.ModelName,
 		InputTokens:     int64(usage.PromptTokens),

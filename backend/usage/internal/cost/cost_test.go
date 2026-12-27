@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
 	"github.com/poorCode/sass-platform/backend/usage/internal/cost"
 )
 
@@ -112,6 +113,36 @@ func TestCompute_NilCacheReadPriceUsesZero(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// T-PQ-10: the query-time cost (cost.Compute) and the usage_costs pt ledger
+// snapshot (ptcalc.EventPT) share the same per-component half-up rounding rule
+// and agree for every combination of token counts and prices.
+func TestCompute_MatchesPTLedgerRoundingConsistency(t *testing.T) {
+	prices := []cost.Price{
+		{InputPrice: 333_333, OutputPrice: 777_777, CacheReadPrice: i64(123_457),
+			EffectiveFrom: ts("2026-01-01T00:00:00Z")},
+	}
+	p := ptcalc.UsagePrices{Input: 333_333, Output: 777_777, CacheRead: i64(123_457)}
+	for _, tok := range [][3]int64{
+		{1, 1, 1},
+		{3, 1, 0},
+		{1_000_000, 0, 0},
+		{1_234_567, 765_432, 999_999},
+		{1, 0, 1_000_000},
+	} {
+		want, ok := cost.Compute(prices, cost.Event{
+			InputTokens: tok[0], OutputTokens: tok[1], CacheReadTokens: tok[2],
+			EventTime: ts("2026-03-01T00:00:00Z"),
+		})
+		if !ok {
+			t.Fatal("price did not match")
+		}
+		list, _ := ptcalc.EventPT(p, tok[0], tok[1], tok[2], ptcalc.DefaultMultiplierMicro)
+		if list != want {
+			t.Errorf("tokens %v: list cost %d != cost.Compute %d", tok, list, want)
+		}
+	}
+}
 
 // T-MT-09 integration: prices loaded from model_prices (half-open intervals
 // maintained by the catalog) compute cost using event time; UsageEvent stores

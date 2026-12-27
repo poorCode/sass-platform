@@ -65,6 +65,7 @@
 
 - 每日任务：按 `usage_events` 重新汇总当月 `total_tokens`，与 Redis `quota:month:<project_id>:<yyyymm>` 比较并修正（以 UsageEvent 为准）；差异打点告警。
 - TPM 只做短窗口，无需持久化对账；每次请求结束的差值校正保证其与 UsageEvent 一致。
+- 个人额度对账（后续网关个人额度切片，T-PQ-05）：每日任务另按 `(org_id, user_id)` 汇总当月 `usage_costs.pt_micro`（pt 账本），与 Redis 个人额度计数比较并修正，差异打点告警；个人维度计数键与默认 200 pt 见 ADR-0023。
 
 ## 7. 配置与审计
 

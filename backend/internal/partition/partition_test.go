@@ -84,7 +84,7 @@ func TestEnsureMonth_RestrictedTablesKeepAppendOnlyGrantsAndTriggers(t *testing.
 	ctx := context.Background()
 
 	month := time.Date(2031, 7, 1, 0, 0, 0, 0, time.UTC)
-	for _, table := range []string{"audit_events", "ops_audit_events", "usage_events", "call_records"} {
+	for _, table := range []string{"audit_events", "ops_audit_events", "usage_events", "call_records", "usage_costs"} {
 		if _, err := partition.EnsureMonth(ctx, db, table, month); err != nil {
 			t.Fatalf("EnsureMonth(%s): %v", table, err)
 		}
@@ -102,12 +102,20 @@ func TestEnsureMonth_RestrictedTablesKeepAppendOnlyGrantsAndTriggers(t *testing.
 		VALUES ('aev_app', 'org_a', 'usr_1', 'org.renamed', 'org', 'org_a', '2031-07-05 00:00:00+00')`); err != nil {
 		t.Fatalf("sass_app insert into new partition: %v", err)
 	}
+	if _, err := tx.Exec(`INSERT INTO usage_costs
+		(request_id, event_time, org_id, project_id, api_key_id, model_id, model_name, list_cost_micro, multiplier_micro, pt_micro)
+		VALUES ('req_app', '2031-07-05 00:00:00+00', 'org_a', 'prj_a', 'key_a', 'mdl_a', 'gpt-x', 10, 1000000, 10)`); err != nil {
+		t.Fatalf("sass_app insert usage_costs partition: %v", err)
+	}
 	var n int
 	if err := tx.QueryRow(`SELECT count(*) FROM audit_events WHERE event_id = 'aev_app'`).Scan(&n); err != nil {
 		t.Fatalf("sass_app select: %v", err)
 	}
 	if n != 1 {
 		t.Fatalf("sass_app sees %d new rows, want 1", n)
+	}
+	if err := tx.QueryRow(`SELECT count(*) FROM usage_costs WHERE request_id = 'req_app'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("sass_app sees %d usage_costs rows (%v), want 1", n, err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit sass_app insert: %v", err)
@@ -128,9 +136,26 @@ func TestEnsureMonth_RestrictedTablesKeepAppendOnlyGrantsAndTriggers(t *testing.
 	}
 	_ = tx2.Rollback()
 
+	// usage_costs partition is also append-only for sass_app and the trigger
+	// was cloned onto the partition for the owner.
+	tx3, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx3.Exec(`SET LOCAL ROLE sass_app`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx3.Exec(`UPDATE usage_costs SET pt_micro = 99 WHERE request_id = 'req_app'`); !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+		t.Fatalf("sass_app UPDATE usage_costs partition: err = %v, want permission denied (42501)", err)
+	}
+	_ = tx3.Rollback()
+
 	// ... and the append-only trigger was cloned onto the partition for the owner.
 	if _, err := db.Exec(`UPDATE audit_events SET actor = 'usr_x' WHERE event_id = 'aev_app'`); !errors.As(err, &pgErr) || pgErr.Code != "P0001" || !strings.Contains(pgErr.Message, "append-only") {
 		t.Fatalf("owner UPDATE on new partition: err = %v, want P0001 append-only", err)
+	}
+	if _, err := db.Exec(`UPDATE usage_costs SET pt_micro = 99 WHERE request_id = 'req_app'`); !errors.As(err, &pgErr) || pgErr.Code != "P0001" || !strings.Contains(pgErr.Message, "append-only") {
+		t.Fatalf("owner UPDATE on usage_costs partition: err = %v, want P0001 append-only", err)
 	}
 }
 
@@ -144,7 +169,7 @@ func TestEnsureUpcoming_CreatesCurrentAndNextMonthForEveryPartitionedTable(t *te
 	if err != nil {
 		t.Fatalf("EnsureUpcoming: %v", err)
 	}
-	tables := []string{"usage_events", "call_records", "usage_aggregates", "audit_events", "ops_audit_events"}
+	tables := []string{"usage_events", "call_records", "usage_aggregates", "usage_costs", "audit_events", "ops_audit_events"}
 	want := len(tables) * 2
 	if len(created) != want {
 		t.Fatalf("EnsureUpcoming created %d partitions (%v), want %d", len(created), created, want)
@@ -180,7 +205,7 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 	oldMonth := addMonths(nowMonth, -30)
 	oldCallMonth := addMonths(nowMonth, -6)
 	// Retained: current month (provisioned by the migration) and next month.
-	for _, table := range []string{"usage_events", "usage_aggregates", "audit_events", "ops_audit_events"} {
+	for _, table := range []string{"usage_events", "usage_aggregates", "usage_costs", "audit_events", "ops_audit_events"} {
 		if _, err := partition.EnsureMonth(ctx, db, table, oldMonth); err != nil {
 			t.Fatalf("seed old %s: %v", table, err)
 		}
@@ -195,6 +220,12 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 		 input_tokens, output_tokens, cache_read_tokens, total_tokens, estimated, status, event_time)
 		VALUES ('req_old', 'org_x', 'prj_x', 'key_x', 'mdl_1', 'gpt-x', 1, 1, 0, 2, false, 'success', $1)`, oldTime); err != nil {
 		t.Fatalf("insert old usage_event: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO usage_costs
+		(request_id, event_time, org_id, project_id, api_key_id, model_id, model_name,
+		 list_cost_micro, multiplier_micro, pt_micro)
+		VALUES ('req_old', $1, 'org_x', 'prj_x', 'key_x', 'mdl_1', 'gpt-x', 1, 1000000, 1)`, oldTime); err != nil {
+		t.Fatalf("insert old usage_cost: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO audit_events (event_id, org_id, actor, action, target_type, target_id, created_at)
 		VALUES ('aev_old', 'org_a', 'usr_1', 'org.renamed', 'org', 'org_a', $1)`, oldTime); err != nil {
@@ -222,6 +253,7 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 	}{
 		"usage_events_" + oldMonth.Format("2006_01"):     {oldMonth, oldMonth.AddDate(0, 1, 0)},
 		"usage_aggregates_" + oldMonth.Format("2006_01"): {oldMonth, oldMonth.AddDate(0, 1, 0)},
+		"usage_costs_" + oldMonth.Format("2006_01"):      {oldMonth, oldMonth.AddDate(0, 1, 0)},
 		"audit_events_" + oldMonth.Format("2006_01"):     {oldMonth, oldMonth.AddDate(0, 1, 0)},
 		"ops_audit_events_" + oldMonth.Format("2006_01"): {oldMonth, oldMonth.AddDate(0, 1, 0)},
 		"call_records_" + oldCallMonth.Format("2006_01"): {oldCallMonth, oldCallMonth.AddDate(0, 1, 0)},
@@ -246,6 +278,7 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 	// The expired rows are gone with their partitions.
 	for _, q := range []string{
 		`SELECT count(*) FROM usage_events WHERE request_id = 'req_old'`,
+		`SELECT count(*) FROM usage_costs WHERE request_id = 'req_old'`,
 		`SELECT count(*) FROM audit_events WHERE event_id = 'aev_old'`,
 		`SELECT count(*) FROM ops_audit_events WHERE event_id = 'oae_old'`,
 		`SELECT count(*) FROM call_records WHERE request_id = 'req_call_old'`,
@@ -260,7 +293,7 @@ func TestDropExpired_DropsOnlyExpiredPartitionsAndRecordsRanges(t *testing.T) {
 	}
 
 	// Current-month partitions are retained.
-	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "audit_events", "ops_audit_events"} {
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs", "audit_events", "ops_audit_events"} {
 		if !hasPartition(t, db, table, table+"_"+nowMonth.Format("2006_01")) {
 			t.Errorf("current-month partition %s_%s was dropped", table, nowMonth.Format("2006_01"))
 		}
@@ -445,6 +478,14 @@ func TestDropExpiredTables_OnlyNamedTables(t *testing.T) {
 	if hasPartition(t, db, "usage_events", "usage_events_2022_03") || hasPartition(t, db, "call_records", "call_records_2022_03") ||
 		hasPartition(t, db, "usage_aggregates", "usage_aggregates_2022_03") {
 		t.Fatal("usage partitions not dropped")
+	}
+	// usage_costs is part of the usage retention table list.
+	if _, err := partition.EnsureMonth(ctx, db, "usage_costs", old); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err = partition.DropExpiredTables(ctx, db, now, "usage_events", "call_records", "usage_aggregates", "usage_costs")
+	if err != nil || len(dropped) != 1 || dropped[0].Name != "usage_costs_2022_03" {
+		t.Fatalf("DropExpiredTables usage_costs = %+v (err %v), want usage_costs_2022_03", dropped, err)
 	}
 	// Audit partitions must be untouched.
 	if !hasPartition(t, db, "audit_events", "audit_events_2022_03") || !hasPartition(t, db, "ops_audit_events", "ops_audit_events_2022_03") {

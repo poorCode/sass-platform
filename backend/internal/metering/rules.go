@@ -45,6 +45,10 @@ func BuildInterruptedEvent(rec CallRecord, modelName, modelID, orgID, projectID,
 	ue.OrgID = orgID
 	ue.ProjectID = projectID
 	ue.APIKeyID = apiKeyID
+	if ue.UserID == "" {
+		// Personal API Key attribution carried on the call record (T-PQ-04).
+		ue.UserID = rec.UserID
+	}
 	ue.ModelID = modelID
 	ue.ModelName = modelName
 	if ue.EventTime.IsZero() {

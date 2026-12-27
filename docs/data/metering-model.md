@@ -4,7 +4,7 @@
 
 ## 1. 存储选型
 
-- 全部计量数据落 **PostgreSQL**（与业务库同实例/同库）：`usage_events`、`call_records`、`usage_aggregates`。
+- 全部计量数据落 **PostgreSQL**（与业务库同实例/同库）：`usage_events`、`call_records`、`usage_aggregates`、`usage_costs`（pt 账本，见 §4.4、§6）。
 - `usage_events` 与 `call_records` 为 append-only 明细表，按 `event_time` / `recorded_at` 做 **时间范围分区**（月度分区），过期分区直接 `DROP`。
 - 不引入 ClickHouse/数仓。观察阈值（写进运行手册）：月请求 > 1 亿 或 汇总查询 P95 > 1s 时再评估分析型存储迁移；迁移边界是「明细可投影到分析库，PG 保留 30 天热明细」。
 
@@ -37,6 +37,7 @@
 | `org_id` | text | 租户冗余（不设强外键，见 ADR-0002） |
 | `project_id` | text | 冗余 |
 | `api_key_id` | text | 冗余 |
+| `user_id` | text, null | 归属成员（仅 **Personal API Key** 调用填写；**Project API Key** 为 NULL，ADR-0023） |
 | `model_id` | text | 目录内部 ID |
 | `model_name` | text | 对外模型名（快照） |
 | `input_tokens` | bigint | 输入 token 数 |
@@ -49,7 +50,7 @@
 | `event_time` | timestamptz | 请求开始时间（UTC），分区键 |
 | `ingested_at` | timestamptz | 入库时间，默认 now() |
 
-索引：`(org_id, project_id, event_time)`、`(project_id, model_id, event_time)`、`(api_key_id, event_time)`。
+索引：`(org_id, project_id, event_time)`、`(project_id, model_id, event_time)`、`(api_key_id, event_time)`、部分索引 `(org_id, user_id, event_time) WHERE user_id IS NOT NULL`。
 
 ### 4.2 `call_records`（append-only，保留 90 天）
 
@@ -57,6 +58,7 @@
 |---|---|---|
 | `request_id` | text, PK 之一 | 与 UsageEvent 关联键；与 `recorded_at` 组成分区表主键 |
 | `org_id`, `project_id`, `api_key_id` | text | 冗余 |
+| `user_id` | text, null | 归属成员（仅 **Personal API Key** 调用；**Project API Key** 为 NULL），未计量调用也记录归属 |
 | `client_request_id` | text, null | `X-Client-Request-Id` 回显值 |
 | `upstream_request_id` | text, null | Router 响应中的 `x-request-id`（若存在），供跨服务对账 |
 | `endpoint` | text | `/v1/chat/completions` 等 |
@@ -77,29 +79,50 @@
 
 ### 4.3 `usage_aggregates`（物化，小时 + 天两级）
 
-- 维度：`bucket_start`（timestamptz，桶起始）、`granularity`（`hour` / `day`）、`project_id`、`api_key_id`、`model_id`。
+- 维度：`bucket_start`（timestamptz，桶起始）、`granularity`（`hour` / `day`）、`project_id`、`api_key_id`、`model_id`、`user_id`（`NOT NULL DEFAULT ''`；**Project API Key** 汇总行归属为空串 `''`，个人调用为 `usr_...`）。
 - 度量：`requests`、`input_tokens`、`output_tokens`、`cache_read_tokens`、`total_tokens`、`interrupted_requests`、`estimated_events`。
-- 唯一键：`(granularity, bucket_start, project_id, api_key_id, model_id)`；同时按 `bucket_start` 月度 RANGE 分区（过期整分区 `DROP`），并冗余 `org_id`（租户表检查清单 T-ISO-06）。
+- 唯一键：`(granularity, bucket_start, project_id, api_key_id, model_id, user_id)`（迁移 `000011` 将 `user_id` 纳入主键；增量 upsert 与每日重建按同一维度分组）；同时按 `bucket_start` 月度 RANGE 分区（过期整分区 `DROP`），并冗余 `org_id`（租户表检查清单 T-ISO-06）。索引 `(org_id, user_id, granularity, bucket_start)` 供个人维度查询。
+- 既有 Project / Key / Model 维度查询无需按 user 过滤即可跨维度求和，结果不回归。
 - 桶用 UTC：小时 = 整点；天 = UTC 自然日（与 #2 月度周期一致）。
+
+### 4.4 `usage_costs`（pt 账本，append-only，按月分区）
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `request_id` | text, PK 之一 | 与 `usage_events` 关联键；与 `event_time` 组成分区表主键（幂等由 `usage_event_keys` 认领保证） |
+| `event_time` | timestamptz | 事件时间（UTC），分区键 |
+| `org_id`, `project_id`, `api_key_id` | text | 冗余（无外键，ADR-0002） |
+| `user_id` | text, null | 归属成员（仅 Personal API Key 调用；Project API Key 为 NULL） |
+| `model_id`, `model_name` | text | 目录内部 ID 与对外模型名快照 |
+| `list_cost_micro` | bigint | 按事件时间命中的 `ModelPrice` 算出的 USD 列表成本（整数微单位，`>= 0`） |
+| `multiplier_micro` | bigint | 事件写入时 `models.pt_multiplier_micro` 的快照（`>= 0`；`0` = 不扣预算模型） |
+| `pt_micro` | bigint | `round_half_up(list_cost_micro × multiplier_micro / 1e6)`（`>= 0`；倍率 0 或无价格版本时 0） |
+| `price_version_id` | text, null | 命中的 `model_prices.id`；无匹配价格版本时为 NULL |
+| `created_at` | timestamptz | 入库时间，默认 `now()` |
+
+- 主键 `(request_id, event_time)`，按 `event_time` 月度 RANGE 分区；索引 `(org_id, user_id, event_time)`、`(org_id, event_time)`。
+- 与 `usage_events` / `call_records` 相同的 append-only 权限/触发器（应用角色 `sass_app` 仅 `INSERT`/`SELECT`；`BEFORE UPDATE OR DELETE` 与 `TRUNCATE` 触发器）与 24 个月保留（纳入 `internal/partition` 与 `usage/internal/retention` 的表清单）。
 
 ## 5. 写入、幂等与乱序
 
-- 两张明细表均以 `request_id` 幂等。**PostgreSQL 要求分区表的每条唯一约束都包含分区键**，因此全局 `UNIQUE(request_id)` 由两张不分区的注册表承载：`usage_event_keys(request_id PK, event_time)` 与 `call_record_keys(request_id PK, recorded_at)`；明细表主键为 `(request_id, <时间列>)`。消费者在一个事务内先认领 `request_id`，认领成功（`INSERT ... ON CONFLICT (request_id) DO NOTHING` 影响 1 行）才写明细与增量汇总：
-  `BEGIN; INSERT INTO usage_event_keys (request_id, event_time) VALUES ($1,$2) ON CONFLICT (request_id) DO NOTHING; -- 仅当影响 1 行 INSERT usage_events ...; INSERT call_records ...; UPDATE usage_aggregates ...; COMMIT;`
+- 两张明细表均以 `request_id` 幂等。**PostgreSQL 要求分区表的每条唯一约束都包含分区键**，因此全局 `UNIQUE(request_id)` 由两张不分区的注册表承载：`usage_event_keys(request_id PK, event_time)` 与 `call_record_keys(request_id PK, recorded_at)`；明细表主键为 `(request_id, <时间列>)`。消费者在一个事务内先认领 `request_id`，认领成功（`INSERT ... ON CONFLICT (request_id) DO NOTHING` 影响 1 行）才写明细、pt 账本与增量汇总：
+  `BEGIN; INSERT INTO usage_event_keys (request_id, event_time) VALUES ($1,$2) ON CONFLICT (request_id) DO NOTHING; -- 仅当影响 1 行 INSERT usage_events ...; INSERT usage_costs ...; INSERT call_records ...; UPDATE usage_aggregates ...; COMMIT;`
   注册表键随明细分区清理一并裁剪（保留期一致），应用角色对注册表只有 `INSERT`/`SELECT`（无 UPDATE/DELETE）。重复消息丢弃并计数打点；同 request_id 但载荷不同 → 保留先到者并告警（人工核查）。
+- **pt 账本同事务**：`usage_costs` 行与 `usage_events` 在同一事务写入（仅当 `usage_event_keys` 认领成功）；账本写入失败回滚整个事件。`request_id` 幂等保证重复投递不重复写账本。
 - **无水位限制**：任何时刻到达的事件都接受（只要 `event_time` 在保留期内）；迟到/乱序不丢弃。
-- 汇总为**纯加法**：仅当 UsageEvent 插入成功（非冲突）时对该事件的 `(hour, day)` 桶做 `INSERT ... ON CONFLICT DO UPDATE` 增量。
-- **每日重建**：按天从 `usage_events` 全量重算 `usage_aggregates` 的该日桶并替换（drop + swap / 事务内 upsert+delete），作为增量聚合的对账兜底。重建针对「昨日及更早」的桶。
+- 汇总为**纯加法**：仅当 UsageEvent 插入成功（非冲突）时对该事件的 `(hour, day)` 桶按 `(granularity, bucket_start, project_id, api_key_id, model_id, user_id)` 做 `INSERT ... ON CONFLICT DO UPDATE` 增量（Project Key 的 `user_id` 为 `''`）。
+- **每日重建**：按天从 `usage_events` 全量重算 `usage_aggregates` 的该日桶并替换（drop + swap / 事务内 upsert+delete），作为增量聚合的对账兜底；分组维度含 `user_id`（`COALESCE(user_id, '')`），与增量一致。重建针对「昨日及更早」的桶。
 
 ## 6. 价格与成本的关联
 
-- `UsageEvent` **不落金额**，也没有 `price_version_id`；成本在查询/对账时按**事件时间**匹配 `ModelPrice` 生效区间计算：`成本 = input_tokens/1e6 × input_price + output_tokens/1e6 × output_price + cache_read_tokens/1e6 × cache_price`（金额用整数微单位）。
+- `UsageEvent` **不落金额**，也没有 `price_version_id`（ADR-0006）；查询/对账时按**事件时间**匹配 `ModelPrice` 生效区间计算列表成本：`列表成本 = input_tokens/1e6 × input_price + output_tokens/1e6 × output_price + cache_read_tokens/1e6 × cache_price`（分项 half-up 整数微单位，无 `cache_read_price` 时缓存读贡献 0）。
+- **pt 花费在事件发生时快照进 `usage_costs`（ADR-0023）**：写入 `usage_events` 的同一事务按事件时间匹配价格版本并读取当时 `models.pt_multiplier_micro`，用共享纯函数 `internal/ptcalc` 计算 `list_cost_micro` 与 `pt_micro = round_half_up(list_cost_micro × multiplier_micro / 1e6)`（分项 half-up 与 `cost.Compute` 同一规则；倍率 0 → pt 0；无匹配价格版本 → pt 0 且 `price_version_id = NULL`；溢出饱和 `MaxInt64`）。倍率调整只影响之后的事件，历史 `usage_costs` 行不变。
 - `ModelPrice` 不可变：改价 = 新增版本（生效时间可以是未来）；定价错误更正是新增一个回填生效时间的版本并记审计。
-- 为后续计费预留的字段已足够：`model_id`、`model_name`、token 分项、`event_time`、`org_id`/`project_id`/`api_key_id`、`estimated`、`status`。**不预留空的金额列**；接入计费时由计费票另建 billing 表并以 UsageEvent 为事实源。
+- 为后续计费预留的字段已足够：`model_id`、`model_name`、token 分项、`event_time`、`org_id`/`project_id`/`api_key_id`/`user_id`、`estimated`、`status`。**不预留空的金额列**；接入计费时由计费票另建 billing 表并以 UsageEvent 为事实源（pt 账本即该方向上的 append-only 账本）。
 
 ## 7. 保留期清理
 
-- 独立定时任务：`call_records` 90 天、`usage_events` 24 个月、`usage_aggregates` 24 个月（从桶结束时刻起算，过期整分区 `DROP`）。
+- 独立定时任务：`call_records` 90 天、`usage_events` / `usage_aggregates` / `usage_costs` 24 个月（从桶结束时刻起算，过期整分区 `DROP`）。新表 `usage_costs` 与 `usage_events` 同策略：月度分区创建、整分区 DROP、append-only 权限/触发器、纳入 `internal/partition` 策略表与保留期清理清单。
 - 明细过期不影响汇总；清理任务记录删除的分区范围到操作日志。
 - **来自 ADR-0002**：这些数据不随 Organization / Project 删除而删除。
 

@@ -146,11 +146,11 @@ func TestCleanup_MeteringPartitionsAndTenantDeletionBoundary(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 
-	// Expired partitions: usage_events 25 months old, usage_aggregates 25
-	// months old; call_records 4 months old (90-day retention); audit_events
-	// 25 months old must survive retention.Cleanup.
+	// Expired partitions: usage_events 25 months old, usage_aggregates and
+	// usage_costs 25 months old; call_records 4 months old (90-day retention);
+	// audit_events 25 months old must survive retention.Cleanup.
 	oldUsage := time.Date(2024, 10, 15, 0, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "usage_aggregates", "call_records", "audit_events", "ops_audit_events"} {
+	for _, tb := range []string{"usage_events", "usage_aggregates", "usage_costs", "call_records", "audit_events", "ops_audit_events"} {
 		if _, err := partition.EnsureMonth(ctx, db, tb, oldUsage); err != nil {
 			t.Fatal(err)
 		}
@@ -170,6 +170,8 @@ func TestCleanup_MeteringPartitionsAndTenantDeletionBoundary(t *testing.T) {
 		VALUES ('req_old', 'org_del', 'prj_del', 'key_del', 'm', 'm', 1, 1, 2, 'success', $1)`, oldUsage)
 	mustExec(t, db, `INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests)
 		VALUES ('day', $1, 'org_del', 'prj_del', 'key_del', 'm', 1)`, oldUsage)
+	mustExec(t, db, `INSERT INTO usage_costs (request_id, event_time, org_id, project_id, api_key_id, model_id, model_name, list_cost_micro, multiplier_micro, pt_micro)
+		VALUES ('req_old', $1, 'org_del', 'prj_del', 'key_del', 'm', 'm', 10, 1000000, 10)`, oldUsage)
 	mustExec(t, db, `INSERT INTO audit_events (event_id, org_id, actor, action, target_type, target_id, created_at)
 		VALUES ('aev_old', 'org_del', 'usr_x', 'org.renamed', 'org', 'org_del', $1)`, oldUsage)
 	mustExec(t, db, `INSERT INTO ops_audit_events (event_id, actor, action, target_type, target_id, created_at)
@@ -183,11 +185,11 @@ func TestCleanup_MeteringPartitionsAndTenantDeletionBoundary(t *testing.T) {
 	for _, p := range rep.DroppedPartitions {
 		droppedNames[p.Name] = true
 	}
-	if !droppedNames["usage_events_2024_10"] || !droppedNames["usage_aggregates_2024_10"] || !droppedNames["call_records_2026_07"] {
+	if !droppedNames["usage_events_2024_10"] || !droppedNames["usage_aggregates_2024_10"] || !droppedNames["usage_costs_2024_10"] || !droppedNames["call_records_2026_07"] {
 		t.Fatalf("dropped partitions = %v", droppedNames)
 	}
 	if hasPartition(t, db, "usage_events", "usage_events_2024_10") || hasPartition(t, db, "usage_aggregates", "usage_aggregates_2024_10") ||
-		hasPartition(t, db, "call_records", "call_records_2026_07") {
+		hasPartition(t, db, "usage_costs", "usage_costs_2024_10") || hasPartition(t, db, "call_records", "call_records_2026_07") {
 		t.Fatal("expired metering partitions still exist")
 	}
 	// Audit partitions untouched by the metering retention job.
@@ -237,7 +239,7 @@ func TestCleanup_IdempotentAndReport(t *testing.T) {
 }
 
 // EnsureUpcomingMeteringPartitions provisions the current and next month
-// partitions for the three metering tables only (never audit tables), and is
+// partitions for the four metering tables only (never audit tables), and is
 // idempotent.
 func TestEnsureUpcomingMeteringPartitions(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
@@ -247,13 +249,14 @@ func TestEnsureUpcomingMeteringPartitions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureUpcomingMeteringPartitions: %v", err)
 	}
-	if len(created) != 6 {
-		t.Fatalf("created = %v, want 6 (3 tables × 2 months)", created)
+	if len(created) != 8 {
+		t.Fatalf("created = %v, want 8 (4 tables × 2 months)", created)
 	}
 	for _, p := range []struct{ parent, child string }{
 		{"usage_events", "usage_events_2035_01"}, {"usage_events", "usage_events_2035_02"},
 		{"call_records", "call_records_2035_01"}, {"call_records", "call_records_2035_02"},
 		{"usage_aggregates", "usage_aggregates_2035_01"}, {"usage_aggregates", "usage_aggregates_2035_02"},
+		{"usage_costs", "usage_costs_2035_01"}, {"usage_costs", "usage_costs_2035_02"},
 	} {
 		if !hasPartition(t, db, p.parent, p.child) {
 			t.Errorf("missing partition %s", p.child)

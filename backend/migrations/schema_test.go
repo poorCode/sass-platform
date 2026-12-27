@@ -17,7 +17,7 @@ func TestSchema_AllTablesExist(t *testing.T) {
 		"organizations", "users", "memberships", "invitations", "sessions", "user_identities",
 		"projects", "api_keys", "quotas", "personal_api_keys",
 		"models", "model_prices",
-		"usage_events", "call_records", "usage_aggregates",
+		"usage_events", "call_records", "usage_aggregates", "usage_costs",
 		"audit_events", "ops_audit_events",
 		"ops_users", "ops_sessions", "password_reset_tokens",
 		"usage_exports",
@@ -106,7 +106,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 
 	// Metering fact tables carry org_id/project_id as plain columns (no FKs,
 	// ADR-0002).
-	for _, table := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		cols := columns(table)
 		if !cols["org_id"] || !cols["project_id"] {
 			t.Errorf("metering table %s must carry org_id and project_id", table)

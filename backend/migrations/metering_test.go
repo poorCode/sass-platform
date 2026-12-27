@@ -61,7 +61,7 @@ func TestMetering_NoForeignKeysToTenantMetadata(t *testing.T) {
 
 	// ADR-0002: metering facts outlive tenant metadata, so metering tables
 	// carry plain identifiers without FK constraints.
-	for _, table := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		var count int
 		if err := db.QueryRow(`SELECT count(*) FROM pg_constraint
 			WHERE conrelid = $1::regclass AND contype = 'f'`, table).Scan(&count); err != nil {

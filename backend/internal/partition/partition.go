@@ -61,6 +61,7 @@ var policies = []Policy{
 	{Table: "usage_events", Retention: Retention{Months: 24}, AppendOnly: true},
 	{Table: "call_records", Retention: Retention{Days: 90}, AppendOnly: true},
 	{Table: "usage_aggregates", Retention: Retention{Months: 24}},
+	{Table: "usage_costs", Retention: Retention{Months: 24}, AppendOnly: true},
 	{Table: "audit_events", Retention: Retention{Months: 24}, AppendOnly: true},
 	{Table: "ops_audit_events", Retention: Retention{Months: 24}, AppendOnly: true},
 }
