@@ -311,7 +311,11 @@ func TestSnapshot_ZeroMonthlyQuotaIsPreserved(t *testing.T) {
 // refresh within 1s of a catalog:version bump.
 func TestSnapshot_LoadsPTMultiplierAndCurrentPrice(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
-	now := time.Now().UTC()
+	// PostgreSQL timestamptz has microsecond precision; truncate the wall
+	// clock so the values read back from the price rows compare Equal to the
+	// in-memory instants on hosts whose clock is nanosecond-granular (Linux
+	// CI).
+	now := time.Now().UTC().Truncate(time.Microsecond)
 	rows := []struct {
 		id, name, status string
 		multiplier       int64
