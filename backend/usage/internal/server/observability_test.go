@@ -87,7 +87,11 @@ func startUsage(t *testing.T, db *sql.DB, rds *redis.Redis, stream string) strin
 			Host:        "127.0.0.1", Port: port,
 		},
 		Consumer: config.ConsumerConf{Stream: stream, DeadLetter: stream + ":dead", Group: "usage_" + stream, Block: 10 * time.Millisecond},
-		Jobs:     config.JobsConf{Interval: time.Hour, LookbackDays: 1, ReconcileProjectIDs: []string{"prj_none_" + stream}},
+		Jobs: config.JobsConf{
+			Interval: time.Hour, LookbackDays: 1,
+			ReconcileProjectIDs: []string{"prj_none_" + stream},
+			ReconcilePersonal:   []string{"org_none_" + stream + ":usr_none_" + stream},
+		},
 	}
 	p := server.New(c, db, rds)
 	done := make(chan struct{})

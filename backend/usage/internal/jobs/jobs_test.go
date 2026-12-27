@@ -30,6 +30,14 @@ func (o *obs) Observe(s metering.Signal) {
 	o.signals = append(o.signals, s)
 }
 
+// noPersonalMembers returns a personal-quota reconciliation filter that matches
+// no member, so a daily run in one test never scans or corrects the personal
+// counters other concurrently running tests keep on the shared Redis.
+func noPersonalMembers(t *testing.T) []ratelimit.PersonalMember {
+	t.Helper()
+	return []ratelimit.PersonalMember{{OrgID: "org_none_" + t.Name(), UserID: "usr_none_" + t.Name()}}
+}
+
 func (o *obs) kinds() map[metering.SignalKind]int {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -90,6 +98,7 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 		Observer:            o,
 		LockKey:             0x1234abcd,
 		ReconcileProjectIDs: []string{projID},
+		ReconcilePersonal:   noPersonalMembers(t),
 	})
 	rep, err := runner.RunDaily(ctx)
 	if err != nil {
@@ -158,7 +167,7 @@ func TestRunDaily_AdvisoryLockMakesReplicasSafe(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	rds := dbtest.Redis(t)
 	ctx := context.Background()
-	r2 := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abce, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
+	r2 := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abce, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}, ReconcilePersonal: noPersonalMembers(t)})
 	// Hold the lock on a dedicated connection (simulating replica 1 mid-run).
 	conn, err := db.Conn(ctx)
 	if err != nil {
@@ -192,6 +201,7 @@ func TestRun_StopsOnContextCancel(t *testing.T) {
 		LockKey:             0x1234abcf,
 		Interval:            20 * time.Millisecond,
 		ReconcileProjectIDs: []string{"prj_none_" + t.Name()},
+		ReconcilePersonal:   noPersonalMembers(t),
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -223,7 +233,7 @@ func TestNew_DefaultsAndNilDatabase(t *testing.T) {
 func TestRunDaily_ProbeDisabledWhenNoEndpoints(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	rds := dbtest.Redis(t)
-	runner := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abd0, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}})
+	runner := jobs.New(db, rds, jobs.Config{Clock: clock.NewFake(time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)), LockKey: 0x1234abd0, ReconcileProjectIDs: []string{"prj_none_" + t.Name()}, ReconcilePersonal: noPersonalMembers(t)})
 	rep, err := runner.RunDaily(context.Background())
 	if err != nil {
 		t.Fatalf("RunDaily: %v", err)
@@ -270,6 +280,7 @@ func TestRunDaily_RetentionFailureDoesNotStopLaterSteps(t *testing.T) {
 		Observer:            o,
 		LockKey:             0x1234abd1,
 		ReconcileProjectIDs: []string{"prj_none_" + t.Name()},
+		ReconcilePersonal:   noPersonalMembers(t),
 	})
 	rep, err := runner.RunDaily(ctx)
 	if err != nil {
