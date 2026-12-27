@@ -89,6 +89,15 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodPost, "/console/api/personal/api-key/rotate"}: rbac.SelfManage,
 	// Personal quota read (all active roles; own quota only).
 	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
+	// Quota Requests (all active roles; own requests only — SelfManage for
+	// writes, Read for the list).
+	{http.MethodPost, "/console/api/personal/quota-requests"}:            rbac.SelfManage,
+	{http.MethodGet, "/console/api/personal/quota-requests"}:             rbac.Read,
+	{http.MethodPost, "/console/api/personal/quota-requests/:id/cancel"}: rbac.SelfManage,
+	// Owner/Admin Quota Request review.
+	{http.MethodGet, "/console/api/quota-requests"}:              rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/approve"}: rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/reject"}:  rbac.MemberManage,
 }
 
 // routePattern is a compiled path pattern of literal and parameter segments.

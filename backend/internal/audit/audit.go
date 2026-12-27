@@ -61,9 +61,17 @@ var (
 	// personalQuotaKeys: before/after only the effective quota (micro-pt) and
 	// its source (default | set) — never other members' data (audit-and-privacy §1.3).
 	personalQuotaKeys = []string{"monthly_pt_micro", "source"}
-	orgKeys           = []string{"name", "status"}
-	userKeys          = []string{"status"}
-	modelKeys         = []string{
+	// quotaRequestKeys: a member's Quota Request — the requested amount, the
+	// status, the reason and the optional decision note, plus (when an
+	// approval changes the quota) the member's monthly_pt_micro + source.
+	// reason/note are user-supplied text capped at 500 chars by the schema and
+	// truncated to quotaRequestTextLimit when written (audit-and-privacy §1.3).
+	quotaRequestKeys = []string{
+		"requested_pt_micro", "monthly_pt_micro", "source", "status", "reason", "note",
+	}
+	orgKeys   = []string{"name", "status"}
+	userKeys  = []string{"status"}
+	modelKeys = []string{
 		"model_name", "provider", "router_model_id", "modalities",
 		"context_window", "max_output_tokens", "status", "deprecated_at",
 		"pt_multiplier_micro",
@@ -107,6 +115,14 @@ var allowedKeys = map[string][]string{
 	"quota.updated":         quotaKeys,
 	"personal_quota.update": personalQuotaKeys,
 
+	// Quota Request lifecycle (GLOSSARY.md Quota Request, ADR-0023): create
+	// and cancel by the member, approve/reject by an Owner/Admin (never their
+	// own request). before/after only amounts, status, source, reason, note.
+	"quota_request.create":  quotaRequestKeys,
+	"quota_request.cancel":  quotaRequestKeys,
+	"quota_request.approve": quotaRequestKeys,
+	"quota_request.reject":  quotaRequestKeys,
+
 	"org.created":   orgKeys,
 	"org.renamed":   orgKeys,
 	"org.suspended": orgKeys,
@@ -136,9 +152,35 @@ var allowedKeys = map[string][]string{
 	"privacy.deletion_request": privacyKeys,
 }
 
+// quotaRequestTextLimit caps the user-supplied free-text audit fields
+// (reason / note) at 200 characters so the audit payload carries a summary
+// rather than the full text while the quota_requests row keeps the original
+// (≤ 500 chars; audit-and-privacy §1.3).
+const quotaRequestTextLimit = 200
+
+// truncateRunes returns s unchanged when it has at most limit runes, else the
+// first limit runes followed by "…".
+func truncateRunes(s string, limit int) string {
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	var b strings.Builder
+	n := 0
+	for _, r := range s {
+		if n == limit {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	b.WriteString("…")
+	return b.String()
+}
+
 // Whitelist returns a copy of in containing only the keys allowed for action,
-// with email values masked. Unknown actions yield an empty map (nothing is
-// stored). A nil input returns nil.
+// with email values masked and quota-request free text (reason/note)
+// length-capped. Unknown actions yield an empty map (nothing is stored). A nil
+// input returns nil.
 func Whitelist(action string, in map[string]any) map[string]any {
 	if in == nil {
 		return nil
@@ -164,6 +206,14 @@ func Whitelist(action string, in map[string]any) map[string]any {
 		if k == "email" {
 			if s, ok := v.(string); ok {
 				out[k] = MaskEmail(s)
+				continue
+			}
+		}
+		if (k == "reason" || k == "note") && (action == "quota_request.create" ||
+			action == "quota_request.cancel" || action == "quota_request.approve" ||
+			action == "quota_request.reject") {
+			if s, ok := v.(string); ok {
+				out[k] = truncateRunes(s, quotaRequestTextLimit)
 				continue
 			}
 		}

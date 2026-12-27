@@ -6,8 +6,16 @@ import { isForbiddenFailure, pageFetch } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { PersonalKeyCard } from "./PersonalKeyCard";
 import { PersonalQuotaCard } from "./PersonalQuotaCard";
+import { PersonalQuotaRequestCard } from "./PersonalQuotaRequestCard";
 import { PersonalQuotaRulesCard } from "./PersonalQuotaRulesCard";
-import type { PersonalAPIKeyResp, PersonalQuotaResp } from "@/lib/consoleTypes";
+import { param, type SearchParams } from "@/lib/consoleServer";
+import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
+import type {
+  PersonalAPIKeyResp,
+  PersonalQuotaResp,
+  QuotaRequestListResp,
+} from "@/lib/consoleTypes";
 
 export const metadata: Metadata = {
   title: getRouteById("personal")?.title,
@@ -21,18 +29,28 @@ export const instant = false;
 /**
  * `/personal` — 个人额度 (console-ia §5.9): the session user's own Personal
  * Quota surface (all active roles, own data only). Composes the 个人额度 card
- * and 额度规则 card (`GET /personal/quota`) with the 「我的 API Key」card
+ * and 额度规则 card (`GET /personal/quota`), the 提额申请 card (submit → pending
+ * → cancel → 「我的申请」 history; `GET/POST /personal/quota-requests`,
+ * `POST /personal/quota-requests/:id/cancel`) and the 「我的 API Key」card
  * (generate → one-time plaintext → forced confirmation; masked display;
  * rotate with confirm → new plaintext); later tickets add the KPI row,
- * charts, model breakdown and quota requests onto the same page.
+ * charts and model breakdown onto the same page.
  */
-export default async function PersonalPage() {
+export default async function PersonalPage({
+  searchParams,
+}: {
+  searchParams: Promise<SearchParams>;
+}) {
+  const params = await searchParams;
+  const requestsCursor = param(params, "rcursor");
   await requireSession();
-  const [quotaRes, keyRes] = await Promise.all([
+  const requestsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, cursor: requestsCursor });
+  const [quotaRes, keyRes, requestsRes] = await Promise.all([
     pageFetch<PersonalQuotaResp>("/personal/quota"),
     pageFetch<PersonalAPIKeyResp>("/personal/api-key"),
+    pageFetch<QuotaRequestListResp>(`/personal/quota-requests${requestsQuery ? `?${requestsQuery}` : ""}`),
   ]);
-  const firstFailure = [quotaRes, keyRes].find((r) => !r.ok);
+  const firstFailure = [quotaRes, keyRes, requestsRes].find((r) => !r.ok);
   if (firstFailure && !firstFailure.ok) {
     if (isForbiddenFailure(firstFailure)) {
       return (
@@ -50,7 +68,7 @@ export default async function PersonalPage() {
       </PageContainer>
     );
   }
-  if (!quotaRes.ok || !keyRes.ok) {
+  if (!quotaRes.ok || !keyRes.ok || !requestsRes.ok) {
     // Unreachable: the first-failure check above returns for any non-ok
     // result; this guard only narrows the union for TypeScript.
     return null;
@@ -60,6 +78,11 @@ export default async function PersonalPage() {
     <PageContainer width="wide">
       <div className="flex flex-col gap-4" data-testid="personal-page">
         <PersonalQuotaCard quota={quotaRes.data} />
+        <PersonalQuotaRequestCard
+          requests={requestsRes.data.items}
+          nextCursor={requestsRes.data.next_cursor}
+          hasPrev={requestsCursor !== ""}
+        />
         <PersonalQuotaRulesCard quota={quotaRes.data} />
         <PersonalKeyCard
           initialKey={keyRes.data.key}

@@ -113,6 +113,12 @@ func TestRBACMiddleware_MatrixPerRole(t *testing.T) {
 		{http.MethodPost, "/console/api/personal/api-key/rotate", rbac.SelfManage},
 		{http.MethodGet, "/console/api/personal/quota", rbac.Read},
 		{http.MethodPatch, "/console/api/members/mem_1/personal-quota", rbac.MemberManage},
+		{http.MethodPost, "/console/api/personal/quota-requests", rbac.SelfManage},
+		{http.MethodGet, "/console/api/personal/quota-requests", rbac.Read},
+		{http.MethodPost, "/console/api/personal/quota-requests/qtr_1/cancel", rbac.SelfManage},
+		{http.MethodGet, "/console/api/quota-requests", rbac.MemberManage},
+		{http.MethodPost, "/console/api/quota-requests/qtr_1/approve", rbac.MemberManage},
+		{http.MethodPost, "/console/api/quota-requests/qtr_1/reject", rbac.MemberManage},
 	}
 	users := map[string]string{
 		"owner": "usr_owner", "admin": "usr_admin", "developer": "usr_dev", "viewer": "usr_viewer",
@@ -319,8 +325,9 @@ func TestRBACMiddleware_EveryProtectedContractRouteIsMapped(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no protected routes found in contract")
 	}
-	// 52 contract endpoints - 7 public auth endpoints = 45 protected routes.
-	if checked != 45 {
-		t.Fatalf("checked %d protected routes, want 45", checked)
+	// 58 contract endpoints - 7 public auth endpoints = 51 protected routes
+	// (after PQ-04 merges /personal/usage the merged contract has 59 / 52).
+	if checked != 51 {
+		t.Fatalf("checked %d protected routes, want 51", checked)
 	}
 }

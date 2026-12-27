@@ -16,6 +16,7 @@ import (
 	personal "github.com/poorCode/sass-platform/backend/console-api/internal/handler/personal"
 	projects "github.com/poorCode/sass-platform/backend/console-api/internal/handler/projects"
 	quota "github.com/poorCode/sass-platform/backend/console-api/internal/handler/quota"
+	quotarequests "github.com/poorCode/sass-platform/backend/console-api/internal/handler/quotarequests"
 	session "github.com/poorCode/sass-platform/backend/console-api/internal/handler/session"
 	usage "github.com/poorCode/sass-platform/backend/console-api/internal/handler/usage"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
@@ -269,6 +270,21 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/personal/quota",
 					Handler: personal.GetPersonalQuotaHandler(serverCtx),
 				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/personal/quota-requests",
+					Handler: personal.CreatePersonalQuotaRequestHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/personal/quota-requests",
+					Handler: personal.ListPersonalQuotaRequestsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/personal/quota-requests/:id/cancel",
+					Handler: personal.CancelPersonalQuotaRequestHandler(serverCtx),
+				},
 			}...,
 		),
 		rest.WithPrefix("/console/api"),
@@ -326,6 +342,30 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Method:  http.MethodGet,
 					Path:    "/projects/:id/quota",
 					Handler: quota.GetQuotaHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/quota-requests",
+					Handler: quotarequests.ListQuotaRequestsHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/quota-requests/:id/approve",
+					Handler: quotarequests.ApproveQuotaRequestHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/quota-requests/:id/reject",
+					Handler: quotarequests.RejectQuotaRequestHandler(serverCtx),
 				},
 			}...,
 		),
