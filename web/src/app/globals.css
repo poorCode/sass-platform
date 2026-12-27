@@ -2,14 +2,12 @@
 @import "@heroui/styles";
 
 /*
- * Design tokens for the admin template.
+ * Design tokens for the console.
  *
- * HeroUI's default light theme already lands on most of the colours below; the
- * overrides pin the template's light palette. Light only — there is no dark
- * theme and no theme toggle.
- *
- * Dark tokens are intentionally absent — add a `@media (prefers-color-scheme:
- * dark)` / `[data-theme="dark"]` block here when adding dark mode.
+ * HeroUI's default themes already land on most of the colours below; the
+ * overrides pin the template's palette for both themes. The active theme is
+ * switched by next-themes (`class` + `data-theme` on <html>; system
+ * preference by default, toggle in the header, persisted in localStorage).
  */
 @theme {
   --font-sans:
@@ -18,7 +16,9 @@
 }
 
 @layer base {
-  :root,
+  /* Light tokens must not leak into dark mode: exclude a dark <html> here so
+     HeroUI's dark variables (and the block below) win. */
+  :root:not(.dark):not([data-theme="dark"]),
   .light,
   [data-theme="light"] {
     color-scheme: light;
@@ -49,6 +49,66 @@
     --chart-3: #0485f7;
     --chart-4: #42acff;
     --chart-5: oklch(0.82 0.1 240);
+
+    /* Chart chrome (Recharts SVG strokes/fills) and per-model series ramp. */
+    --chart-grid: #ccc;
+    --chart-tick: #666;
+    --chart-bar-cursor: #f3f3f4;
+    --chart-line-cursor: #94949c;
+    --chart-model-1: #005fce;
+    --chart-model-2: #0485f7;
+    --chart-model-3: #42acff;
+    --chart-model-4: #0f9d7a;
+    --chart-model-5: #d97706;
+    --chart-model-6: #de4f86;
+    --chart-model-7: #8f6fe0;
+    --chart-model-8: #64748b;
+  }
+
+  .dark,
+  [data-theme="dark"] {
+    color-scheme: dark;
+
+    /* Dark palette pinned in sRGB hex so computed styles stay predictable. */
+    --background: #0f0f11;
+    --foreground: #fafafa;
+    --surface: #1b1b1f;
+    --surface-foreground: #fafafa;
+    --overlay: #1f1f23;
+    --overlay-foreground: #fafafa;
+
+    --muted: #a1a1aa;
+    --default: #27272a;
+    --default-foreground: #fafafa;
+
+    --accent: #3b9eff;
+    --accent-foreground: #fcfcfc;
+    --success: #2fd27a;
+    --danger: #ff5a5f;
+    --warning: #f5b942;
+
+    --separator: #2a2a2e;
+    --border: #3a3a40;
+
+    /* Chart colour ramp (brighter on the dark background). */
+    --chart-1: #7cb3ff;
+    --chart-2: #5aa2ff;
+    --chart-3: #3b9eff;
+    --chart-4: #8ecbff;
+    --chart-5: #b9dcff;
+
+    --chart-grid: #3f3f46;
+    --chart-tick: #a1a1aa;
+    --chart-bar-cursor: #27272a;
+    --chart-line-cursor: #71717a;
+    --chart-model-1: #5aa2ff;
+    --chart-model-2: #3b9eff;
+    --chart-model-3: #8ecbff;
+    --chart-model-4: #34d399;
+    --chart-model-5: #fbbf24;
+    --chart-model-6: #f472b6;
+    --chart-model-7: #a78bfa;
+    --chart-model-8: #94a3b8;
   }
 
   html,

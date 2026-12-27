@@ -18,12 +18,18 @@ instead.
 - **List pages follow the shared list conventions.** Tables sit directly under
   the page/filter row without a `TitledCard` frame, list pages use
   `PageContainer width="wide"`, console lists paginate 20 rows per page with
-  `CursorPagination`, and list search uses the server-side `q` parameter via
-  the search capsule. See `docs/architecture/console-ia.md` §7「列表交互约定」.
+  the HeroUI `Pagination` primitive (`components/ui/Pagination`, page numbers
+  derived from the cursor trail), and list search uses the server-side `q`
+  parameter via the search capsule. See `docs/architecture/console-ia.md`
+  §7「列表交互约定」.
 - **Date and time fields use HeroUI pickers.** Use `DateTimeField` (HeroUI
   `DatePicker`) or `DateRangeField` (HeroUI `DateRangePicker`), never native
   `<input type="date|time|datetime-local|month|week">`
   (`web/src/lib/app-conventions.test.ts` guards this).
+- **Theme-aware colours only.** Style with the semantic tokens
+  (`bg-surface`, `text-foreground`, `text-muted`, `border-separator`, ...) so
+  both light and dark themes work; charts use the `--chart-*` CSS variables,
+  never hard-coded hex values.
 
 ## Tests
 

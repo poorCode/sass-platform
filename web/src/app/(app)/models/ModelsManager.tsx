@@ -4,14 +4,15 @@ import { useRouter } from "next/navigation";
 import { Button, Card, Chip, cn } from "@heroui/react";
 import {
   ClearFiltersButton,
-  CursorPagination,
   EmptyState,
   FilterCapsule,
   Kpi,
+  Pagination,
   SearchCapsule,
 } from "@/components/ui";
 import { StatusChip } from "@/components/console";
 import { formatTokens } from "@/lib/format";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import {
   buildModelsKpis,
   formatPtPerM,
@@ -55,7 +56,7 @@ export function ModelsManager({
   initialQ,
   sort,
   budget,
-  cursor,
+  cursorTrail,
   nextCursor,
 }: {
   summary: ModelSummaryResp | null;
@@ -63,9 +64,11 @@ export function ModelsManager({
   initialQ: string;
   sort: ModelsSort;
   budget: ModelsBudget;
-  cursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   nextCursor: string | null;
 }) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
   const router = useRouter();
   const kpis = buildModelsKpis(summary);
   const q = initialQ.trim();
@@ -177,11 +180,12 @@ export function ModelsManager({
         </div>
       )}
 
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextCursor !== null}
-        onFirst={() => navigate({ cursor: "" })}
-        onNext={() => navigate({ cursor: nextCursor ?? "" })}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        onPageChange={(next) =>
+          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+        }
         ariaLabel="模型列表分页"
       />
     </div>

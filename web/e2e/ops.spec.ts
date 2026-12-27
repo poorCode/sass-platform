@@ -29,7 +29,7 @@ function runTag(testInfo: { project: { name: string }; retry: number }): string 
  * (docs/architecture/ops-console.md §5) — login, model list/create/edit/status
  * change/add price, org provisioning (one-time invite link), org suspend/resume,
  * quota edit, user search/disable/reset link (one-time), 401 → /ops/login,
- * CSRF failure prompt, Chinese only / light only. Runs in both Playwright
+ * CSRF failure prompt, Chinese only, light / dark theme. Runs in both Playwright
  * viewports (desktop 1440×900, mobile 390×844).
  */
 test.describe("ops login", () => {
@@ -455,27 +455,17 @@ test.describe("ops session and CSRF handling", () => {
 });
 
 test.describe("ops presentation constraints", () => {
-  test("ops pages are Chinese only, light only and have no horizontal overflow", async ({
-    page,
-  }) => {
+  test("ops pages are Chinese only and have no horizontal overflow", async ({ page }) => {
     await page.goto("/ops/login");
-    const loginHtml = await page.locator("html").evaluate((el) => ({
-      lang: el.getAttribute("lang"),
-      theme: el.getAttribute("data-theme"),
-      dark: el.classList.contains("dark"),
-    }));
-    expect(loginHtml).toEqual({ lang: "zh-CN", theme: "light", dark: false });
+    const loginLang = await page.locator("html").getAttribute("lang");
+    expect(loginLang).toBe("zh-CN");
     await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible();
 
     await loginAsOpsAdmin(page);
     for (const path of ["/ops/models", "/ops/orgs", "/ops/users"]) {
       await page.goto(path);
-      const html = await page.locator("html").evaluate((el) => ({
-        lang: el.getAttribute("lang"),
-        theme: el.getAttribute("data-theme"),
-        dark: el.classList.contains("dark"),
-      }));
-      expect(html, path).toEqual({ lang: "zh-CN", theme: "light", dark: false });
+      const lang = await page.locator("html").getAttribute("lang");
+      expect(lang, path).toBe("zh-CN");
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
@@ -486,19 +476,34 @@ test.describe("ops presentation constraints", () => {
     }
   });
 
-  test("stays light even when the OS prefers dark mode", async ({ browser }) => {
+  test("ops pages follow the OS dark preference and offer the theme toggle", async ({
+    browser,
+  }) => {
     const context = await browser.newContext({ colorScheme: "dark" });
     const page = await context.newPage();
     await page.goto("/ops/login");
+    await expect(page.locator("html")).toHaveClass(/dark/);
     const colors = await page.evaluate(() => {
       const style = getComputedStyle(document.body);
       return {
         dark: document.documentElement.classList.contains("dark"),
+        theme: document.documentElement.dataset.theme,
         bg: style.backgroundColor,
         fg: style.color,
       };
     });
-    expect(colors).toEqual({ dark: false, bg: "rgb(245, 245, 245)", fg: "rgb(24, 24, 27)" });
+    expect(colors).toEqual({
+      dark: true,
+      theme: "dark",
+      bg: "rgb(15, 15, 17)",
+      fg: "rgb(250, 250, 250)",
+    });
+
+    await loginAsOpsAdmin(page);
+    const toggle = page.getByRole("banner").getByRole("button", { name: "切换主题" });
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(page.locator("html")).toHaveClass(/light/);
     await context.close();
   });
 });

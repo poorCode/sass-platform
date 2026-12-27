@@ -360,7 +360,6 @@ test.describe.serial("members quota request review", () => {
     await expect(page.getByRole("grid", { name: "提额申请列表" })).toHaveCount(0);
     await expect(membersTable.getByRole("columnheader", { name: "个人额度" })).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await assertNoPageOverflow(page);
     await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("成员与组织");
   });

@@ -5,10 +5,10 @@ import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
 import {
   AlertDialog,
-  CursorPagination,
   EmptyState,
   FormField,
   Modal,
+  Pagination,
   Spinner,
   TitledCard,
   showSuccessToast,
@@ -18,6 +18,7 @@ import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { consoleActionError, isUnauthorized } from "@/lib/consoleModel";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import {
   parseQuotaRequestAmount,
   pendingQuotaRequestFor,
@@ -43,16 +44,21 @@ import type { QuotaRequestItem } from "@/lib/consoleTypes";
 export function PersonalQuotaRequestCard({
   requests,
   nextCursor,
-  hasPrev,
+  cursorTrail,
   pageQuery,
 }: {
   requests: QuotaRequestItem[];
   nextCursor: string | null;
-  hasPrev: boolean;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   /** The page's current range/granularity/model query state, preserved by
    * the history pagination links. */
   pageQuery: PersonalPageQuery;
 }) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
+  const pageHrefs = pager.pageTrails.map((pageTrail) =>
+    personalQuotaRequestPageHref(pageQuery, serializeCursorTrail(pageTrail)),
+  );
   const router = useRouter();
   const { csrfToken } = useSession();
   const pending = pendingQuotaRequestFor(requests);
@@ -192,19 +198,12 @@ export function PersonalQuotaRequestCard({
                 })}
               </ul>
             )}
-            <div className="flex justify-end">
-              <CursorPagination
-                hasPrev={hasPrev}
-                hasNext={nextCursor !== null}
-                prevHref={hasPrev ? personalQuotaRequestPageHref(pageQuery, "") : undefined}
-                nextHref={
-                  nextCursor !== null
-                    ? personalQuotaRequestPageHref(pageQuery, nextCursor)
-                    : undefined
-                }
-                ariaLabel="提额申请记录分页"
-              />
-            </div>
+            <Pagination
+              totalPages={pager.totalPages}
+              page={pager.page}
+              pageHrefs={pageHrefs}
+              ariaLabel="提额申请记录分页"
+            />
           </div>
         </div>
       </TitledCard>

@@ -293,16 +293,18 @@ test.describe("console list pagination", () => {
     await expect(membersTable).toContainText(seed.owner.email);
     await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
     const memberPager = page.getByRole("navigation", { name: "成员列表分页" });
-    await expect(memberPager.getByRole("button", { name: "下一页" })).toBeVisible();
-    await expect(memberPager.getByRole("button", { name: "返回第一页" })).toHaveCount(0);
-    await memberPager.getByRole("button", { name: "下一页" }).click();
+    await expect(memberPager.getByRole("button", { name: "第 1 页" })).toHaveAttribute("aria-current", "page");
+    await expect(memberPager.getByRole("button", { name: "上一页" })).toBeDisabled();
+    await expect(memberPager.getByRole("button", { name: "第 2 页" })).toBeVisible();
+    await memberPager.getByRole("button", { name: "第 2 页" }).click();
     await expect(page).toHaveURL(/mcursor=/);
     await expect(page.getByRole("heading", { name: /^成员（[1-9]\d*）$/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "成员（20）" })).toHaveCount(0);
     await expect(membersTable).toContainText(seed.developer.email);
     const memberPager2 = page.getByRole("navigation", { name: "成员列表分页" });
-    await expect(memberPager2.getByRole("button", { name: "下一页" })).toHaveCount(0);
-    await memberPager2.getByRole("button", { name: "返回第一页" }).click();
+    await expect(memberPager2.getByRole("button", { name: "第 2 页" })).toHaveAttribute("aria-current", "page");
+    await expect(memberPager2.getByRole("button", { name: "下一页" })).toBeDisabled();
+    await memberPager2.getByRole("button", { name: "第 1 页" }).click();
     await expect(page).not.toHaveURL(/mcursor=/);
     await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
 
@@ -310,12 +312,12 @@ test.describe("console list pagination", () => {
     // do not disturb the member list: page 1 = 20, page 2 = 19.
     const invitePager = page.getByRole("navigation", { name: "邀请列表分页" });
     await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
-    await invitePager.getByRole("button", { name: "下一页" }).click();
+    await invitePager.getByRole("button", { name: "第 2 页" }).click();
     await expect(page).toHaveURL(/icursor=/);
     await expect(page).not.toHaveURL(/mcursor=/);
     await expect(page.getByRole("heading", { name: "邀请（19）" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
-    await page.getByRole("navigation", { name: "邀请列表分页" }).getByRole("button", { name: "返回第一页" }).click();
+    await page.getByRole("navigation", { name: "邀请列表分页" }).getByRole("button", { name: "第 1 页" }).click();
     await expect(page).not.toHaveURL(/icursor=/);
     await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
   });

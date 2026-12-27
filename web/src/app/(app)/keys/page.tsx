@@ -6,6 +6,7 @@ import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import { getRouteById } from "@/lib/routes";
 import { KeysManager } from "./KeysManager";
 import type { APIKeyListResp, ProjectListResp } from "@/lib/consoleTypes";
@@ -67,7 +68,7 @@ export default async function KeysPage({
           project={null}
           initialStatus=""
           initialQ=""
-          cursor=""
+          cursorTrail={[]}
           nextCursor={null}
           keys={[]}
           error={null}
@@ -78,9 +79,9 @@ export default async function KeysPage({
 
   const status = param(params, "status");
   const q = param(params, "q");
-  const cursor = param(params, "cursor");
+  const cursorTrail = parseCursorTrail(param(params, "cursor"));
   const validStatus = ["active", "disabled", "revoked"].includes(status) ? status : "";
-  const query = buildQueryString({ limit: KEY_LIMIT, cursor });
+  const query = buildQueryString({ limit: KEY_LIMIT, cursor: activeCursor(cursorTrail) });
   const keysRes = await pageFetch<APIKeyListResp>(
     `/projects/${encodeURIComponent(projectId)}/keys${query ? `?${query}` : ""}`,
   );
@@ -99,7 +100,7 @@ export default async function KeysPage({
         project={{ id: project.id, name: project.name, status: project.status }}
         initialStatus={validStatus}
         initialQ={q}
-        cursor={cursor}
+        cursorTrail={cursorTrail}
         nextCursor={keysRes.ok ? keysRes.data.next_cursor : null}
         keys={keysRes.ok ? keysRes.data.items : []}
         error={keysRes.ok ? null : { message: keysRes.message, requestId: keysRes.requestId }}

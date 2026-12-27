@@ -1,5 +1,6 @@
 import { Card, Link, Table } from "@heroui/react";
-import { CursorPagination, EmptyState, Tooltip } from "@/components/ui";
+import { EmptyState, Pagination, Tooltip } from "@/components/ui";
+import { serializeCursorTrail } from "@/lib/cursorPagination";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import { PencilIcon } from "@/components/icons";
 import { formatTime } from "@/lib/format";
@@ -27,25 +28,31 @@ export function OrgProjectsCard({
   orgId,
   projects,
   selectedProjectId,
-  cursor,
-  nextCursor,
+  page,
+  totalPages,
+  pageTrails,
 }: {
   orgId: string;
   projects: OrgProjectWithQuota[];
   selectedProjectId: string;
-  cursor: string;
-  nextCursor: string | null;
+  /** Current 1-based page. */
+  page: number;
+  /** Known page count (visited trail + a possible next page). */
+  totalPages: number;
+  /** Cursor trail for each page (index = page − 1). */
+  pageTrails: readonly (readonly string[])[];
 }) {
   const selected = projects.find((project) => project.id === selectedProjectId) ?? null;
   const baseHref = `/ops/orgs/${encodeURIComponent(orgId)}`;
-  // Preserve the selected project when paging; drop the cursor for page 1.
-  const pageHref = (nextCursorValue: string) => {
+  // Preserve the selected project when paging; page 1 carries no cursor.
+  const pageHrefs = pageTrails.map((pageTrail) => {
     const query = new URLSearchParams();
     if (selectedProjectId) query.set("project", selectedProjectId);
-    if (nextCursorValue) query.set("cursor", nextCursorValue);
+    const cursorValue = serializeCursorTrail(pageTrail);
+    if (cursorValue) query.set("cursor", cursorValue);
     const serialized = query.toString();
     return serialized ? `${baseHref}?${serialized}#quota-form` : baseHref;
-  };
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -114,14 +121,13 @@ export function OrgProjectsCard({
             </Table>
           </Card.Content>
         )}
-        {cursor || nextCursor ? (
+        {totalPages > 1 ? (
           <Card.Footer>
-            <CursorPagination
+            <Pagination
               className="w-full"
-              hasPrev={cursor !== ""}
-              hasNext={nextCursor !== null}
-              prevHref={pageHref("")}
-              nextHref={nextCursor ? pageHref(nextCursor) : undefined}
+              totalPages={totalPages}
+              page={page}
+              pageHrefs={pageHrefs}
               ariaLabel="Project 列表分页"
             />
           </Card.Footer>

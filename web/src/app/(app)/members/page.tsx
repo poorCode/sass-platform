@@ -10,6 +10,7 @@ import {
   type SearchParams,
 } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import { CONSOLE_LIST_LIMIT, canManagePersonalQuota } from "@/lib/consoleModel";
 import { quotaRequestStatusFromQuery } from "@/lib/quotaRequestModel";
 import { getRouteById } from "@/lib/routes";
@@ -53,12 +54,23 @@ export default async function MembersPage({
   const invitationCursor = param(params, "icursor");
   const requestStatus = quotaRequestStatusFromQuery(param(params, "rq_status"));
   const requestCursor = param(params, "rcursor");
-  const membersQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: memberQ.trim(), cursor: memberCursor });
-  const invitationsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: invitationQ.trim(), cursor: invitationCursor });
+  const memberTrail = parseCursorTrail(memberCursor);
+  const invitationTrail = parseCursorTrail(invitationCursor);
+  const requestTrail = parseCursorTrail(requestCursor);
+  const membersQuery = buildQueryString({
+    limit: CONSOLE_LIST_LIMIT,
+    q: memberQ.trim(),
+    cursor: activeCursor(memberTrail),
+  });
+  const invitationsQuery = buildQueryString({
+    limit: CONSOLE_LIST_LIMIT,
+    q: invitationQ.trim(),
+    cursor: activeCursor(invitationTrail),
+  });
   const requestsQuery = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
     status: requestStatus,
-    cursor: requestCursor,
+    cursor: activeCursor(requestTrail),
   });
 
   // The Owner/Admin quota-request list is only fetched for roles allowed to
@@ -101,15 +113,15 @@ export default async function MembersPage({
         org={orgRes.ok ? orgRes.data : null}
         members={membersRes.ok ? membersRes.data.items : []}
         memberQ={memberQ}
-        memberCursor={memberCursor}
+        memberCursorTrail={memberTrail}
         memberNextCursor={membersRes.ok ? membersRes.data.next_cursor : null}
         invitations={invitationsRes.ok ? invitationsRes.data.items : []}
         invitationQ={invitationQ}
-        invitationCursor={invitationCursor}
+        invitationCursorTrail={invitationTrail}
         invitationNextCursor={invitationsRes.ok ? invitationsRes.data.next_cursor : null}
         quotaRequests={requestsRes.ok ? requestsRes.data.items : []}
         quotaRequestStatus={requestStatus}
-        quotaRequestCursor={requestCursor}
+        quotaRequestCursorTrail={requestTrail}
         quotaRequestNextCursor={requestsRes.ok ? requestsRes.data.next_cursor : null}
       />
     </PageContainer>

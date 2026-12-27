@@ -6,7 +6,7 @@ import { gotoAuthenticated, isDesktop, selectCapsuleOption } from "./helpers";
  * 最高输入价 / 最低输入价), search capsule (`?q=`), budget filter capsule
  * (`?budget=`), sort toggle (`?sort=`), model cards with USD list price and
  * discounted pt price columns, 不扣预算 marker, no 协议 badge, empty and error
- * states, Chinese-only / light-only presentation, nav active state and
+ * states, Chinese-only presentation / dark mode, nav active state and
  * document title. Runs in both Playwright viewports (desktop 1440×900, mobile
  * 390×844).
  */
@@ -215,7 +215,7 @@ test.describe("models page (/models 模型价格)", () => {
     await expect(page.getByTestId("models-grid")).toHaveCount(0);
   });
 
-  test("stays Chinese-only and light-only even when the OS prefers dark mode", async ({
+  test("stays Chinese-only and follows the OS dark preference by default", async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -234,13 +234,12 @@ test.describe("models page (/models 模型价格)", () => {
     }));
     expect(html).toEqual({
       lang: "zh-CN",
-      theme: "light",
-      dark: false,
-      bg: "rgb(245, 245, 245)",
-      fg: "rgb(24, 24, 27)",
+      theme: "dark",
+      dark: true,
+      bg: "rgb(15, 15, 17)",
+      fg: "rgb(250, 250, 250)",
     });
-    await expect(page.getByRole("button", { name: /主题|深色|浅色|theme/i })).toHaveCount(0);
-    await expect(page.getByRole("switch", { name: /主题|深色|theme/i })).toHaveCount(0);
+    await expect(page.getByRole("banner").getByRole("button", { name: "切换主题" })).toBeVisible();
     await context.close();
   });
 });

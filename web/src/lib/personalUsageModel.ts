@@ -33,18 +33,18 @@ const DISPLAY_TIME_ZONE = "Asia/Shanghai";
 
 /**
  * Chart palette for the per-model series (matched to the 「按模型细分」 row
- * dots). `--chart-*` tokens from globals.css plus stable fallbacks so more
- * than five models still get distinct colors.
+ * dots). `--chart-model-*` tokens from globals.css (light and dark themes
+ * each define the ramp) so more than five models still get distinct colors.
  */
 export const PERSONAL_MODEL_COLORS = [
-  "#005fce",
-  "#0485f7",
-  "#42acff",
-  "#0f9d7a",
-  "#d97706",
-  "#de4f86",
-  "#8f6fe0",
-  "#64748b",
+  "var(--chart-model-1)",
+  "var(--chart-model-2)",
+  "var(--chart-model-3)",
+  "var(--chart-model-4)",
+  "var(--chart-model-5)",
+  "var(--chart-model-6)",
+  "var(--chart-model-7)",
+  "var(--chart-model-8)",
 ] as const;
 
 /** Stable chart/dot color for a model at position `index`. */

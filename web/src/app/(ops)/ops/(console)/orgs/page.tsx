@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Table } from "@heroui/react";
-import { CursorPagination, EmptyState } from "@/components/ui";
+import { EmptyState, Pagination } from "@/components/ui";
 import { OpsStatusChip } from "@/components/ops";
 import { formatTime } from "@/lib/format";
 import {
@@ -11,6 +11,12 @@ import {
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
 import { buildQueryString } from "@/lib/query";
+import {
+  activeCursor,
+  cursorPaginationState,
+  parseCursorTrail,
+  serializeCursorTrail,
+} from "@/lib/cursorPagination";
 import { CreateOrgButton } from "./CreateOrgButton";
 import { OrgsFilterForm } from "./OrgsFilterForm";
 
@@ -47,14 +53,20 @@ export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
     ? rawStatus
     : "";
   const q = first(params.q);
-  const cursor = first(params.cursor);
+  const trail = parseCursorTrail(first(params.cursor));
 
-  const query = buildQueryString({ status, q: q.trim(), limit: PAGE_LIMIT, cursor });
+  const query = buildQueryString({ status, q: q.trim(), limit: PAGE_LIMIT, cursor: activeCursor(trail) });
   const data = await opsPageFetch<OpsOrgListResponse>(`/orgs?${query}`);
-  const filterQuery = buildQueryString({ status, q: q.trim() });
-  const nextHref = data.next_cursor
-    ? `/ops/orgs?${buildQueryString({ status, q: q.trim(), cursor: data.next_cursor })}`
-    : null;
+  const pager = cursorPaginationState(trail, data.next_cursor);
+  // Page 1 has no cursor; page N carries the cursor trail c1,…,c(N−1).
+  const pageHrefs = pager.pageTrails.map((pageTrail) => {
+    const pageQuery = buildQueryString({
+      status,
+      q: q.trim(),
+      cursor: serializeCursorTrail(pageTrail),
+    });
+    return pageQuery ? `/ops/orgs?${pageQuery}` : "/ops/orgs";
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -125,11 +137,10 @@ export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
         </Table>
       )}
 
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextHref !== null}
-        prevHref={`/ops/orgs${filterQuery ? `?${filterQuery}` : ""}`}
-        nextHref={nextHref ?? undefined}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        pageHrefs={pageHrefs}
         ariaLabel="Organization 列表分页"
       />
     </div>

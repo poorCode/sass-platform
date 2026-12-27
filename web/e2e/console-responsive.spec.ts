@@ -4,34 +4,29 @@ import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner } from "./helpers"
 
 const CONSOLE_PATHS = ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/models", "/docs"] as const;
 
-/** Asserts the page has no horizontal overflow and stays Chinese-only / light-only. */
+/** Asserts the page has no horizontal overflow, is Chinese-only and offers the theme toggle. */
 async function assertPresentation(page: Page, path: string) {
-  const html = await page.locator("html").evaluate((el) => ({
-    lang: el.getAttribute("lang"),
-    theme: el.getAttribute("data-theme"),
-    dark: el.classList.contains("dark"),
-  }));
-  expect(html, path).toEqual({ lang: "zh-CN", theme: "light", dark: false });
+  const lang = await page.locator("html").getAttribute("lang");
+  expect(lang, path).toBe("zh-CN");
 
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow, `${path} horizontal overflow`).toBeLessThanOrEqual(0);
 
-  // No theme switcher anywhere.
-  await expect(page.getByRole("button", { name: /主题|深色|浅色|theme/i })).toHaveCount(0);
-  await expect(page.getByRole("switch", { name: /主题|深色|theme/i })).toHaveCount(0);
+  // The light / dark theme toggle lives in the header.
+  await expect(page.getByRole("banner").getByRole("button", { name: "切换主题" })).toBeVisible();
 }
 
 /**
  * T-WEB-06 (console-ia §8): responsive at 1440×900 and 390×844 — no horizontal
  * overflow on any console page, <768px sidebar in a 312px Sheet, KPI grids
  * sm:2/lg:4 with charts lg:2, tables scroll horizontally inside their
- * container instead of the page, Chinese only and light only (also with the
- * OS dark preference).
+ * container instead of the page, Chinese only and light / dark theming (the OS
+ * preference decides the default theme).
  */
 test.describe("console responsive and presentation", () => {
-  test("all console pages have no horizontal overflow and stay Chinese / light only", async ({
+  test("all console pages have no horizontal overflow and stay Chinese with a theme toggle", async ({
     page,
   }) => {
     await gotoAuthenticated(page, "/");
@@ -42,7 +37,7 @@ test.describe("console responsive and presentation", () => {
     }
   });
 
-  test("stays light on console pages even when the OS prefers dark mode", async ({ browser }) => {
+  test("follows the OS dark preference by default on console pages", async ({ browser }) => {
     const context = await browser.newContext({
       colorScheme: "dark",
       viewport: { width: 1440, height: 900 },
@@ -58,10 +53,10 @@ test.describe("console responsive and presentation", () => {
         fg: getComputedStyle(document.body).color,
       }));
       expect(colors, path).toEqual({
-        dark: false,
-        theme: "light",
-        bg: "rgb(245, 245, 245)",
-        fg: "rgb(24, 24, 27)",
+        dark: true,
+        theme: "dark",
+        bg: "rgb(15, 15, 17)",
+        fg: "rgb(250, 250, 250)",
       });
     }
     await context.close();

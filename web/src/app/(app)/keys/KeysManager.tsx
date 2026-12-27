@@ -8,12 +8,12 @@ import {
   AlertDialog,
   ClearFiltersButton,
   CopyButton,
-  CursorPagination,
   DateTimeField,
   EmptyState,
   FilterCapsule,
   FormField,
   Modal,
+  Pagination,
   RowActionButtons,
   SearchCapsule,
   Skeleton,
@@ -36,6 +36,7 @@ import {
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canWriteKeys,
@@ -58,7 +59,8 @@ type KeysManagerProps = {
   project: { id: string; name: string; status: string } | null;
   initialStatus: string;
   initialQ: string;
-  cursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   nextCursor: string | null;
   keys: APIKeyItem[];
   error: { message: string; requestId: string | null } | null;
@@ -82,11 +84,12 @@ export function KeysManager({
   project,
   initialStatus,
   initialQ,
-  cursor,
+  cursorTrail,
   nextCursor,
   keys,
   error,
 }: KeysManagerProps) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
   const router = useRouter();
   const { csrfToken } = useSession();
   const writable = canWriteKeys(role);
@@ -290,11 +293,12 @@ export function KeysManager({
           </div>
         ) : null}
 
-        <CursorPagination
-          hasPrev={cursor !== ""}
-          hasNext={nextCursor !== null}
-          onFirst={() => navigate({ cursor: "" })}
-          onNext={() => navigate({ cursor: nextCursor ?? "" })}
+        <Pagination
+          totalPages={pager.totalPages}
+          page={pager.page}
+          onPageChange={(next) =>
+            navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+          }
           ariaLabel="API Key 列表分页"
         />
       </div>

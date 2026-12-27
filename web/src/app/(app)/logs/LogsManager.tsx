@@ -6,14 +6,15 @@ import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import {
   ClearFiltersButton,
   CopyButton,
-  CursorPagination,
   EmptyState,
   FilterCapsule,
+  Pagination,
   SearchCapsule,
   TimeRangeCapsule,
 } from "@/components/ui";
 import { formatTime, formatDuration, formatTokens } from "@/lib/format";
 import { buildQueryString } from "@/lib/query";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import {
   LOGS_RANGES,
   buildLogsClearQuery,
@@ -71,7 +72,7 @@ export function LogsManager({
   from,
   to,
   sort,
-  cursor,
+  cursorTrail,
   records,
   nextCursor,
   listError,
@@ -90,7 +91,8 @@ export function LogsManager({
   from: string;
   to: string;
   sort: string;
-  cursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   records: CallRecordItem[];
   nextCursor: string | null;
   listError: { message: string; requestId: string | null } | null;
@@ -98,6 +100,7 @@ export function LogsManager({
   detail: DetailState | null;
 }) {
   const router = useRouter();
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
 
   // URL query params: the list filter is `request_id_filter` (so `request_id`
   // is reserved for the detail drawer deep link). The API receives `request_id`.
@@ -339,11 +342,12 @@ export function LogsManager({
         </Table>
       ) : null}
 
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextCursor !== null}
-        onFirst={() => navigate({ cursor: "" })}
-        onNext={() => navigate({ cursor: nextCursor ?? "" })}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        onPageChange={(next) =>
+          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+        }
         ariaLabel="调用记录分页"
       />
 

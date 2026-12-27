@@ -7,7 +7,7 @@
 - `web/` 从 `heroui-template` 当前重构后的 `feat/template-core` HEAD 复制（App Shell、Primitives 收拢到 `components/ui`、Charts、Route Config、默认 Server Component 约定、测试脚手架）。
 - 技术栈：Next.js 16.5 App Router、React 19.3、HeroUI v3（`@heroui/react` 3.2.9 + `@heroui/styles` 3.2.9）、Tailwind CSS v4、Recharts 3、pnpm 10、TypeScript、Vitest、Playwright（desktop 1440×900 + mobile 390×844）。
 - **界面语言：仅中文**（模板/代码/路由路径用英文，可见文案全部中文；v1 不引入 i18n 框架）。
-- **暗色模式：v1 不做**（模板 light only，`data-theme="light"`）。
+- **主题**：浅色 + 暗色，由 `next-themes` 管理（同时写 `<html>` 的 `class` 与 `data-theme`，默认跟随系统偏好 `system`，用户可在页头「切换主题」手动切换并持久化到 `localStorage`）；token 见 `globals.css` 的 light / `.dark` 两组，图表色值走 CSS 变量（`--chart-*`）。
 - 复制后删除模板的 Sample Page 组合（`src/components/dashboard/*`、`src/lib/dashboard*.ts`、`src/lib/employees.ts`）与 `/example` 示例页；保留其 shell / ui / charts / route config / layout 常量 / 测试底座。
 
 ## 2. 路由与页面清单
@@ -109,7 +109,7 @@
 - 数据：`GET /models/summary`、`GET /models`（`q`、`sort=name|price`、`budget=all|non_budget|budget`、`cursor`、`limit=20`）；RBAC 读取（所有 active 角色可见）。
 - 内容块：顶部 KPI 四卡（可用模型 N 个、不扣预算模型 N 个 + 副标题「费用由公司承担，不计入你的预算」、最高输入价 USD /M + 模型名、最低输入价 USD /M + 模型名）+ 区块标题「全部模型」与说明（原价 = 列表价 USD；折后价 = 预算账本实际扣除 pt）+ 筛选行（搜索胶囊 `?q=` 服务端搜索 300ms 防抖 `router.replace` 并丢弃 `cursor`；预算筛选胶囊 全部 / 不扣预算 / 扣预算 → `?budget=`；排序切换 按价格 / 按名称 → `?sort=price|name`；有筛选时显示「清除筛选」）+ 模型卡片网格（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`）+ 游标分页（每页 20 条）。
 - 模型卡片：`model_name`（等宽）、provider、徽章（不扣预算 / 原价 / 折后价；`deprecated` 附「已弃用」）、价格分项行「输入 / 输出 / 缓存读」并列展示原价（`$1.00 /M`）与折后 pt 价（`1.00 /M pt`；v1 不展示缓存写），上下文窗口、最大输出、模态 chips；不展示 `router_model_id` 与「协议」徽章；无当前生效价格时显示「暂无生效价格」。
-- 状态：路由骨架加载（`loading.tsx`）、空态（无匹配筛选 →「没有符合条件的模型」+ 清除筛选；目录为空 →「暂无可调用模型」）、错误内联卡（`ConsoleErrorCard` + `RetryButton`）、403 `ForbiddenCard`；仅中文、仅 light、390×844 无横向溢出。
+- 状态：路由骨架加载（`loading.tsx`）、空态（无匹配筛选 →「没有符合条件的模型」+ 清除筛选；目录为空 →「暂无可调用模型」）、错误内联卡（`ConsoleErrorCard` + `RetryButton`）、403 `ForbiddenCard`；仅中文、浅色 / 暗色主题、390×844 无横向溢出。
 
 ### 5.8 登录 `/login` 与邀请接受 `/invite/[token]`
 - `/login`：卡片（品牌 + 标题 + 邮箱 + 密码 + 登录按钮）；错误统一显示「邮箱或密码错误」；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/`；无「忘记密码」入口（#8）。
@@ -141,7 +141,7 @@
 - `routes.tsx`：换成本平台 10 条路由
 
 ### 新增（基于 `@heroui/react` 3.2.9 已装原语，封装到 `web/src/components/ui/`）
-- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`CursorPagination`（游标分页条：返回第一页 / 下一页，client `onFirst`/`onNext` 与 server `prevHref`/`nextHref` 两种用法）、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`DateTimeField`（HeroUI `DatePicker` 封装，用于 Key 过期时间）、`ClearFiltersButton`（清除筛选）
+- `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`Pagination`（HeroUI `Pagination` 封装：上一页 / 页码 / 下一页 / 省略号，client `onPageChange` 与 server `pageHrefs` 两种用法）、`ThemeToggle`（页头浅色 / 暗色切换）、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`DateTimeField`（HeroUI `DatePicker` 封装，用于 Key 过期时间）、`ClearFiltersButton`（清除筛选）
 - 数据层：`lib/session.ts`（服务端取 session/redirect）、`lib/api.ts`（同源 fetch 封装 + 错误 envelope 解析 + request_id）、`SessionProvider`（client context 提供 CSRF token）
 - 认证页：`/login`、`/invite/[token]` 与 `(auth)` layout
 
@@ -165,7 +165,7 @@
 - **服务端搜索**：列表搜索走服务端 `q` 参数（`/members`、`/invitations`、`/projects`、`/models`：大小写不敏感子串），搜索胶囊防抖 300ms 后 `router.replace` 写入 URL 并丢弃 `cursor`，由 Server Component 重新请求；`/keys` 因单项目 Key 有限仍为客户端过滤当前页。
 - **筛选行**：列表筛选行不包卡片，直接位于表格上方，由「搜索胶囊」（HeroUI `SearchField`，左侧放大镜、右侧清除 ×）与「筛选胶囊」（HeroUI `Dropdown` 单选菜单，图标 + 名称；已筛选时显示「名称：当前值」并以强调色文字高亮，菜单首项为「全部…」）组成；存在筛选时行尾显示「清除筛选」按钮。非时间筛选统一用漏斗图标，时间范围用日历图标；`aria-label` 沿用各筛选原有名称。
 - **搜索触发**：文本搜索防抖 300ms 后写入 URL（`router.replace`），Enter 与清空立即生效，中文输入法组合输入期间不触发；需要完整值的精确查找（如 `/ops/users` 邮箱、`request_id`）按 Enter 提交。筛选胶囊与时间范围选择用 `router.push`（可后退回上一筛选状态）。
-- **游标分页**：所有列表使用共享 `CursorPagination`（返回第一页 / 下一页；不透明 `cursor` / `next_cursor`，见 `docs/api/console-api.md` §4）；控制台列表（`/keys`、`/logs`、`/projects`、`/members` 的成员与邀请、`/models`）每页 20 条（`lib/consoleModel.ts` 的 `CONSOLE_LIST_LIMIT`，与运维后台一致；后端默认 50 / 最大 100 不变）；翻页保留当前搜索/筛选参数，修改搜索/筛选时丢弃 `cursor`；单页列表不渲染分页条。
+- **游标分页**：所有列表使用共享 `Pagination`（包装 HeroUI `Pagination`：上一页 / 页码 / 下一页 / 省略号）；接口只返回 `next_cursor`（见 `docs/api/console-api.md` §4），页码由已访问的游标轨迹推导：`cursor` 参数携带逗号分隔的轨迹（`c1,c2,…,c(N−1)` 表示第 N 页，第 1 页省略），因此任意已知页可直达、可分享、刷新不丢；控制台列表（`/keys`、`/logs`、`/projects`、`/members` 的成员与邀请与提额申请、`/models`、`/personal` 的「我的申请」）每页 20 条（`lib/consoleModel.ts` 的 `CONSOLE_LIST_LIMIT`，与运维后台一致；后端默认 50 / 最大 100 不变）；翻页保留当前搜索/筛选参数，修改搜索/筛选时丢弃 `cursor`；单页列表不渲染分页条。
 - **时间范围**：`/logs` 用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），`/usage` 用 `range=24h|7d|30d|90d|custom`（`custom` 携带 UTC `from`/`to`），`/personal` 用 `range=today|7d|14d|30d|custom`（`today` = 浏览器本地时区当日 00:00 至今，`custom` 携带 UTC `from`/`to`，最多可查过去 30 天；粒度用 `granularity=hour|day`，单模型趋势用 `model=`）；自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 与 `/personal` 保留时间范围 `Tabs` 作为主切换。
 - **组件优先**：以上组件优先使用已安装的 `@heroui/react` 3.2.9（`SearchField`、`Dropdown`、`Popover`/`DateRangePicker`、`Tabs`、`Button`、`Tooltip`），图标沿用 `web/src/components/icons.tsx` 自有描边图标集。
 
@@ -173,7 +173,7 @@
 
 - 响应式：≥768px 桌面侧栏；<768px 顶部菜单 + 312px `Sheet` 抽屉；KPI 网格 `sm:2/lg:4`；图表两列 `lg:2`；表格横向滚动（`Table.ScrollContainer`）；调用详情在移动端全屏 Sheet。E2E 覆盖 1440×900 与 390×844。
 - 本地化：界面**仅中文**；不引入 i18n 框架；代码、路由路径、API 字段英文。
-- 主题：仅 light（`data-theme="light"`）；暗色模式列为后续，不在 v1。
+- 主题：浅色 + 暗色。`next-themes`（`attribute={["class", "data-theme"]}`，默认 `system`，`localStorage` 键 `theme`）挂在 `AppProviders`；`ThemeToggle` 在 `AppHeader`（控制台）与 `OpsTopBar`（运维）右侧；`globals.css` 同时定义浅色与 `.dark` 两套 token 与 `--chart-*` 变量，图表与 tooltip 跟随主题；`global-error.tsx` 用内联样式表跟随 `prefers-color-scheme`。
 
 ## 9. 测试
 
@@ -193,4 +193,4 @@
 - #12：前端错误上报/追踪字段的接入（request_id 展示已有，前端日志接入待 #12）。
 - ~~部署票（未建）：`CONSOLE_API_URL` 各环境取值、`web/` 的部署方式。~~ → 已由 #18 定稿：`docs/operations/deployment.md`（`web` 经 `console.<domain>` 公网 Gateway，`console-api` 仅集群内、`CONSOLE_API_URL` 为集群内 Service 地址；`ops.<domain>` 走内网 Gateway）。
 - 已由 #19 定稿：运维 `/ops` 页面（`web/` 的 `(ops)` 路由组 + 独立部署单元 `ops-api`，见 `docs/architecture/ops-console.md`）；控制台新增 `(auth)` 路由 `/reset/[token]`。
-- 后续：暗色模式、i18n（中/英）。
+- 后续：i18n（中/英）。

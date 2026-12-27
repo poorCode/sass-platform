@@ -6,12 +6,12 @@ import { Button, Card, Label, ListBox, Select, Table } from "@heroui/react";
 import {
   AlertDialog,
   ClearFiltersButton,
-  CursorPagination,
   EmptyState,
   FilterCapsule,
   FormField,
   InitialsAvatar,
   Modal,
+  Pagination,
   RowActionButtons,
   SearchCapsule,
   Spinner,
@@ -28,6 +28,7 @@ import {
 } from "@/components/console";
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import { formatPt, formatRole, formatTime } from "@/lib/format";
 import {
   canApproveQuotaRequest,
@@ -86,30 +87,33 @@ export function MembersManager({
   org,
   members,
   memberQ,
-  memberCursor,
+  memberCursorTrail,
   memberNextCursor,
   invitations,
   invitationQ,
-  invitationCursor,
+  invitationCursorTrail,
   invitationNextCursor,
   quotaRequests,
   quotaRequestStatus,
-  quotaRequestCursor,
+  quotaRequestCursorTrail,
   quotaRequestNextCursor,
 }: {
   session: SessionResponse;
   org: OrgItem | null;
   members: MemberItem[];
   memberQ: string;
-  memberCursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  memberCursorTrail: string[];
   memberNextCursor: string | null;
   invitations: InvitationItem[];
   invitationQ: string;
-  invitationCursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  invitationCursorTrail: string[];
   invitationNextCursor: string | null;
   quotaRequests: AdminQuotaRequestItem[];
   quotaRequestStatus: string;
-  quotaRequestCursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  quotaRequestCursorTrail: string[];
   quotaRequestNextCursor: string | null;
 }) {
   const role = session.role;
@@ -133,13 +137,19 @@ export function MembersManager({
   const { csrfToken } = useSession();
   const router = useRouter();
 
+  const memberPager = cursorPaginationState(memberCursorTrail, memberNextCursor);
+  const invitationPager = cursorPaginationState(invitationCursorTrail, invitationNextCursor);
+  const quotaRequestPager = cursorPaginationState(
+    quotaRequestCursorTrail,
+    quotaRequestNextCursor,
+  );
   const currentQuery: MembersQueryState = {
     mq: memberQ,
     iq: invitationQ,
-    mcursor: memberCursor,
-    icursor: invitationCursor,
+    mcursor: serializeCursorTrail(memberCursorTrail),
+    icursor: serializeCursorTrail(invitationCursorTrail),
     rq_status: quotaRequestStatus,
-    rcursor: quotaRequestCursor,
+    rcursor: serializeCursorTrail(quotaRequestCursorTrail),
   };
   const navigate = (updates: Partial<MembersQueryState>, opts: { replace?: boolean } = {}) => {
     const href = quotaRequestHistoryHref(currentQuery, updates);
@@ -278,11 +288,14 @@ export function MembersManager({
         </Table>
       )}
 
-      <CursorPagination
-        hasPrev={memberCursor !== ""}
-        hasNext={memberNextCursor !== null}
-        onFirst={() => navigate({ mcursor: "" })}
-        onNext={() => navigate({ mcursor: memberNextCursor ?? "" })}
+      <Pagination
+        totalPages={memberPager.totalPages}
+        page={memberPager.page}
+        onPageChange={(next) =>
+          navigate({
+            mcursor: serializeCursorTrail(memberPager.pageTrails[next - 1] ?? []),
+          })
+        }
         ariaLabel="成员列表分页"
       />
 
@@ -293,9 +306,12 @@ export function MembersManager({
         q={invitationQ}
         onSearch={(next) => navigate({ iq: next, icursor: "" }, { replace: true })}
         onClearSearch={() => navigate({ iq: "", icursor: "" }, { replace: true })}
-        cursor={invitationCursor}
-        nextCursor={invitationNextCursor}
-        onNavigate={(next) => navigate({ icursor: next })}
+        pager={invitationPager}
+        onPageChange={(next) =>
+          navigate({
+            icursor: serializeCursorTrail(invitationPager.pageTrails[next - 1] ?? []),
+          })
+        }
         onResend={(resp) => {
           setSecret({
             title: "邀请已重新发送",
@@ -313,8 +329,12 @@ export function MembersManager({
           callerUserID={session.user.id}
           requests={quotaRequests}
           status={quotaRequestStatus}
-          cursor={quotaRequestCursor}
-          nextCursor={quotaRequestNextCursor}
+          pager={quotaRequestPager}
+          onPageChange={(next) =>
+            navigate({
+              rcursor: serializeCursorTrail(quotaRequestPager.pageTrails[next - 1] ?? []),
+            })
+          }
           onStatusChange={(next) =>
             navigate({
               // The default filter is pending and is omitted from the URL.
@@ -322,7 +342,6 @@ export function MembersManager({
               rcursor: "",
             })
           }
-          onNavigate={(next) => navigate({ rcursor: next })}
         />
       ) : null}
 
@@ -831,9 +850,8 @@ function InvitationsCard({
   q,
   onSearch,
   onClearSearch,
-  cursor,
-  nextCursor,
-  onNavigate,
+  pager,
+  onPageChange,
   onResend,
 }: {
   canManage: boolean;
@@ -842,9 +860,8 @@ function InvitationsCard({
   q: string;
   onSearch: (next: string) => void;
   onClearSearch: () => void;
-  cursor: string;
-  nextCursor: string | null;
-  onNavigate: (nextCursor: string) => void;
+  pager: ReturnType<typeof cursorPaginationState>;
+  onPageChange: (page: number) => void;
   onResend: (resp: InvitationCreatedResp) => void;
 }) {
   const { csrfToken } = useSession();
@@ -972,11 +989,10 @@ function InvitationsCard({
         </Table.ScrollContainer>
       </Table>
     )}
-    <CursorPagination
-      hasPrev={cursor !== ""}
-      hasNext={nextCursor !== null}
-      onFirst={() => onNavigate("")}
-      onNext={() => onNavigate(nextCursor ?? "")}
+    <Pagination
+      totalPages={pager.totalPages}
+      page={pager.page}
+      onPageChange={onPageChange}
       ariaLabel="邀请列表分页"
     />
     {revokeTarget ? (
@@ -1379,18 +1395,16 @@ function QuotaRequestsCard({
   callerUserID,
   requests,
   status,
-  cursor,
-  nextCursor,
+  pager,
+  onPageChange,
   onStatusChange,
-  onNavigate,
 }: {
   callerUserID: string;
   requests: AdminQuotaRequestItem[];
   status: string;
-  cursor: string;
-  nextCursor: string | null;
+  pager: ReturnType<typeof cursorPaginationState>;
+  onPageChange: (page: number) => void;
   onStatusChange: (next: string) => void;
-  onNavigate: (nextCursor: string) => void;
 }) {
   const { csrfToken } = useSession();
   const router = useRouter();
@@ -1512,11 +1526,10 @@ function QuotaRequestsCard({
           </Table.ScrollContainer>
         </Table>
       )}
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextCursor !== null}
-        onFirst={() => onNavigate("")}
-        onNext={() => onNavigate(nextCursor ?? "")}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        onPageChange={onPageChange}
         ariaLabel="提额申请列表分页"
       />
 

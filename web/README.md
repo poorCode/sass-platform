@@ -9,7 +9,10 @@ removed (IMP-01 / T-WEB-07).
   个人额度, 模型价格) plus the footer group (接入文档 link + 退出登录 action). The shell
   (`components/shell`), Primitives (`components/ui`), Chart Primitives
   (`components/charts`) and layout constants (`src/lib/layout.ts`) are retained.
-- UI copy is Chinese only; light theme only (`data-theme="light"`).
+- UI copy is Chinese only; light + dark theme via `next-themes` (`class` +
+  `data-theme` on `<html>`, default `system`, persisted in `localStorage`;
+  `ThemeToggle` in `AppHeader` / `OpsTopBar`; tokens in `src/app/globals.css`
+  light and `.dark` blocks, charts read `--chart-*` CSS variables).
   Document title template is `%s · 模型开放平台`.
 - `src/lib/template-cleanup.test.ts` guards against reintroducing references to
   the removed template sample assets; `src/lib/app-conventions.test.ts` guards
@@ -48,8 +51,9 @@ removed (IMP-01 / T-WEB-07).
   (`window.onerror` / `unhandledrejection`) → dedupe → `POST /console/api/client-errors`,
   silent on failure.
 - **New UI primitives** in `src/components/ui`: `Modal`, `AlertDialog`, `Toast`,
-  `Tooltip`, `CursorPagination` (cursor pagination bar: 返回第一页 / 下一页,
-  client callbacks or server `Link` hrefs), `EmptyState`, `Skeleton`, `Spinner`,
+  `Tooltip`, `Pagination` (HeroUI `Pagination` numbered pages with 上一页 / 下一页,
+  client `onPageChange` or server `pageHrefs`), `ThemeToggle`, `EmptyState`,
+  `Skeleton`, `Spinner`,
   `CopyButton`, `CodeBlock`, `FormField`, `RowActionButtons` (icon-only row
   actions with Tooltip), `SearchCapsule` (debounced/Enter HeroUI `SearchField`),
   `FilterCapsule` (HeroUI `Dropdown` single-select menu), `TimeRangeCapsule`

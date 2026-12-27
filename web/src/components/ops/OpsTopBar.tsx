@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Button, cn } from "@heroui/react";
 import { LogOutIcon } from "@/components/icons";
-import { Spinner, showErrorToast } from "@/components/ui";
+import { Spinner, ThemeToggle, showErrorToast } from "@/components/ui";
 import { opsUserFacingError } from "@/lib/opsModel";
 import { useOpsSession } from "./OpsSessionProvider";
 
@@ -88,6 +88,7 @@ export function OpsTopBar() {
         >
           {session.user.email}
         </span>
+        <ThemeToggle />
         <Button
           size="sm"
           variant="ghost"

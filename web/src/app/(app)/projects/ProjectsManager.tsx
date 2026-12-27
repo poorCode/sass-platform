@@ -6,10 +6,10 @@ import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
   ClearFiltersButton,
-  CursorPagination,
   EmptyState,
   FormField,
   Modal,
+  Pagination,
   RowActionButtons,
   SearchCapsule,
   Spinner,
@@ -20,6 +20,7 @@ import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canManageProjects,
@@ -41,15 +42,17 @@ export function ProjectsManager({
   role,
   projects,
   initialQ,
-  cursor,
+  cursorTrail,
   nextCursor,
 }: {
   role: string;
   projects: ProjectItem[];
   initialQ: string;
-  cursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   nextCursor: string | null;
 }) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
   const { csrfToken } = useSession();
   const router = useRouter();
   const writable = canManageProjects(role);
@@ -186,11 +189,12 @@ export function ProjectsManager({
         </Table>
       )}
 
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextCursor !== null}
-        onFirst={() => navigate({ cursor: "" })}
-        onNext={() => navigate({ cursor: nextCursor ?? "" })}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        onPageChange={(next) =>
+          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+        }
         ariaLabel="项目列表分页"
       />
 

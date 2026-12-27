@@ -7,6 +7,7 @@ import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/c
 import { getRouteById } from "@/lib/routes";
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT, logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import { LogsManager, type DetailState } from "./LogsManager";
 import type {
   APIKeyListResp,
@@ -75,7 +76,7 @@ export default async function LogsPage({
   const requestIdFilter = param(params, "request_id_filter");
   const parsedRange = parseLogsRange(param(params, "range"), param(params, "from"), param(params, "to"));
   const { from, to } = logsRangeBounds(parsedRange);
-  const cursor = param(params, "cursor");
+  const cursorTrail = parseCursorTrail(param(params, "cursor"));
   const sort = param(params, "sort");
   const detailRequestId = param(params, "request_id");
 
@@ -90,7 +91,7 @@ export default async function LogsPage({
     to,
     sort,
     limit: LOG_LIMIT,
-    cursor,
+    cursor: activeCursor(cursorTrail),
   });
 
   const [recordsRes, keysRes, modelsRes, detailRes] = await Promise.all([
@@ -143,7 +144,7 @@ export default async function LogsPage({
         from={from}
         to={to}
         sort={sort}
-        cursor={cursor}
+        cursorTrail={cursorTrail}
         records={recordsRes.ok ? recordsRes.data.items : []}
         nextCursor={recordsRes.ok ? recordsRes.data.next_cursor : null}
         listError={recordsRes.ok ? null : { message: recordsRes.message, requestId: recordsRes.requestId }}

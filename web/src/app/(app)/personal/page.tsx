@@ -6,6 +6,7 @@ import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/c
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import {
   buildPersonalUsageApiPath,
   parsePersonalGranularity,
@@ -52,7 +53,7 @@ export default async function PersonalPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const requestsCursor = param(params, "rcursor");
+  const requestsTrail = parseCursorTrail(param(params, "rcursor"));
   await requireSession();
 
   const now = new Date();
@@ -78,7 +79,10 @@ export default async function PersonalPage({
     to: bounds.to,
     model: modelFilter,
   });
-  const requestsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, cursor: requestsCursor });
+  const requestsQuery = buildQueryString({
+    limit: CONSOLE_LIST_LIMIT,
+    cursor: activeCursor(requestsTrail),
+  });
 
   const [quotaRes, keyRes, usageRes, requestsRes] = await Promise.all([
     pageFetch<PersonalQuotaResp>("/personal/quota"),
@@ -136,7 +140,7 @@ export default async function PersonalPage({
         <PersonalQuotaRequestCard
           requests={requestsRes.data.items}
           nextCursor={requestsRes.data.next_cursor}
-          hasPrev={requestsCursor !== ""}
+          cursorTrail={requestsTrail}
           pageQuery={{
             range: parsedRange.range,
             granularity,

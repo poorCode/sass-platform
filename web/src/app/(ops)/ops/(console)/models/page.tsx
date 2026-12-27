@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Table } from "@heroui/react";
-import { CursorPagination, EmptyState } from "@/components/ui";
+import { EmptyState, Pagination } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
@@ -14,6 +14,12 @@ import {
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
 import { buildQueryString } from "@/lib/query";
+import {
+  activeCursor,
+  cursorPaginationState,
+  parseCursorTrail,
+  serializeCursorTrail,
+} from "@/lib/cursorPagination";
 import { formatMultiplier, formatTime } from "@/lib/format";
 import { ModelsFilterForm } from "./ModelsFilterForm";
 
@@ -46,20 +52,28 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
   const params = await searchParams;
   const status = first(params.status);
   const q = first(params.q);
-  const cursor = first(params.cursor);
+  const trail = parseCursorTrail(first(params.cursor));
 
   const validStatus = MODEL_STATUSES.includes(status as (typeof MODEL_STATUSES)[number])
     ? status
     : "";
-  const query = buildQueryString({ status: validStatus, q: q.trim(), limit: PAGE_LIMIT, cursor });
-  const data = await opsPageFetch<OpsModelListResponse>(`/models?${query}`);
-  const nextQuery = buildQueryString({
+  const query = buildQueryString({
     status: validStatus,
     q: q.trim(),
-    cursor: data.next_cursor ?? "",
+    limit: PAGE_LIMIT,
+    cursor: activeCursor(trail),
   });
-  const nextHref = data.next_cursor ? `/ops/models?${nextQuery}` : null;
-  const filterQuery = buildQueryString({ status: validStatus, q: q.trim() });
+  const data = await opsPageFetch<OpsModelListResponse>(`/models?${query}`);
+  const pager = cursorPaginationState(trail, data.next_cursor);
+  // Page 1 has no cursor; page N carries the cursor trail c1,…,c(N−1).
+  const pageHrefs = pager.pageTrails.map((pageTrail) => {
+    const pageQuery = buildQueryString({
+      status: validStatus,
+      q: q.trim(),
+      cursor: serializeCursorTrail(pageTrail),
+    });
+    return pageQuery ? `/ops/models?${pageQuery}` : "/ops/models";
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -113,11 +127,10 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
         </Table>
       )}
 
-      <CursorPagination
-        hasPrev={cursor !== ""}
-        hasNext={nextHref !== null}
-        prevHref={`/ops/models${filterQuery ? `?${filterQuery}` : ""}`}
-        nextHref={nextHref ?? undefined}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        pageHrefs={pageHrefs}
         ariaLabel="模型列表分页"
       />
     </div>

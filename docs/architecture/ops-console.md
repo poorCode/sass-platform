@@ -26,7 +26,7 @@
 ## 2. 部署单元与边界
 
 - **`ops-api`**：独立 Go 二进制/镜像与 `etc/ops-api.yaml`，与 `gateway`/`console-api`/`usage` 同 PG/Redis；进程隔离于公网 `console-api`。**仅在内部网络可达**：无任何公网入口；`web` 经内网 Higress Gateway `ops.<domain>`（不分配公网 IP）访问，`/ops/api` 由 `web` 反代到集群内 `ops-api` Service；`ops-api` 自身只暴露集群内 `*-metrics:6060`（`DevServer` pprof 关闭）与 `/healthz`、`/readyz`。Host/入口/`OPS_API_URL`/副本与资源见 `docs/operations/deployment.md` §2、§5 与 ADR-0021。
-- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文、仅 light（沿用 #11 约定）。`OPS_API_URL` 各环境取值见 `docs/operations/deployment.md` §3。
+- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文，浅色 / 暗色主题沿用 #11 约定（顶栏「切换主题」）。`OPS_API_URL` 各环境取值见 `docs/operations/deployment.md` §3。
 - 部署单元总数由三个变为四个：`gateway`、`console-api`、`usage`、`ops-api`。
 
 ## 3. 账号、登录与会话
@@ -150,7 +150,7 @@
 
 ## 5. 页面规格（`web/` 的 `(ops)` 路由组）
 
-- 路由（扁平、无租户 `AppShell`、极简 layout：顶栏品牌 + 当前 ops 用户 + 退出登录）：`/ops/login`（无 layout 或独立 `(ops-auth)` 最小卡片）、`/ops`（模型目录首页，重定向或直接渲染模型列表）、`/ops/models`、`/ops/models/new`、`/ops/models/[id]`、`/ops/orgs`、`/ops/orgs/[id]`、`/ops/users`。界面仅中文、仅 light。
+- 路由（扁平、无租户 `AppShell`、极简 layout：顶栏品牌 + 当前 ops 用户 + 退出登录）：`/ops/login`（无 layout 或独立 `(ops-auth)` 最小卡片）、`/ops`（模型目录首页，重定向或直接渲染模型列表）、`/ops/models`、`/ops/models/new`、`/ops/models/[id]`、`/ops/orgs`、`/ops/orgs/[id]`、`/ops/users`。界面仅中文，浅色 / 暗色主题（顶栏「切换主题」）。
 - 数据获取沿用 #11/ADR-0016 模式：Server Component 取数（转发 cookie、生成 `x-request-id`），`(ops)` 布局先调 `GET /ops/api/session`，401 → 重定向 `/ops/login`；Client Component 做交互并带 `X-CSRF-Token`；URL query 驱动筛选/分页；不引客户端缓存库。
 - 列表交互（操作列图标按钮、搜索胶囊 / 筛选胶囊、清除筛选）沿用 `console-ia.md` §7「列表交互约定」。
 - `/ops/login`：卡片（品牌 + 邮箱 + 密码 + 登录按钮）；统一凭据错误文案；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/ops`。
@@ -177,7 +177,7 @@
 | T-OPS-07 | 集成 | Org 挂起后控制台登录与全部 API 调用被拒并在恢复后恢复；User 停用撤销全部会话、Membership 保留、登录拒绝，启用后恢复 |
 | T-OPS-08 | 集成 | 密码重置令牌：1 小时过期、一次性、再次生成使旧令牌失效；`POST /console/api/auth/reset-password` 设新密码、撤销全部会话、写审计；ops 不见明文密码；无效/过期/已用统一失败 |
 | T-OPS-09 | 集成 | 运维审计：每次 ops 写操作与业务变更同事务写 `ops_audit_events`；影响租户的操作双写租户 `audit_events`（`actor=ops_admin:<opu_id>`）；`before`/`after` 不含密码/令牌明文；24 个月保留 |
-| T-OPS-10 | E2E（Playwright，双 viewport，仅内网） | `/ops/login`、模型列表/新建/编辑/状态切换/价格新增/pt 倍率（默认 `1.000000`、`0` 显示「不扣预算」、编辑生效）、Org 开通（邀请链接一次性展示）、Org 挂起/恢复、配额编辑、User 搜索/停用/重置链接一次性展示；401 跳 `/ops/login`；CSRF 失败提示；仅中文/仅 light |
+| T-OPS-10 | E2E（Playwright，双 viewport，仅内网） | `/ops/login`、模型列表/新建/编辑/状态切换/价格新增/pt 倍率（默认 `1.000000`、`0` 显示「不扣预算」、编辑生效）、Org 开通（邀请链接一次性展示）、Org 挂起/恢复、配额编辑、User 搜索/停用/重置链接一次性展示；401 跳 `/ops/login`；CSRF 失败提示；仅中文；浅色 / 暗色主题 |
 | T-OPS-11 | 单元 | `opsctl ops-admin create/list/disable/enable/reset-password` 直连 PG：Argon2id 哈希、唯一 email、disable 撤销会话；密码不从命令行参数读取 |
 
 - CI 门禁：`ops-api` 的测试并入 `backend` job（新增测试路径同 `go test -race ./...`）；`web` job 的 E2E 增加 `(ops)` 路由 spec（仅内网/CI 环境）；部署层对公网拦截 `/ops` 与 `/ops/api` 的验证由 #18 的部署检查覆盖。

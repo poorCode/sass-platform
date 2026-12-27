@@ -26,7 +26,6 @@ export { RowActionButtons } from "./RowActionButtons";
 export type { RowActionButton } from "./RowActionButtons";
 export { FilterCapsule, type FilterCapsuleOption, type FilterCapsuleProps } from "./FilterCapsule";
 export { ClearFiltersButton } from "./ClearFiltersButton";
-export { CursorPagination, type CursorPaginationProps } from "./CursorPagination";
 export { SearchCapsule, type SearchCapsuleProps } from "./SearchCapsule";
 export {
   DateRangeField,
@@ -59,6 +58,7 @@ export {
   type ToastPlacement,
 } from "./Toast";
 export { Tooltip, type TooltipProps } from "./Tooltip";
+export { ThemeToggle } from "./ThemeToggle";
 export { Pagination, pageWindow, type PaginationProps } from "./Pagination";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { Skeleton, SkeletonLines, type SkeletonProps } from "./Skeleton";

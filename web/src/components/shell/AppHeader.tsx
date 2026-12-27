@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Label, ListBox, Select } from "@heroui/react";
 import { MenuIcon, PanelLeftIcon } from "@/components/icons";
+import { ThemeToggle } from "@/components/ui";
 import { getPageTitle } from "@/lib/routes";
 import type { ProjectSummary } from "@/lib/sessionModel";
 import { resolveProjectId } from "@/lib/sessionModel";
@@ -127,11 +128,14 @@ export function AppHeader({
           {getPageTitle(pathname)}
         </h1>
       </div>
-      {showProject ? (
-        <Suspense fallback={null}>
-          <ProjectSelectorWithQuery projects={projects} pathname={pathname} />
-        </Suspense>
-      ) : null}
+      <div className="flex min-w-0 items-center gap-2">
+        {showProject ? (
+          <Suspense fallback={null}>
+            <ProjectSelectorWithQuery projects={projects} pathname={pathname} />
+          </Suspense>
+        ) : null}
+        <ThemeToggle />
+      </div>
     </header>
   );
 }

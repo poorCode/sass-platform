@@ -4,6 +4,7 @@ import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/conso
 import { requireSession } from "@/lib/session";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import {
   buildModelsApiQuery,
   parseModelsBudget,
@@ -40,8 +41,8 @@ export default async function ModelsPage({
   const q = param(params, "q");
   const sort = parseModelsSort(param(params, "sort"));
   const budget = parseModelsBudget(param(params, "budget"));
-  const cursor = param(params, "cursor");
-  const query = buildModelsApiQuery({ q, sort, budget, cursor });
+  const cursorTrail = parseCursorTrail(param(params, "cursor"));
+  const query = buildModelsApiQuery({ q, sort, budget, cursor: activeCursor(cursorTrail) });
 
   const [summaryRes, modelsRes] = await Promise.all([
     pageFetch<ModelSummaryResp>("/models/summary"),
@@ -75,7 +76,7 @@ export default async function ModelsPage({
         initialQ={q}
         sort={sort}
         budget={budget}
-        cursor={cursor}
+        cursorTrail={cursorTrail}
         nextCursor={modelsRes.ok ? modelsRes.data.next_cursor : null}
       />
     </PageContainer>
