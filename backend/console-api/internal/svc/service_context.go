@@ -15,6 +15,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/keys"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/middleware"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalkeys"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
@@ -35,6 +36,7 @@ type ServiceContext struct {
 	Org          *org.Service
 	Projects     *projects.Service
 	Keys         *keys.Service
+	PersonalKeys *personalkeys.Service
 	Quota        *quota.Service
 	Catalog      *catalog.Service
 	Audit        *audit.Service
@@ -72,9 +74,10 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	})
 	clientErrorsSvc := clienterrors.NewService(rds)
 	clientErrorsSvc.OnAccepted = reg.ClientError
-	orgSvc := org.NewService(db, clock.System{}, org.Config{SiteOrigin: c.Auth.SiteOrigin})
+	orgSvc := org.NewService(db, rds, clock.System{}, org.Config{SiteOrigin: c.Auth.SiteOrigin})
 	projectsSvc := projects.NewService(db, rds, clock.System{})
 	keysSvc := keys.NewService(db, rds, clock.System{})
+	personalKeysSvc := personalkeys.NewService(db, rds, clock.System{})
 	quotaSvc := quota.NewService(db, clock.System{})
 	catalogSvc := catalog.NewService(db, clock.System{})
 	auditSvc := audit.NewService(db)
@@ -92,6 +95,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Org:          orgSvc,
 		Projects:     projectsSvc,
 		Keys:         keysSvc,
+		PersonalKeys: personalKeysSvc,
 		Quota:        quotaSvc,
 		Catalog:      catalogSvc,
 		Audit:        auditSvc,

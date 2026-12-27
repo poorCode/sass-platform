@@ -57,8 +57,9 @@ const SlotsPerTest = 6
 
 // ConsoleSlots is the number of isolated console Organizations (indexed like
 // token slots: testIndex*6 + project*3 + retry) covering the write-heavy and
-// RBAC console E2E specs (6 test indices x 6 slots).
-const ConsoleSlots = 36
+// RBAC console E2E specs (7 test indices x 6 slots; test index 6 is reserved
+// for the /personal Personal API Key flows).
+const ConsoleSlots = 42
 
 // Options configures one seed run.
 type Options struct {

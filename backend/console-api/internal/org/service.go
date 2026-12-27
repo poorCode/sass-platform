@@ -20,11 +20,14 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
+	"github.com/zeromicro/go-zero/core/logx"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // Config is the org service configuration.
@@ -52,18 +55,55 @@ type RenameOrgInput struct {
 // Service implements the org / member / invitation use cases.
 type Service struct {
 	db    *sql.DB
+	rds   *redis.Redis
 	clk   clock.Clock
 	cfg   Config
 	audit *audit.Writer
 }
 
-// NewService creates the org Service.
-func NewService(db *sql.DB, clk clock.Clock, cfg Config) *Service {
+// NewService creates the org Service. rds may be nil (gateway auth-cache
+// invalidation on membership removal/leave becomes a no-op).
+func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
 	cfg.SiteOrigin = strings.TrimRight(cfg.SiteOrigin, "/")
-	return &Service{db: db, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
+}
+
+// invalidateMemberPersonalKeyAuthCache deletes the gateway auth-cache entries
+// of every Personal API Key of (orgID, userID) after the commit. Membership
+// status is part of the gateway's cached auth decision for personal keys
+// (ADR-0023, data-plane-gateway §2), so a removed/left member's key must fail
+// immediately rather than after the 60s positive TTL. A nil Redis client is a
+// no-op; errors are logged (the business change is already committed).
+func (s *Service) invalidateMemberPersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
+	if s.rds == nil {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND user_id = $2`, orgID, userID)
+	if err != nil {
+		logx.WithContext(ctx).Errorf("org: list personal key hashes for cache invalidation: %v", err)
+		return
+	}
+	defer rows.Close()
+	var hashes []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			logx.WithContext(ctx).Errorf("org: scan personal key hash: %v", err)
+			return
+		}
+		hashes = append(hashes, h)
+	}
+	if err := rows.Err(); err != nil {
+		logx.WithContext(ctx).Errorf("org: personal key hash rows: %v", err)
+		return
+	}
+	if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
+		logx.WithContext(ctx).Errorf("org: invalidate personal key auth cache: %v", err)
+	}
 }
 
 // callerMembership loads the caller's live active membership in the session's

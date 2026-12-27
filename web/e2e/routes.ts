@@ -49,6 +49,13 @@ export const ROUTES = [
     navGroup: "main",
   },
   {
+    path: "/personal",
+    heading: "个人额度",
+    navLabel: "个人额度",
+    documentTitle: `个人额度 · ${APP_TITLE}`,
+    navGroup: "main",
+  },
+  {
     path: "/docs",
     heading: "接入文档与错误码",
     navLabel: "接入文档",

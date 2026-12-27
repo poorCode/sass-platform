@@ -13,6 +13,7 @@ import (
 	keys "github.com/poorCode/sass-platform/backend/console-api/internal/handler/keys"
 	models "github.com/poorCode/sass-platform/backend/console-api/internal/handler/models"
 	org "github.com/poorCode/sass-platform/backend/console-api/internal/handler/org"
+	personal "github.com/poorCode/sass-platform/backend/console-api/internal/handler/personal"
 	projects "github.com/poorCode/sass-platform/backend/console-api/internal/handler/projects"
 	quota "github.com/poorCode/sass-platform/backend/console-api/internal/handler/quota"
 	session "github.com/poorCode/sass-platform/backend/console-api/internal/handler/session"
@@ -228,6 +229,30 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Method:  http.MethodPatch,
 					Path:    "/org",
 					Handler: org.PatchOrgHandler(serverCtx),
+				},
+			}...,
+		),
+		rest.WithPrefix("/console/api"),
+	)
+
+	server.AddRoutes(
+		rest.WithMiddlewares(
+			[]rest.Middleware{serverCtx.AuthMiddleware, serverCtx.CSRFMiddleware, serverCtx.RBACMiddleware},
+			[]rest.Route{
+				{
+					Method:  http.MethodGet,
+					Path:    "/personal/api-key",
+					Handler: personal.GetPersonalAPIKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/personal/api-key",
+					Handler: personal.CreatePersonalAPIKeyHandler(serverCtx),
+				},
+				{
+					Method:  http.MethodPost,
+					Path:    "/personal/api-key/rotate",
+					Handler: personal.RotatePersonalAPIKeyHandler(serverCtx),
 				},
 			}...,
 		),

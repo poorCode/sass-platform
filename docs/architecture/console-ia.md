@@ -32,9 +32,10 @@
 | `/logs` | 调用记录 | `logs` | wide |
 | `/projects` | 项目 | `projects` | wide |
 | `/members` | 成员与组织 | `members` | wide |
+| `/personal` | 个人额度 | `personal` | wide |
 | `/docs` | 接入文档与错误码 | `docs` | narrow |
 
-- Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
+- Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员、个人额度（后续加入「模型价格」）；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
 - 文档标题模板：`%s · 模型开放平台`（根 `layout.tsx` 的 metadata title template）；每页导出 `metadata`（用 `getRouteById(id)?.title`）。
 - 未匹配路由落到 `not-found.tsx`。
 
@@ -106,6 +107,11 @@
 - `/login`：卡片（品牌 + 标题 + 邮箱 + 密码 + 登录按钮）；错误统一显示「邮箱或密码错误」；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/`；无「忘记密码」入口（#8）。
 - `/invite/[token]`：校验令牌后展示（Org 名、邀请人、角色、过期/撤销状态）：无账号 → 设置密码 + 确认密码 → 提交建号并登录 → 跳 `/`；已有账号未登录 → 提示先登录（登录后回到本页自动接受）；无效/过期 → 状态页 + 提示联系邀请人。
 - 认证端点不需要 CSRF（未登录）。
+
+### 5.9 个人额度 `/personal`
+- 所有 active 角色（含 Viewer）可见，仅展示/操作本人数据。
+- 当前实现：**「我的 API Key」卡片**（`GET/POST /personal/api-key`、`POST /personal/api-key/rotate`）——无 Key 时「生成我的 API Key」→ 一次性明文 Modal（复制 + 强制「我已保存」才能关闭）；有 Key 时显示掩码 `sk-••••••••<last4>`（复制掩码）、状态 Chip、创建时间、最后使用时间（或「尚未使用」）、绑定 Project 名称，以及「重置 Key」→ AlertDialog 确认 → 新明文 Modal；组织无 active Project 时提示「请先创建项目后再生成个人 API Key」并链接到 `/projects`，不提供生成入口。
+- 后续票扩展（同一页面组合多个卡片组件）：额度卡、本月 KPI、用量与花费图表、按模型细分表、额度规则卡、提额申请入口与历史。
 
 （以上页面与 #9 端点一一对应；具体字段以 `docs/api/console-api.md` 为准。）
 

@@ -170,6 +170,21 @@
 
 完整表见 `docs/architecture/ops-console.md` §6：`T-OPS-01..11`（身份隔离、ops 会话/CSRF/失败计数、模型状态机与乐观锁、价格半开区间、快照刷新与配额即时生效、Org 开通邀请、Org 挂起/User 停用、密码重置令牌、运维审计双写、E2E、`opsctl` 单测）。`ops-api` 测试并入 `backend` job；`web` E2E 增加 `(ops)` 路由 spec。
 
+### 3.11 个人额度、个人 API Key 与提额申请（ADR-0023）
+
+| 编号 | 层级 | 必测项 |
+|---|---|---|
+| T-PQ-01 | 集成 | 网关个人 Key 鉴权：active 可用；revoked → 401 `api_key_revoked`；Membership 移除 / User 停用 → 401 `invalid_api_key` 且重新加入/启用后恢复；绑定 Project 归档 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；绑定组织最早 active Project；重置后重新绑定；正/负缓存命中与写路径即时失效（重置、成员移除/退出/重新接受、User 停用/启用、Project 归档/恢复/删除、Org 挂起/恢复） |
+| T-PQ-02 | 集成 | 网关管线：个人 Key 走 并发 → RPM → TPM → Project 月度 → 个人 pt 的单 Lua 判定；个人额度耗尽 → 429 `quota_exceeded`、`x-should-retry: false`、无 `Retry-After`、message 区分 Project 额度与个人额度；绝不返回 402；`pt 倍率 = 0` 跳过个人额度检查；`x-ratelimit-*` 仍为 Project 值 |
+| T-PQ-03 | 集成 | 预占/校正：reserve pt 公式、结束按 `实际 pt − 预占 pt` 校正（含负差值、中断/估算路径）、并发 goroutine 不变量、Redis 不可用 fail-open |
+| T-PQ-04 | 集成 | pt 账本：`usage_costs` 与 `usage_events` 同事务写入；`request_id` 幂等；倍率/价格按事件时间快照；无价格版本时 `pt_micro = 0`；倍率修改不影响历史行；`usage_events`/`call_records`/`usage_aggregates` 含 `user_id` 维度且每日重建一致 |
+| T-PQ-05 | 集成 | 个人额度对账：每日任务按 `usage_costs` 重算当月 `(org_id, user_id)` 的 pt 并修正 Redis 计数、差异打点 |
+| T-PQ-06 | 集成 | 控制面个人 API：`GET/POST /personal/api-key` 与 `rotate`（一次性明文、只存哈希+last4、掩码、已有 Key 409、无 active Project 409、旧 Key 立即失效、Viewer 可用、跨 Org/他人 404/不可见、CSRF、幂等键、审计白名单不含明文）；`GET /personal/quota`、`GET /personal/usage`、`quota-requests` 状态机与 RBAC |
+| T-PQ-07 | 集成 | 控制面管理与审计：`GET /members` 的 `personal_quota`/`pending_quota_request` 仅 Owner/Admin 可见；`PATCH /members/:id/personal-quota` 校验、即时生效、写审计；`GET /quota-requests`、批准/拒绝写审计并失效缓存 |
+| T-PQ-08 | 集成 | 模型与运维：`GET /models` 含 `pt_multiplier_micro` 与折后 pt 价、`sort=price`、`budget` 过滤；`GET /models/summary`；`PATCH /ops/api/models/:id` 倍率校验、乐观锁 409、写 `ops_audit_events`、`INCR catalog:version` 且网关 1s 内刷新 |
+| T-PQ-09 | E2E | Web（1440×900 + 390×844）：`/personal` 的「我的 API Key」生成 → 一次性明文 → 强制确认、掩码展示、重置确认 → 新明文 → 旧 Key 失效、无项目提示；以及后续票的额度卡/KPI/图表/按模型细分/提额申请/规则卡、`/models`、`/members` 扩展、按角色可见性、无横向溢出、仅中文/仅 light |
+| T-PQ-10 | 单元 | pt 计算与舍入、预占公式、`usage_costs`/`usage_events` 舍入一致性；Web 纯函数（pt/价格/比例格式化、缓存命中率、个人用量查询串与范围解析） |
+
 ## 4. 性能、负载与故障注入
 
 - **依赖故障注入**是必选集成测试，见 §2.4。

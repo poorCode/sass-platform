@@ -154,7 +154,7 @@ test.describe("reset password page", () => {
 
 test.describe("session guard and logout", () => {
   test("unauthenticated visits to (app) routes redirect to /login", async ({ page }) => {
-    for (const path of ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/docs"]) {
+    for (const path of ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/docs"]) {
       await page.goto(path);
       await expect(page, path).toHaveURL(/\/login$/);
     }

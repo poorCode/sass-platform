@@ -776,10 +776,28 @@ func TestOrgs_SuspendResumeInvalidatesGatewayAuthCache(t *testing.T) {
 		('key_c_' || $4, $1, $2, 'c', $3, 'cccc', 'revoked', 'usr_x')`, orgID, projectID, hashes[2], orgID); err != nil {
 		t.Fatal(err)
 	}
+	// A Personal API Key of the org (ADR-0023): org status is part of its
+	// cached auth decision too (organization_suspended 403), so it is flushed
+	// on suspend and resume as well.
+	pkUser := "usr_pk_" + orgID
+	pkHash := "pk_hash_" + orgID
+	if _, err := f.db.Exec(`INSERT INTO users (user_id, email, password_hash, status) VALUES ($1, $2, 'x', 'active')`, pkUser, strings.ToLower(pkUser+"@example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, 'viewer', 'active')`, "mem_pk_"+orgID, pkUser, orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`INSERT INTO personal_api_keys (key_id, org_id, user_id, project_id, key_hash, last4, status)
+		VALUES ($1, $2, $3, $4, $5, 'abcd', 'active')`, "pky_org_"+orgID, orgID, pkUser, projectID, pkHash); err != nil {
+		t.Fatal(err)
+	}
+	hashes = append(hashes, pkHash)
 	for _, h := range hashes {
 		if err := f.rds.SetexCtx(ctx, apikey.AuthCacheKey(h), `{"ok":true}`, 3600); err != nil {
 			t.Fatal(err)
 		}
+		h := h
+		t.Cleanup(func() { _, _ = f.rds.DelCtx(context.Background(), apikey.AuthCacheKey(h)) })
 	}
 	if _, err := f.svc.SuspendOrg(ctx, f.actor, orgID); err != nil {
 		t.Fatalf("SuspendOrg: %v", err)

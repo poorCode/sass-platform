@@ -49,7 +49,7 @@ func newFixture(t *testing.T) *fixture {
 		now:    now,
 		suffix: strings.ToLower(ids.Real("t_")),
 	}
-	f.svc = org.NewService(db, f.clk, org.Config{SiteOrigin: "https://console.example.com"})
+	f.svc = org.NewService(db, dbtest.Redis(t), f.clk, org.Config{SiteOrigin: "https://console.example.com"})
 	f.mustExec(`INSERT INTO organizations (id, name, status, created_at) VALUES ($1, 'Acme', 'active', $2), ($3, 'Other', 'active', $2)`,
 		testOrgID, now, otherOrgID)
 	f.addUser(ownerUserID, "owner-"+f.suffix+"@example.com", testPW, nil)

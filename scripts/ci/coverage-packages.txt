@@ -42,6 +42,7 @@ internal/idempotency
 console-api/internal/access
 console-api/internal/projects
 console-api/internal/keys
+console-api/internal/personalkeys
 internal/metering
 gateway/internal/auth
 gateway/internal/canary
