@@ -80,6 +80,11 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/models/summary"}: rbac.Read,
 	// Audit events.
 	{http.MethodGet, "/console/api/audit-events"}: rbac.AuditRead,
+	// Personal API Key (all active roles; own key only — SelfManage for
+	// writes, Read for the metadata read).
+	{http.MethodGet, "/console/api/personal/api-key"}:         rbac.Read,
+	{http.MethodPost, "/console/api/personal/api-key"}:        rbac.SelfManage,
+	{http.MethodPost, "/console/api/personal/api-key/rotate"}: rbac.SelfManage,
 }
 
 // routePattern is a compiled path pattern of literal and parameter segments.

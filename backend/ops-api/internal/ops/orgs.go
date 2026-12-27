@@ -321,14 +321,17 @@ func (s *Service) transitionOrg(ctx context.Context, actor Actor, id, target, ac
 }
 
 // invalidateOrgKeyAuthCache deletes the gateway auth-cache entries for every
-// API key of the org's projects (including revoked/soft-deleted rows, so a
-// stale positive or negative entry can never survive). A nil Redis client is
-// a no-op.
+// API key of the org's projects and every Personal API Key of the org
+// (including revoked/soft-deleted rows, so a stale positive or negative entry
+// can never survive). A nil Redis client is a no-op.
 func (s *Service) invalidateOrgKeyAuthCache(ctx context.Context, orgID string) {
 	if s.rds == nil {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT key_hash FROM api_keys WHERE org_id = $1`, orgID)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT key_hash FROM api_keys WHERE org_id = $1
+		UNION ALL
+		SELECT key_hash FROM personal_api_keys WHERE org_id = $1`, orgID)
 	if err != nil {
 		logx.WithContext(ctx).Errorf("ops: list key hashes for cache invalidation: %v", err)
 		return

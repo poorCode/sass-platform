@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clientinfo"
@@ -742,6 +743,11 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInviteInput) (*Acce
 	if hasAccount && in.ExistingSession != nil {
 		s.ssha.dropCache(ctx, in.ExistingSession.TokenHash)
 	}
+	// Re-accepting an invitation reactivates a removed Membership; the
+	// member's Personal API Key becomes usable again, so evict any stale
+	// gateway auth-cache entry written while the membership was inactive
+	// (ADR-0023, data-plane-gateway §2).
+	s.invalidatePersonalKeyAuthCache(ctx, orgID, userID)
 
 	// Build the response view from the (new) session / existing session.
 	orgs, err := s.activeOrgs(ctx, userID)
@@ -1335,4 +1341,32 @@ func (st *sessionStore) setNegativeCache(ctx context.Context, hash string) {
 		return
 	}
 	_ = st.rds.SetexCtx(ctx, sessionKey(hash), "null", 5)
+}
+
+// invalidatePersonalKeyAuthCache deletes the gateway auth-cache entries of
+// every Personal API Key of (orgID, userID). Called after membership
+// re-activation so the gateway sees the active membership immediately; a nil
+// Redis client is a no-op.
+func (s *Service) invalidatePersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
+	if s.rds == nil {
+		return
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND user_id = $2`, orgID, userID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	var hashes []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return
+		}
+		hashes = append(hashes, h)
+	}
+	if rows.Err() != nil {
+		return
+	}
+	_ = apikey.InvalidateAuthCache(ctx, s.rds, hashes...)
 }

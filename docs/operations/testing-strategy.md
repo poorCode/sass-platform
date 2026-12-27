@@ -166,17 +166,24 @@
 
 完整表见 `docs/operations/audit-and-privacy.md` §9：`T-AUD-01..15`（审计查询字段与 IP/UA 截断、`before`/`after` 白名单、邮箱掩码、客户端 IP 取法、月度分区与 `DROP`、append-only 权限/触发器、查询索引、同事务写入与失败回滚、`last_login_at` 可见性、`call_records` PII 边界、`client-errors` 白名单与脱敏、短期 PII 清理、租户删除与数据主体删除、`opsctl`/`seed-catalog` 审计、对外说明与无合规认证检查）。并入 `backend` job 的 `go test -race ./...`。
 
-### 3.10 个人额度与模型价格（#43 spec、ADR-0023）
+### 3.10 内部运维页 `/ops`（#19、ADR-0020）
+
+完整表见 `docs/architecture/ops-console.md` §6：`T-OPS-01..11`（身份隔离、ops 会话/CSRF/失败计数、模型状态机与乐观锁、价格半开区间、快照刷新与配额即时生效、Org 开通邀请、Org 挂起/User 停用、密码重置令牌、运维审计双写、E2E、`opsctl` 单测）。`ops-api` 测试并入 `backend` job；`web` E2E 增加 `(ops)` 路由 spec。
+
+### 3.11 个人额度、个人 API Key 与提额申请（ADR-0023）
 
 | 编号 | 层级 | 必测项 |
 |---|---|---|
-| T-PQ-08 | 集成 | 模型与运维：`GET /models` 含 `pt_multiplier_micro` 与折后 pt 价（含 `pt_cache_read_price`/`pt_cache_write_price`，可空）、`sort=price`（输入价升序、同价按名称、无价格版本排最后，游标含排序键）、`budget=all|non_budget|budget`；`GET /models/summary` 计数与最高/最低输入价（仅统计有当前价格的可调用模型）；`POST/PATCH /ops/api/models` 倍率默认 `1000000`、`0` = 不扣预算、负数/非法 400 `validation_failed` param `pt_multiplier_micro`、乐观锁陈旧 409 `conflict`、写 `ops_audit_events`（before/after 含 `pt_multiplier_micro`）、`catalog:version` 自增且网关 1s 内刷新快照倍率/价格 |
-| T-PQ-09 | E2E（Playwright，双 viewport） | `/models`：KPI 四卡、搜索胶囊（`q`）、预算筛选胶囊（全部 / 不扣预算 / 扣预算）、排序切换（按价格 / 按名称）、模型卡片（原价 USD 与折后 pt 分列、不扣预算标记、上下文/最大输出/模态、无协议徽章）、空态与错误态、仅中文/仅 light、导航激活态与文档标题 `模型价格 · 模型开放平台`、无横向溢出 |
-| T-PQ-10 | 单元 | 共享 pt 折后价纯函数（`internal/ptcalc`）：分项 half-up、倍率 0 与默认 1、无价格版本（nil 保持 nil）、整数溢出饱和安全；Web 纯函数（pt/USD/倍率格式化、折后价展示） |
-
-### 3.11 内部运维页 `/ops`（#19、ADR-0020）
-
-完整表见 `docs/architecture/ops-console.md` §6：`T-OPS-01..11`（身份隔离、ops 会话/CSRF/失败计数、模型状态机与乐观锁、价格半开区间、快照刷新与配额即时生效、Org 开通邀请、Org 挂起/User 停用、密码重置令牌、运维审计双写、E2E、`opsctl` 单测）。`ops-api` 测试并入 `backend` job；`web` E2E 增加 `(ops)` 路由 spec。
+| T-PQ-01 | 集成 | 网关个人 Key 鉴权：active 可用；revoked → 401 `api_key_revoked`；Membership 移除 / User 停用 → 401 `invalid_api_key` 且重新加入/启用后恢复；绑定 Project 归档 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；绑定组织最早 active Project；重置后重新绑定；正/负缓存命中与写路径即时失效（重置、成员移除/退出/重新接受、User 停用/启用、Project 归档/恢复/删除、Org 挂起/恢复） |
+| T-PQ-02 | 集成 | 网关管线：个人 Key 走 并发 → RPM → TPM → Project 月度 → 个人 pt 的单 Lua 判定；个人额度耗尽 → 429 `quota_exceeded`、`x-should-retry: false`、无 `Retry-After`、message 区分 Project 额度与个人额度；绝不返回 402；`pt 倍率 = 0` 跳过个人额度检查；`x-ratelimit-*` 仍为 Project 值 |
+| T-PQ-03 | 集成 | 预占/校正：reserve pt 公式、结束按 `实际 pt − 预占 pt` 校正（含负差值、中断/估算路径）、并发 goroutine 不变量、Redis 不可用 fail-open |
+| T-PQ-04 | 集成 | pt 账本：`usage_costs` 与 `usage_events` 同事务写入；`request_id` 幂等；倍率/价格按事件时间快照；无价格版本时 `pt_micro = 0`；倍率修改不影响历史行；`usage_events`/`call_records`/`usage_aggregates` 含 `user_id` 维度且每日重建一致 |
+| T-PQ-05 | 集成 | 个人额度对账：每日任务按 `usage_costs` 重算当月 `(org_id, user_id)` 的 pt 并修正 Redis 计数、差异打点 |
+| T-PQ-06 | 集成 | 控制面个人 API：`GET/POST /personal/api-key` 与 `rotate`（一次性明文、只存哈希+last4、掩码、已有 Key 409、无 active Project 409、旧 Key 立即失效、Viewer 可用、跨 Org/他人 404/不可见、CSRF、幂等键、审计白名单不含明文）；`GET /personal/quota`、`GET /personal/usage`、`quota-requests` 状态机与 RBAC |
+| T-PQ-07 | 集成 | 控制面管理与审计：`GET /members` 的 `personal_quota`/`pending_quota_request` 仅 Owner/Admin 可见；`PATCH /members/:id/personal-quota` 校验、即时生效、写审计；`GET /quota-requests`、批准/拒绝写审计并失效缓存 |
+| T-PQ-08 | 集成 | 模型与运维：`GET /models` 含 `pt_multiplier_micro` 与折后 pt 价（`pt_input_price`/`pt_output_price`/`pt_cache_read_price`/`pt_cache_write_price`，源分项或当前价格版本为 null 时为 null）、`sort=name|price`（输入价升序、同价按名称、无价格版本排最后，游标含排序键）、`budget=all|non_budget|budget`；`GET /models/summary` 计数（全部可调用模型）与最高/最低输入价（仅统计有当前价格的可调用模型，同价取字典序最小模型名）；`POST/PATCH /ops/api/models` 倍率默认 `1000000`、`0` = 不扣预算、负数/非法 400 `validation_failed` param `pt_multiplier_micro`、乐观锁陈旧 409 `conflict`、写 `ops_audit_events`（before/after 含 `pt_multiplier_micro`）、`INCR catalog:version` 且网关 1s 内刷新快照倍率/价格 |
+| T-PQ-09 | E2E | Web（1440×900 + 390×844）：`/personal` 的「我的 API Key」生成 → 一次性明文 → 强制确认、掩码展示、重置确认 → 新明文 → 旧 Key 失效、无项目提示；`/models`：KPI 四卡、搜索胶囊（`q`）、预算筛选胶囊（全部 / 不扣预算 / 扣预算）、排序切换（按价格 / 按名称）、模型卡片（原价 USD 与折后 pt 分列、不扣预算标记、上下文/最大输出/模态、无协议徽章）、空态与错误态、导航激活态与文档标题 `模型价格 · 模型开放平台`；以及后续票的额度卡/KPI/图表/按模型细分/提额申请/规则卡、`/members` 扩展、按角色可见性、无横向溢出、仅中文/仅 light |
+| T-PQ-10 | 单元 | pt 计算与舍入、预占公式、`usage_costs`/`usage_events` 舍入一致性；共享 pt 折后价纯函数（`internal/ptcalc`：分项 half-up、倍率 0 与默认 1、无价格版本 nil 保持 nil、整数溢出饱和安全）；Web 纯函数（pt/USD/倍率格式化、折后价展示、比例格式化、缓存命中率、个人用量查询串与范围解析） |
 
 ## 4. 性能、负载与故障注入
 

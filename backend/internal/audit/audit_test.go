@@ -152,6 +152,26 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 			in:     map[string]any{"user_id": "usr_1", "status": "disabled", "email": "alice@example.com"},
 			want:   map[string]any{"user_id": "usr_1", "status": "disabled"},
 		},
+		{
+			// Personal API Key events: before/after only last4/status/project_id;
+			// plaintext and key hash are never whitelisted.
+			action: "personal_api_key.create",
+			in: map[string]any{
+				"status": "active", "last4": "abcd", "project_id": "prj_1",
+				"secret":   "sk-SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRET1234",
+				"key_hash": "deadbeef", "user_id": "usr_1",
+			},
+			want: map[string]any{"status": "active", "last4": "abcd", "project_id": "prj_1"},
+		},
+		{
+			action: "personal_api_key.rotate",
+			in: map[string]any{
+				"status": "revoked", "last4": "abcd", "project_id": "prj_1",
+				"secret":   "sk-SECRETSECRETSECRETSECRETSECRETSECRETSECRETSECRET1234",
+				"key_hash": "deadbeef",
+			},
+			want: map[string]any{"status": "revoked", "last4": "abcd", "project_id": "prj_1"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.action, func(t *testing.T) {

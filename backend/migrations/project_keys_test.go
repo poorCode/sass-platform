@@ -57,4 +57,13 @@ func TestProjectTables_CompositeForeignKeyRejectsWrongOrgID(t *testing.T) {
 		VALUES ('key_2', 'org_a', 'prj_a', 'k', 'hash2', 'wxyz', 'usr_x')`)
 	mustExec(t, db, `INSERT INTO quotas (org_id, project_id, rpm, tpm, concurrency, monthly_token_quota)
 		VALUES ('org_a', 'prj_a', 600, 200000, 50, 10000000)`)
+
+	// personal_api_keys: composite (org_id, project_id) FK rejects a mismatched org.
+	mustExec(t, db, `INSERT INTO users (user_id, email, password_hash) VALUES ('usr_a', 'a@example.com', 'x')`)
+	mustExec(t, db, `INSERT INTO memberships (mem_id, user_id, org_id, role) VALUES ('mem_a', 'usr_a', 'org_a', 'owner')`)
+	_, err = db.Exec(`INSERT INTO personal_api_keys (key_id, org_id, user_id, project_id, key_hash, last4)
+		VALUES ('pky_1', 'org_b', 'usr_a', 'prj_a', 'phash1', 'abcd')`)
+	assertPgError(t, err, "23503", "")
+	mustExec(t, db, `INSERT INTO personal_api_keys (key_id, org_id, user_id, project_id, key_hash, last4)
+		VALUES ('pky_2', 'org_a', 'usr_a', 'prj_a', 'phash2', 'abcd')`)
 }

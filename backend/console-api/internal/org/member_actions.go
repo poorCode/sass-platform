@@ -284,6 +284,9 @@ func (s *Service) RemoveMember(ctx context.Context, sess *auth.Session, in Remov
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("org: remove member commit: %w", err)
 	}
+	// Membership status is part of the gateway's cached auth decision for the
+	// member's Personal API Key: evict it so access fails immediately (ADR-0023).
+	s.invalidateMemberPersonalKeyAuthCache(ctx, sess.CurrentOrgID, target.UserID)
 	return nil
 }
 
@@ -335,6 +338,8 @@ func (s *Service) LeaveOrg(ctx context.Context, sess *auth.Session, in LeaveOrgI
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("org: leave org commit: %w", err)
 	}
+	// Evict the leaver's Personal API Key auth-cache entry immediately (ADR-0023).
+	s.invalidateMemberPersonalKeyAuthCache(ctx, sess.CurrentOrgID, sess.UserID)
 	return nil
 }
 

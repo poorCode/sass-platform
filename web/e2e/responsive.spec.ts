@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { gotoAuthenticated, isDesktop, loadSeed } from "./helpers";
 
-const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员", "模型价格"];
+const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员", "个人额度", "模型价格"];
 
 test.describe("desktop sidebar collapse", () => {
   test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop only");

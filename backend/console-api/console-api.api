@@ -549,6 +549,36 @@ type AuditEventListResp {
 }
 
 // ---------------------------------------------------------------------------
+// Personal API Key (docs/api/console-api.md §2.9, ADR-0023)
+// ---------------------------------------------------------------------------
+// PersonalAPIKeyItem is the metadata view of the session user's current
+// non-revoked Personal API Key. It never carries the plaintext or hash.
+type PersonalAPIKeyItem {
+	KeyID       string  `json:"key_id"`
+	Last4       string  `json:"last4"`
+	Masked      string  `json:"masked"`
+	Status      string  `json:"status"`
+	CreatedAt   string  `json:"created_at"`
+	LastUsedAt  *string `json:"last_used_at"`
+	ExpiresAt   *string `json:"expires_at"`
+	ProjectID   string  `json:"project_id"`
+	ProjectName string  `json:"project_name"`
+}
+
+// PersonalAPIKeyResp is GET /personal/api-key: the caller's own key metadata
+// (null when none) and whether the org has an active Project to bind to.
+type PersonalAPIKeyResp {
+	Key              *PersonalAPIKeyItem `json:"key"`
+	HasActiveProject bool                `json:"has_active_project"`
+}
+
+// PersonalAPIKeySecretResp carries the one-time plaintext on create/rotate.
+type PersonalAPIKeySecretResp {
+	Key    PersonalAPIKeyItem `json:"key"`
+	Secret string             `json:"secret"`
+}
+
+// ---------------------------------------------------------------------------
 // Health probes (not part of /console/api; no session required)
 // ---------------------------------------------------------------------------
 type HealthResp {
@@ -781,5 +811,23 @@ service console-api {
 service console-api {
 	@handler ListAuditEvents
 	get /audit-events (AuditEventsQuery) returns (AuditEventListResp)
+}
+
+// Personal endpoints act only on the session user in the session's current
+// Organization (all active roles, including Viewer; docs/api/console-api.md §3).
+@server (
+	group:      personal
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
+)
+service console-api {
+	@handler GetPersonalAPIKey
+	get /personal/api-key returns (PersonalAPIKeyResp)
+
+	@handler CreatePersonalAPIKey
+	post /personal/api-key returns (PersonalAPIKeySecretResp)
+
+	@handler RotatePersonalAPIKey
+	post /personal/api-key/rotate returns (PersonalAPIKeySecretResp)
 }
 

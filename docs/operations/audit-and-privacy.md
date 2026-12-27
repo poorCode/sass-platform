@@ -31,6 +31,7 @@
 |---|---|
 | `api_key.created` / `api_key.rotated` | `name`、`status`、`last4`、`expires_at`（**绝不含明文 `sk-…`**） |
 | `api_key.renamed` / `disabled` / `enabled` / `revoked` | `name`、`status`、`last4`、`expires_at` |
+| `personal_api_key.create` / `personal_api_key.rotate` | `last4`、`status`、`project_id`（**绝不含明文 `sk-…` 或哈希**） |
 | `member.role_changed` / `removed` / `left` | `role`、`status` |
 | `invitation.created` / `resent` / `accepted` / `revoked` | `email`（掩码）、`role`、`status`、`expires_at`（**绝不含令牌明文/哈希**） |
 | `project.created` / `renamed` / `archived` / `unarchived` / `deleted` | `name`、`status` |

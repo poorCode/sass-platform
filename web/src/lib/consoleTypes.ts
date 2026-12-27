@@ -209,3 +209,26 @@ export type AuditEventListResp = {
   items: AuditEventItem[];
   next_cursor: string | null;
 };
+
+/** Personal API Key metadata (`GET/POST /personal/api-key`, §2.9). */
+export type PersonalAPIKeyItem = {
+  key_id: string;
+  last4: string;
+  masked: string;
+  status: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  project_id: string;
+  project_name: string;
+};
+
+export type PersonalAPIKeyResp = {
+  key: PersonalAPIKeyItem | null;
+  has_active_project: boolean;
+};
+
+export type PersonalAPIKeySecretResp = {
+  key: PersonalAPIKeyItem;
+  secret: string;
+};

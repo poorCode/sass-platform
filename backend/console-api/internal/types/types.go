@@ -360,6 +360,28 @@ type PatchProjectReq struct {
 	Name string `json:"name" validate:"required"`
 }
 
+type PersonalAPIKeyItem struct {
+	KeyID       string  `json:"key_id"`
+	Last4       string  `json:"last4"`
+	Masked      string  `json:"masked"`
+	Status      string  `json:"status"`
+	CreatedAt   string  `json:"created_at"`
+	LastUsedAt  *string `json:"last_used_at"`
+	ExpiresAt   *string `json:"expires_at"`
+	ProjectID   string  `json:"project_id"`
+	ProjectName string  `json:"project_name"`
+}
+
+type PersonalAPIKeyResp struct {
+	Key              *PersonalAPIKeyItem `json:"key"`
+	HasActiveProject bool                `json:"has_active_project"`
+}
+
+type PersonalAPIKeySecretResp struct {
+	Key    PersonalAPIKeyItem `json:"key"`
+	Secret string             `json:"secret"`
+}
+
 type ProjectIDReq struct {
 	ID string `path:"id"`
 }

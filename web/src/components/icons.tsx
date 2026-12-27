@@ -398,3 +398,14 @@ export function SearchIcon(props: IconProps) {
     </Icon>
   );
 }
+
+/** 个人额度 nav icon: wallet. */
+export function WalletIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M3 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1" />
+      <path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2Z" />
+      <path d="M16 14h2" />
+    </Icon>
+  );
+}
