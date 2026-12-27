@@ -34,6 +34,7 @@ backend/
     partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
     redact/       redact.Scrub / Sensitive / ScrubMap / ScrubHeader (T-OBS-01)
     reqid/        request_id (`req_` + ULID) context/header helpers
+    sqllike/      literal `%q%` ILIKE patterns (escapes `\`, `%`, `_`) for list `q` search
     tenant/       tenant-scoped repository base (Scope + Scoped handle; org_id/project_id injected)
     testutil/fakerouter/  shared fake Router scenarios (single source of truth)
     token/        API key (`sk-` + 43 base62) + token generation and SHA-256 hashing
@@ -138,3 +139,9 @@ goctl api go -api backend/console-api/console-api.api -dir backend/console-api -
 goctl api validate -api backend/ops-api/ops-api.api
 goctl api go -api backend/ops-api/ops-api.api -dir backend/ops-api --style go_zero
 ```
+
+- The `.api` files declare `CSRFMiddleware` but its real implementation lives
+  in `internal/httpmw` (wired in `svc/service_context.go`); goctl scaffolds an
+  unused `internal/middleware/csrf_middleware.go` stub in both services on
+  every regeneration. Delete that untracked stub (`git status` / `git clean`
+  it) — never wire or keep it.

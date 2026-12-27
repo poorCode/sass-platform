@@ -10,7 +10,7 @@ TEST_DATABASE_URL ?= postgres://sass:sass@127.0.0.1:15432/sass_platform_test_v1?
 TEST_REDIS_ADDR ?= 127.0.0.1:16379
 export TEST_DATABASE_URL TEST_REDIS_ADDR
 
-.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down compose-clean migrate build lint helm-lint coverage-gate
+.PHONY: bootstrap test test-web test-web-e2e test-integration compose-up compose-down compose-clean migrate build lint helm-lint coverage-gate dev-up dev-down dev-restart
 
 ## bootstrap: one-time fresh-checkout setup (initialise the .ai-context submodules)
 bootstrap:
@@ -87,3 +87,16 @@ lint:
 	goctl api validate -api backend/console-api/console-api.api
 	goctl api validate -api backend/ops-api/ops-api.api
 	cd web && pnpm lint
+
+## dev-up: start the local dev runtime (dev Redis :16380 + Go services + web :3000).
+## State, logs and pid files live in .dev/; see README「本地开发环境」.
+dev-up: compose-up
+	scripts/dev/dev-up.sh
+
+## dev-down: stop the processes started by `make dev-up` (leaves compose running).
+dev-down:
+	scripts/dev/dev-down.sh
+
+## dev-restart: rebuild and restart one Go service, e.g. `make dev-restart SVC=console-api`.
+dev-restart:
+	scripts/dev/dev-restart.sh $(SVC)

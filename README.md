@@ -60,6 +60,20 @@ make bootstrap
 本地为「混合模式」（见 `docs/operations/deployment.md` §1）：Docker Compose 只起
 PostgreSQL + Redis，其余服务在本机运行。
 
+最省事的方式（准备完数据库后，见第 2 步）：
+
+```sh
+make dev-up                    # dev Redis :16380 + 4 个 Go 服务 + web :3000（状态在 .dev/）
+make dev-restart SVC=console-api   # 改完后端后重建并重启单个服务
+make dev-down                  # 停止 dev-up 启动的进程（Compose 保持运行）
+```
+
+脚本在 `scripts/dev/`（`dev-up.sh` / `dev-down.sh` / `dev-restart.sh`）：把 Go 二进制
+构建到 `.dev/bin`、日志写到 `.dev/logs/<service>.log`、pid 文件在 `.dev/`，并为每个
+服务渲染独立的 `DevServer.Port`（16060–16063，避免默认 6060 冲突）。若端口
+8080–8083 / 19000 / 3000 已被其他进程占用（例如之前手动启动的旧运行时），脚本会
+直接报错退出，请先停掉占用者。下面第 3、4 步是手动逐个启动的等价做法。
+
 ### 端口一览
 
 | 服务 | 地址 |
