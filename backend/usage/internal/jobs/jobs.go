@@ -55,6 +55,10 @@ type Config struct {
 	// projects (nil/empty = every project; used in tests to isolate from the
 	// shared Redis).
 	ReconcileProjectIDs []string
+	// ReconcilePersonal restricts the personal-quota reconciliation to these
+	// members (nil/empty = every member in usage_costs or with a personal
+	// counter key; tests use it to isolate the shared Redis).
+	ReconcilePersonal []ratelimit.PersonalMember
 	// LockKey is the advisory lock key (default DefaultDailyLockKey).
 	LockKey int64
 	// Interval is how often Run triggers RunDaily (default 24h).
@@ -92,6 +96,9 @@ type DailyReport struct {
 	Rebuild *rebuild.Report
 	// Reconcile is the monthly-quota reconciliation report (nil when skipped).
 	Reconcile *ratelimit.ReconcileReport
+	// PersonalReconcile is the personal-quota reconciliation report (nil when
+	// skipped; T-PQ-05).
+	PersonalReconcile *ratelimit.PersonalReconcileReport
 	// Retention is the retention cleanup report (nil when skipped).
 	Retention *retention.Report
 	// Probe is the catalog probe report (nil when probe is disabled or
@@ -137,6 +144,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			logc.Field("rebuild_days", len(rep.Rebuild.Days)),
 			logc.Field("reconcile_checked", rep.Reconcile.ProjectsChecked),
 			logc.Field("reconcile_fixed", rep.Reconcile.FixedCount),
+			logc.Field("personal_reconcile_fixed", rep.PersonalReconcile.FixedCount),
 			logc.Field("dropped_partitions", dropped))
 	}
 	run()
@@ -203,7 +211,8 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 		reconcileObs = ratelimit.ObserverFunc(func(e ratelimit.Event) {
 			if e.Kind == ratelimit.EventReconcileDiff {
 				r.cfg.Observer.Observe(metering.Signal{
-					Kind: metering.SignalReconcileDiff, ProjectID: e.ProjectID, Count: e.Diff, Ratio: e.Ratio, Time: r.cfg.Clock.Now().UTC(),
+					Kind: metering.SignalReconcileDiff, ProjectID: e.ProjectID, OrgID: e.OrgID, UserID: e.UserID,
+					Count: e.Diff, Ratio: e.Ratio, Time: r.cfg.Clock.Now().UTC(),
 				})
 			}
 		})
@@ -217,6 +226,18 @@ func (r *Runner) RunDaily(ctx context.Context) (DailyReport, error) {
 		return rep, fmt.Errorf("jobs: reconcile monthly quota: %w", err)
 	}
 	rep.Reconcile = rec
+
+	// 3b. Personal quota reconciliation (T-PQ-05): correct each member's
+	// Redis personal pt counter from the usage_costs pt ledger.
+	prec, err := ratelimit.ReconcilePersonalQuota(ctx, r.db, r.rds, ratelimit.ReconcilePersonalOptions{
+		Clock:    r.cfg.Clock,
+		Observer: reconcileObs,
+		Members:  r.cfg.ReconcilePersonal,
+	})
+	if err != nil {
+		return rep, fmt.Errorf("jobs: reconcile personal quota: %w", err)
+	}
+	rep.PersonalReconcile = prec
 
 	// 4. Retention cleanup (T-MT-07, T-AUD-12). Errors are non-fatal: a
 	// failed cleanup (e.g. DROP lacking privilege if the Pod connects with the

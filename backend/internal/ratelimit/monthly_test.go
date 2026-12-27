@@ -57,7 +57,7 @@ func TestMonthlyQuota_KeyTTLReserveReconcileAndError(t *testing.T) {
 		if ttl := redisPttlMs(t, rds, key); ttl < wantTTL-2000 || ttl > wantTTL+2000 {
 			t.Errorf("monthly key PTTL = %dms, want ~%dms (to %s)", ttl, wantTTL, expiry.Format(time.RFC3339))
 		}
-		if _, err := res.Lease.Release(context.Background(), 100); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 100}); err != nil {
 			t.Fatal(err)
 		}
 		if got := redisInt(t, rds, key); got != 100 {
@@ -92,7 +92,7 @@ func TestMonthlyQuota_KeyTTLReserveReconcileAndError(t *testing.T) {
 		if got := redisInt(t, rds, prevKey); got != 1000 {
 			t.Errorf("previous month key changed: %d, want 1000", got)
 		}
-		if _, err := res.Lease.Release(ctx, 400); err != nil {
+		if _, err := res.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 400}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -168,7 +168,7 @@ func TestMonthlyQuota_KeyTTLReserveReconcileAndError(t *testing.T) {
 			t.Errorf("tpm total = %d, want 450", got)
 		}
 		// Releasing the first request reconciles monthly (450 reserved → 100 actual).
-		rel, err := first.Lease.Release(ctx, 100)
+		rel, err := first.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 100})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestMonthlyQuota_KeyTTLReserveReconcileAndError(t *testing.T) {
 		if !third.Allowed {
 			t.Fatalf("third rejected after reconcile: %s", third.Dimension)
 		}
-		if _, err := third.Lease.Release(ctx, 400); err != nil {
+		if _, err := third.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 400}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -200,7 +200,7 @@ func TestMonthlyQuota_KeyTTLReserveReconcileAndError(t *testing.T) {
 		if _, err := rds.DoCtx(ctx, "SET", key, "0"); err != nil {
 			t.Fatal(err)
 		}
-		rel, err := res.Lease.Release(ctx, 100) // delta +90
+		rel, err := res.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 100}) // delta +90
 		if err != nil {
 			t.Fatal(err)
 		}

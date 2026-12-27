@@ -69,8 +69,12 @@ type Signal struct {
 	Kind      SignalKind
 	RequestID string
 	ProjectID string
-	Detail    string
-	Count     int64
+	// OrgID / UserID identify the member for personal quota reconciliation
+	// diff signals (SignalReconcileDiff from the personal dimension).
+	OrgID  string
+	UserID string
+	Detail string
+	Count  int64
 	// Ratio carries a fractional value when the signal is a ratio rather than
 	// a count (SignalReconcileDiff: |diff| / usage_events tokens, the alert
 	// unit; Count still carries the raw token difference for logs).

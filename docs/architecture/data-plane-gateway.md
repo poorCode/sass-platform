@@ -17,10 +17,12 @@
  → 校验 X-Client-Request-Id（非法 → 400 invalid_request）
  → 鉴权（Redis GET apikey:auth:<sha256>，未命中/出错回源 PG，fail-closed；错误语义按 #3）
  → 目录校验（model 必须是目录 active/deprecated；否则 404 model_not_found）
- → 配额/限流（#4：并发 → RPM → TPM 预占 → 月度额度，单 Lua；个人 Key 另加个人 pt 维度，见 ADR-0023）
+ → 配额/限流（#4：并发 → RPM → TPM 预占 → 月度额度，单 Lua；个人 Key 且模型 pt 倍率 > 0 时同一 Lua 追加第 5 维「个人 pt 额度」，见 ADR-0023）
+    · 个人 pt 预占 = ptcalc.ReservePT(请求时快照当前价格/倍率, 输入估算, min(max_completion_tokens, 模型最大输出))；不扣预算模型（倍率 0）跳过该维度
+    · 个人额度来源：PG personal_quotas（无行取默认 200 pt）+ Redis 短 TTL 缓存 quota:personal:cfg:<org_id>:<user_id>
  → 转发 Router（超时/重试/熔断/连接池，见 §3）
  → 流式或非流式回写（§4）
- → 结束时：校正 TPM/月度额度、释放并发租约、发计量事件（§6）
+ → 结束时：校正 TPM/月度额度、按「实际 pt − 预占 pt」校正个人 pt（实际 pt 用同一请求快照价格/倍率与 ptcalc.EventPT 由实际/估算 usage 计算）、释放并发租约、发计量事件（§6）
 ```
 
 **鉴权同时识别 Project API Key 与 Personal API Key**（ADR-0023）：同一 Redis 单次 `GET apikey:auth:<sha256>` 路径（正缓存 60s / 负缓存 5s，未命中或 Redis 出错回源 PG fail-closed）。先查 `api_keys`，未命中再查 `personal_api_keys`（同时加载绑定的 `projects`、归属 `memberships` 与 `users` 状态）。缓存条目带 `key_kind`（`project` | `personal`；旧条目无该字段按 `project` 兼容解码）、`user_id`、`membership_status`、`user_status`。`Principal` 增加 `UserID` 与 `Personal` 标记；个人 Key 调用走与 Project Key 相同的后续管线，以绑定 Project 身份计入用量。
@@ -75,6 +77,8 @@
 
 - **服务配置**（超时、池、熔断阈值、Router 静态地址）：`conf.MustLoad` 启动加载，**变更走重新部署**；不做文件 watch / etcd。
 - **模型目录、价格、默认配额**：进程内**全量快照**（`atomic.Value`），每 30s 从 PG 刷新；控制面/运维页面写 PG 后往 Redis 自增 `catalog:version`，网关每秒比较 version 发现变化即刷新；最坏 30s 兜底。启动时预加载，加载失败沿用上次成功缓存，无缓存才 503 `service_unavailable`。
+- **快照内容**（个人额度所需）：每个可调用模型携带 `pt_multiplier_micro` 与**当前生效**的 `ModelPrice`（`input_price`、`output_price`、`cache_read_price`，半开区间 `[effective_from, effective_to)` 命中请求时刻）；个人 pt 预占/实际 pt 均使用请求开始时的快照价格与倍率（与计量账本按事件时间快照的口径一致，倍率/改价对进行中的请求不追溯）。
+- **个人额度配置**：不放进目录快照，由限流器按请求读取 `personal_quotas`：Redis 键 `quota:personal:cfg:<org_id>:<user_id>`（短 TTL 10s，值 = `monthly_pt_micro` 字符串）命中即用，未命中/Redis 出错回源 PG 并回填；无行取 `PersonalQuota.DefaultMonthlyPTMicro`（默认 200 pt），显式 `0` = 禁止调用；`PATCH /members/:id/personal-quota` 与提额批准提交后删除该键，下一个请求即按新额度判定。
 - 限流/鉴权键即查即用。
 
 ## 8. 无状态扩展、部署与优雅关闭
@@ -130,7 +134,7 @@ Client            gateway                             Redis          PG         
   |                   |--生成 req_id, 记 ctx----------->|             |             |              |
   |                   |--GET apikey:auth:<sha256>------->|             |             |              |
   |                   |<----key/project/org 状态---------|             |             |              |
-  |                   |--Lua: 并发/RPM/TPM预占/月度------>|             |             |              |
+  |                   |--Lua: 并发/RPM/TPM预占/月度/个人pt->|             |             |              |
   |                   |--读目录快照（内存 atomic）--------|             |             |              |
   |                   |--POST Router (stream=true, include_usage=true, x-request-id, traceparent)--->|
   |                   |<--200 text/event-stream-------------------------------------|              |
@@ -138,7 +142,7 @@ Client            gateway                             Redis          PG         
   |<--data: chunk-----|<........................................data: chunk.........              |
   |                   |--首帧到达记 ttft_ms--------------------->|             |              |
   |<--data: [DONE]----|<--data: [DONE]---------------------------------------------|              |
-  |                   |--校正 TPM/月度、释放并发租约------>|             |             |              |
+  |                   |--校正 TPM/月度/个人pt、释放租约---->|             |             |              |
   |                   |--XADD metering:events (UsageEvent + CallRecord)----------------------------->|
   |                   |                                                   XREADGROUP → 事务落 PG → XACK
 ```

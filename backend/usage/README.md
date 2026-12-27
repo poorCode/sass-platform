@@ -63,7 +63,12 @@ an injected clock (`internal/clock`).
    (IMP-09, T-QL-09): recompute the UTC month's `total_tokens` per project
    from `usage_events`, compare with Redis `quota:month:<project_id>:<yyyymm>`,
    correct differences (restoring the end-of-month+7d TTL) and alert
-   (`reconcile_diff`).
+   (`reconcile_diff`). Immediately after it, **personal quota reconciliation**
+   (`ratelimit.ReconcilePersonalQuota`, T-PQ-05) sums the month's
+   `usage_costs.pt_micro` per `(org_id, user_id)` (project-key rows with NULL
+   user are ignored), corrects Redis `quota:personal:<org_id>:<user_id>:<yyyymm>`
+   and emits a `reconcile_diff` signal carrying `OrgID`/`UserID`, the pt diff
+   and ratio; the report is `DailyReport.PersonalReconcile`.
 4. **Retention cleanup** (`internal/retention`, T-MT-07, T-AUD-12, T-AUD-13):
    - `call_records` 90 days, `usage_events` and `usage_aggregates` 24 months
      — whole-month partition `DROP` via `partition.DropExpiredTables` (from

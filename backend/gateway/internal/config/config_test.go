@@ -63,6 +63,13 @@ func TestLoadGatewayYAML(t *testing.T) {
 	if c.DefaultQuota.RPM != 600 || c.DefaultQuota.TPM != 200000 || c.DefaultQuota.Concurrency != 50 || c.DefaultQuota.MonthlyTokenQuota != 10000000 {
 		t.Fatalf("DefaultQuota = %+v", c.DefaultQuota)
 	}
+	// Platform default Personal Quota: 200 pt = 200_000_000 micro-pt (ADR-0023).
+	if c.PersonalQuota.DefaultMonthlyPTMicro != 200_000_000 {
+		t.Fatalf("PersonalQuota.DefaultMonthlyPTMicro = %d, want 200000000", c.PersonalQuota.DefaultMonthlyPTMicro)
+	}
+	if c.PersonalQuota.CacheTTL.String() != "10s" {
+		t.Fatalf("PersonalQuota.CacheTTL = %v, want 10s", c.PersonalQuota.CacheTTL)
+	}
 	if c.Graceful.DrainTimeout.String() != "1m0s" {
 		t.Fatalf("Graceful = %+v", c.Graceful)
 	}
@@ -106,5 +113,18 @@ func TestLoadGatewayYAML(t *testing.T) {
 	}
 	if len(c.Canary.Endpoints) != 1 || c.Canary.Endpoints[0] != "http://gateway-canary:8080" {
 		t.Fatalf("Canary.Endpoints = %v", c.Canary.Endpoints)
+	}
+}
+
+// The code default for the gateway's platform default personal quota is 200 pt
+// (200_000_000 micro-pt) when the config omits it, matching console-api.
+func TestEffectivePersonalQuotaMicro_GatewayDefaultsTo200PT(t *testing.T) {
+	for _, cfg := range []config.PersonalQuotaConf{{}, {DefaultMonthlyPTMicro: 0}, {DefaultMonthlyPTMicro: -1}} {
+		if got := config.EffectivePersonalQuotaMicro(cfg); got != 200_000_000 {
+			t.Errorf("EffectivePersonalQuotaMicro(%+v) = %d, want 200000000", cfg, got)
+		}
+	}
+	if got := config.EffectivePersonalQuotaMicro(config.PersonalQuotaConf{DefaultMonthlyPTMicro: 500_000_000}); got != 500_000_000 {
+		t.Errorf("effective = %d, want 500000000", got)
 	}
 }
