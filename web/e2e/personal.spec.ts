@@ -310,14 +310,21 @@ test.describe.serial("members personal quota column and set-quota dialog", () =>
     // Set 10.5 pt → Toast + dialog closes + row refreshes to 10.50 pt 已设置.
     await input.fill("10.5");
     await dialog.getByRole("button", { name: "保存额度" }).click();
+    await expect(
+      page.locator("[data-slot='toast'] [data-slot='toast-title']", { hasText: "个人额度已更新" }).first(),
+    ).toBeVisible();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("个人额度已更新").first()).toBeVisible();
     await expect(viewerRow.getByTestId(`member-personal-quota-limit-${org.member.id}`)).toHaveText("10.50 pt", { timeout: 10_000 });
     await expect(viewerRow.getByTestId(`member-personal-quota-source-${org.member.id}`)).toHaveText("已设置");
     await expect(viewerRow.getByTestId(`member-personal-quota-used-${org.member.id}`)).toHaveText("本月已用 0.00 pt");
 
     // Set the owner's quota to 0 (禁止调用): the row shows 0.00 pt 已设置 and
-    // the /personal card turns 已用尽 with a danger progress bar.
+    // the /personal card turns 已用尽 with a danger progress bar. Wait for the
+    // previous toast to dismiss first: on mobile its bottom-end placement can
+    // overlap the next dialog's footer button.
+    await expect(
+      page.locator("[data-slot='toast'] [data-slot='toast-title']", { hasText: "个人额度已更新" }),
+    ).toHaveCount(0, { timeout: 10_000 });
     await ownerRow.getByRole("button", { name: "设置额度" }).click();
     const ownerDialog = page.getByRole("dialog", { name: "设置个人额度" });
     await ownerDialog.getByLabel("月额度（pt）").fill("0");
