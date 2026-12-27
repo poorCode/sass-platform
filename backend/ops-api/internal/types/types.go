@@ -14,12 +14,13 @@ type AddPriceReq struct {
 }
 
 type CreateModelReq struct {
-	ModelName       string   `json:"model_name" validate:"required"`
-	Provider        string   `json:"provider" validate:"required"`
-	RouterModelID   string   `json:"router_model_id" validate:"required"`
-	Modalities      []string `json:"modalities" validate:"required"`
-	ContextWindow   int      `json:"context_window" validate:"required,gt=0"`
-	MaxOutputTokens int      `json:"max_output_tokens" validate:"required,gt=0"`
+	ModelName         string   `json:"model_name" validate:"required"`
+	Provider          string   `json:"provider" validate:"required"`
+	RouterModelID     string   `json:"router_model_id" validate:"required"`
+	Modalities        []string `json:"modalities" validate:"required"`
+	ContextWindow     int      `json:"context_window" validate:"required,gt=0"`
+	MaxOutputTokens   int      `json:"max_output_tokens" validate:"required,gt=0"`
+	PTMultiplierMicro *int64   `json:"pt_multiplier_micro,optional"`
 }
 
 type CreateOrgReq struct {
@@ -70,20 +71,21 @@ type ModelIDReq struct {
 }
 
 type ModelItem struct {
-	ID              string           `json:"id"`
-	ModelName       string           `json:"model_name"`
-	Provider        string           `json:"provider"`
-	RouterModelID   string           `json:"router_model_id"`
-	Modalities      []string         `json:"modalities"`
-	ContextWindow   int              `json:"context_window"`
-	MaxOutputTokens int              `json:"max_output_tokens"`
-	Status          string           `json:"status"`
-	DeprecatedAt    *string          `json:"deprecated_at"`
-	Version         int64            `json:"version"`
-	CreatedAt       string           `json:"created_at"`
-	UpdatedAt       string           `json:"updated_at"`
-	CurrentPrice    *ModelPriceItem  `json:"current_price,omitempty"`
-	Prices          []ModelPriceItem `json:"prices,omitempty"`
+	ID                string           `json:"id"`
+	ModelName         string           `json:"model_name"`
+	Provider          string           `json:"provider"`
+	RouterModelID     string           `json:"router_model_id"`
+	Modalities        []string         `json:"modalities"`
+	ContextWindow     int              `json:"context_window"`
+	MaxOutputTokens   int              `json:"max_output_tokens"`
+	Status            string           `json:"status"`
+	DeprecatedAt      *string          `json:"deprecated_at"`
+	PTMultiplierMicro int64            `json:"pt_multiplier_micro"`
+	Version           int64            `json:"version"`
+	CreatedAt         string           `json:"created_at"`
+	UpdatedAt         string           `json:"updated_at"`
+	CurrentPrice      *ModelPriceItem  `json:"current_price,omitempty"`
+	Prices            []ModelPriceItem `json:"prices,omitempty"`
 }
 
 type ModelListQuery struct {
@@ -176,14 +178,15 @@ type OrgProjectsResp struct {
 }
 
 type PatchModelReq struct {
-	ID              string   `path:"id"`
-	Provider        string   `json:"provider,optional"`
-	RouterModelID   string   `json:"router_model_id,optional"`
-	Modalities      []string `json:"modalities,optional"`
-	ContextWindow   *int     `json:"context_window,optional"`
-	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
-	Version         int64    `json:"version" validate:"required"`
-	ModelName       *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
+	ID                string   `path:"id"`
+	Provider          string   `json:"provider,optional"`
+	RouterModelID     string   `json:"router_model_id,optional"`
+	Modalities        []string `json:"modalities,optional"`
+	ContextWindow     *int     `json:"context_window,optional"`
+	MaxOutputTokens   *int     `json:"max_output_tokens,optional"`
+	Version           int64    `json:"version" validate:"required"`
+	ModelName         *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
+	PTMultiplierMicro *int64   `json:"pt_multiplier_micro,optional"`
 }
 
 type PatchQuotaReq struct {

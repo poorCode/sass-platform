@@ -172,6 +172,11 @@ test.describe.serial("ops models", () => {
     await expect(nameField).toBeDisabled();
     await expect(nameField).toHaveValue(modelName);
 
+    // pt 倍率 defaults to 1.000000 on create and is shown on the detail page/form.
+    const multiplierField = infoCard.getByLabel(/pt 倍率/);
+    await expect(multiplierField).toHaveValue("1.000000");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("1.000000（原价）");
+
     // Edit basic info: provider -> toast + refreshed value.
     const providerField = infoCard.getByLabel(/提供方/);
     await expect(providerField).toHaveValue("openai");
@@ -179,6 +184,24 @@ test.describe.serial("ops models", () => {
     await infoCard.getByRole("button", { name: "保存基本信息" }).click();
     await expectToast(page, "模型已保存");
     await expect(infoCard.getByLabel(/提供方/)).toHaveValue("openai-e2e");
+
+    // Edit the pt 倍率: 1.500000 (折后价) then 0 (不扣预算) — optimistic lock
+    // version advances after each save and the summary/field refresh.
+    await infoCard.getByLabel(/pt 倍率/).fill("1.5");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expectToast(page, "模型已保存");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("1.500000（折后价）");
+    await expect(infoCard.getByLabel(/pt 倍率/)).toHaveValue("1.500000");
+    await infoCard.getByLabel(/pt 倍率/).fill("0");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expectToast(page, "模型已保存");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("不扣预算");
+
+    // Invalid multiplier is rejected client-side (no request).
+    await infoCard.getByLabel(/pt 倍率/).fill("1.1234567");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expect(opsAlert(page)).toContainText("请修正表单中标红的字段");
+    await expect(infoCard.getByText("pt 倍率需为 0 到 1000 之间、最多 6 位小数的非负数")).toBeVisible();
 
     // Status machine: active -> disabled -> active (no confirmation).
     await page.getByRole("button", { name: "停用", exact: true }).click();

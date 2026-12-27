@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { gotoAuthenticated, isDesktop, loadSeed, loginAsOwner } from "./helpers";
 
-const CONSOLE_PATHS = ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/docs"] as const;
+const CONSOLE_PATHS = ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/models", "/docs"] as const;
 
 /** Asserts the page has no horizontal overflow and stays Chinese-only / light-only. */
 async function assertPresentation(page: Page, path: string) {
@@ -49,7 +49,7 @@ test.describe("console responsive and presentation", () => {
     });
     const page = await context.newPage();
     await loginAsOwner(page);
-    for (const path of ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/docs"]) {
+    for (const path of ["/", "/keys", "/usage", "/logs", "/projects", "/members", "/personal", "/models", "/docs"]) {
       await page.goto(path);
       const colors = await page.evaluate(() => ({
         dark: document.documentElement.classList.contains("dark"),

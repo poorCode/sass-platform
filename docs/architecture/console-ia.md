@@ -33,9 +33,10 @@
 | `/projects` | 项目 | `projects` | wide |
 | `/members` | 成员与组织 | `members` | wide |
 | `/personal` | 个人额度 | `personal` | wide |
+| `/models` | 模型价格 | `models` | wide |
 | `/docs` | 接入文档与错误码 | `docs` | narrow |
 
-- Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员、个人额度（后续加入「模型价格」）；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
+- Route Config（`src/lib/routes.tsx`，单一事实来源）：`main` 组 = 概览、API Key、用量、调用记录、项目、成员、个人额度、模型价格；`footer` 组 = 接入文档 + 「退出登录」action 项（`onSelect` 调用登出）。侧栏、图标、激活态、页头 `h1`、文档标题均由其派生。
 - 文档标题模板：`%s · 模型开放平台`（根 `layout.tsx` 的 metadata title template）；每页导出 `metadata`（用 `getRouteById(id)?.title`）。
 - 未匹配路由落到 `not-found.tsx`。
 
@@ -103,6 +104,12 @@
 - 内容块：基础信息（Base URL、Bearer 认证、`x-request-id`、`X-Client-Request-Id`）+ 快速开始（curl / Python / Node 三个 Tab + 代码块 + 复制）+ 流式 SSE 示例 + 模型与价格表 + 错误码表（按分类，来自 `/v1` 契约 #7）+ 限流/`Retry-After`/`x-should-retry` 说明。
 - 主交互：代码块复制、错误码锚点/搜索。
 
+### 5.7a 模型价格 `/models`
+- 数据：`GET /models/summary`、`GET /models`（`q`、`sort=name|price`、`budget=all|non_budget|budget`、`cursor`、`limit=20`）；RBAC 读取（所有 active 角色可见）。
+- 内容块：顶部 KPI 四卡（可用模型 N 个、不扣预算模型 N 个 + 副标题「费用由公司承担，不计入你的预算」、最高输入价 USD /M + 模型名、最低输入价 USD /M + 模型名）+ 区块标题「全部模型」与说明（原价 = 列表价 USD；折后价 = 预算账本实际扣除 pt）+ 筛选行（搜索胶囊 `?q=` 服务端搜索 300ms 防抖 `router.replace` 并丢弃 `cursor`；预算筛选胶囊 全部 / 不扣预算 / 扣预算 → `?budget=`；排序切换 按价格 / 按名称 → `?sort=price|name`；有筛选时显示「清除筛选」）+ 模型卡片网格（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`）+ 游标分页（每页 20 条）。
+- 模型卡片：`model_name`（等宽）、provider、徽章（不扣预算 / 原价 / 折后价；`deprecated` 附「已弃用」）、价格分项行「输入 / 输出 / 缓存读（缓存写仅在有值时显示）」并列展示原价（`$1.00 /M`）与折后 pt 价（`1.00 /M pt`），上下文窗口、最大输出、模态 chips；不展示 `router_model_id` 与「协议」徽章；无当前生效价格时显示「暂无生效价格」。
+- 状态：路由骨架加载（`loading.tsx`）、空态（无匹配筛选 →「没有符合条件的模型」+ 清除筛选；目录为空 →「暂无可调用模型」）、错误内联卡（`ConsoleErrorCard` + `RetryButton`）、403 `ForbiddenCard`；仅中文、仅 light、390×844 无横向溢出。
+
 ### 5.8 登录 `/login` 与邀请接受 `/invite/[token]`
 - `/login`：卡片（品牌 + 标题 + 邮箱 + 密码 + 登录按钮）；错误统一显示「邮箱或密码错误」；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/`；无「忘记密码」入口（#8）。
 - `/invite/[token]`：校验令牌后展示（Org 名、邀请人、角色、过期/撤销状态）：无账号 → 设置密码 + 确认密码 → 提交建号并登录 → 跳 `/`；已有账号未登录 → 提示先登录（登录后回到本页自动接受）；无效/过期 → 状态页 + 提示联系邀请人。
@@ -130,7 +137,7 @@
 - `AppHeader`：右侧加 Project 选择器（仅 `/keys` `/usage` `/logs`）
 - `SortableTable`：加服务端游标分页/排序回调、行点击、加载/空/错误态、列宽控制
 - `AppShell`：`user` 传真实用户（姓名首字母、姓名、角色）
-- `routes.tsx`：换成本平台 8 条路由
+- `routes.tsx`：换成本平台 10 条路由
 
 ### 新增（基于 `@heroui/react` 3.2.9 已装原语，封装到 `web/src/components/ui/`）
 - `Modal`、`AlertDialog`、`Toast`、`Tooltip`、`CursorPagination`（游标分页条：返回第一页 / 下一页，client `onFirst`/`onNext` 与 server `prevHref`/`nextHref` 两种用法）、`EmptyState`、`Skeleton`、`Spinner`、`CopyButton`、`CodeBlock`（代码块，可用轻量高亮或不依赖）、`FormField`（抽取模板表单模式改为受控）、`RowActionButtons`（操作列图标按钮 + Tooltip）、`SearchCapsule`（防抖/Enter 搜索胶囊）、`FilterCapsule`（筛选胶囊，HeroUI `Dropdown` 单选菜单）、`TimeRangeCapsule`（时间范围胶囊：快捷预设 + 自定义范围）、`DateRangeField`（HeroUI `DateRangePicker` 封装）、`DateTimeField`（HeroUI `DatePicker` 封装，用于 Key 过期时间）、`ClearFiltersButton`（清除筛选）
@@ -153,11 +160,11 @@
 
 - **操作列**：所有列表的操作列使用图标按钮（32px 圆形，`Button isIconOnly` + `Tooltip`）；危险动作（吊销、删除、撤销邀请、移除成员）用 `danger-soft` 并排在最右，其余用 `tertiary`；`aria-label` 为中文动作名（与 Tooltip 一致）；「操作」表头保留。无权限时的「当前账号 / 只读」提示与成员角色 Select 保持文字形态；无操作列的列表不新增操作列。
 - **列表容器**：列表表格不使用 `TitledCard` 卡片外框（无白色底框与卡片标题），由 HeroUI `Table` 直接呈现在筛选行 / 页面标题下方；同一页有多个列表时用普通块标题（`h2`，如「成员（N）」「邀请（N）」「用量明细（N 条）」）区分；空态放在浅色 `bg-surface` 容器内；页面主操作（创建 API Key、新建项目、邀请成员）在筛选行或列表标题行靠右。
-- **页面宽度**：所有列表页（`/keys`、`/usage`、`/logs`、`/projects`、`/members`）统一用 `PageContainer width="wide"`（1200px 外层 / 1160px 内容），保证跨页切换时列表宽度一致；仅 `/docs` 静态文档保留 `narrow`。
+- **页面宽度**：所有列表页（`/keys`、`/usage`、`/logs`、`/projects`、`/members`、`/models`）统一用 `PageContainer width="wide"`（1200px 外层 / 1160px 内容），保证跨页切换时列表宽度一致；仅 `/docs` 静态文档保留 `narrow`。
 - **服务端搜索**：列表搜索走服务端 `q` 参数（`/members`、`/invitations`、`/projects`、`/models`：大小写不敏感子串），搜索胶囊防抖 300ms 后 `router.replace` 写入 URL 并丢弃 `cursor`，由 Server Component 重新请求；`/keys` 因单项目 Key 有限仍为客户端过滤当前页。
 - **筛选行**：列表筛选行不包卡片，直接位于表格上方，由「搜索胶囊」（HeroUI `SearchField`，左侧放大镜、右侧清除 ×）与「筛选胶囊」（HeroUI `Dropdown` 单选菜单，图标 + 名称；已筛选时显示「名称：当前值」并以强调色文字高亮，菜单首项为「全部…」）组成；存在筛选时行尾显示「清除筛选」按钮。非时间筛选统一用漏斗图标，时间范围用日历图标；`aria-label` 沿用各筛选原有名称。
 - **搜索触发**：文本搜索防抖 300ms 后写入 URL（`router.replace`），Enter 与清空立即生效，中文输入法组合输入期间不触发；需要完整值的精确查找（如 `/ops/users` 邮箱、`request_id`）按 Enter 提交。筛选胶囊与时间范围选择用 `router.push`（可后退回上一筛选状态）。
-- **游标分页**：所有列表使用共享 `CursorPagination`（返回第一页 / 下一页；不透明 `cursor` / `next_cursor`，见 `docs/api/console-api.md` §4）；控制台列表（`/keys`、`/logs`、`/projects`、`/members` 的成员与邀请）每页 20 条（`lib/consoleModel.ts` 的 `CONSOLE_LIST_LIMIT`，与运维后台一致；后端默认 50 / 最大 100 不变）；翻页保留当前搜索/筛选参数，修改搜索/筛选时丢弃 `cursor`；单页列表不渲染分页条。
+- **游标分页**：所有列表使用共享 `CursorPagination`（返回第一页 / 下一页；不透明 `cursor` / `next_cursor`，见 `docs/api/console-api.md` §4）；控制台列表（`/keys`、`/logs`、`/projects`、`/members` 的成员与邀请、`/models`）每页 20 条（`lib/consoleModel.ts` 的 `CONSOLE_LIST_LIMIT`，与运维后台一致；后端默认 50 / 最大 100 不变）；翻页保留当前搜索/筛选参数，修改搜索/筛选时丢弃 `cursor`；单页列表不渲染分页条。
 - **时间范围**：`/logs` 用 `range=24h|7d|30d|custom` 表达预设（`custom` 携带 UTC `from`/`to`），`/usage` 用 `range=24h|7d|30d|90d|custom`（`custom` 携带 UTC `from`/`to`）；自定义范围用 HeroUI `DateRangePicker`（分钟粒度、24 小时制、隐藏时区）+「应用」；`/usage` 保留时间范围 `Tabs` 作为主切换。
 - **组件优先**：以上组件优先使用已安装的 `@heroui/react` 3.2.9（`SearchField`、`Dropdown`、`Popover`/`DateRangePicker`、`Tabs`、`Button`、`Tooltip`），图标沿用 `web/src/components/icons.tsx` 自有描边图标集。
 

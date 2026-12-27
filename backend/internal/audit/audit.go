@@ -63,6 +63,7 @@ var (
 	modelKeys       = []string{
 		"model_name", "provider", "router_model_id", "modalities",
 		"context_window", "max_output_tokens", "status", "deprecated_at",
+		"pt_multiplier_micro",
 		"effective_from", "effective_to",
 		"input_price", "output_price", "cache_read_price", "cache_write_price", "reasoning_price",
 	}

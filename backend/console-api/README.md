@@ -1,7 +1,7 @@
 # console-api
 
 Control-plane API service (`/console/api`), generated with goctl `--style go_zero`.
-The full contract lives in `console-api.api` (49 endpoints across auth/session,
+The full contract lives in `console-api.api` (50 endpoints across auth/session,
 org/members/invitations, projects, API keys, personal API key, quota, usage,
 call records, model catalog and audit); handlers, logic and types are generated
 from it.
@@ -92,7 +92,7 @@ Layout:
 
 ```
 console-api/
-  console-api.api   contract (49 /console/api endpoints + 2 health probes)
+  console-api.api   contract (50 /console/api endpoints + 2 health probes)
   API.md            endpoint reference + error codes + examples
   etc/              console-api.yaml (port 8081, DevServer metrics 6060, pprof off)
   internal/

@@ -40,18 +40,35 @@ const (
 	StatusRetired    = "retired"
 )
 
+// Price is the model price version effective at the time the snapshot was
+// loaded (half-open interval [effective_from, effective_to), per 1M tokens in
+// integer micro-units; docs/data/model-catalog.md §2). Nil on a Model when no
+// price version is active.
+type Price struct {
+	InputPrice     int64
+	OutputPrice    int64
+	CacheReadPrice *int64
+	EffectiveFrom  time.Time
+	EffectiveTo    *time.Time
+}
+
 // Model is one catalog entry as the gateway needs it.
 type Model struct {
-	ID              string
-	ModelName       string
-	Provider        string
-	RouterModelID   string
-	Modalities      []string
-	ContextWindow   int
-	MaxOutputTokens int
-	Status          string
-	DeprecatedAt    *time.Time
-	CreatedAt       time.Time
+	ID                string
+	ModelName         string
+	Provider          string
+	RouterModelID     string
+	Modalities        []string
+	ContextWindow     int
+	MaxOutputTokens   int
+	Status            string
+	DeprecatedAt      *time.Time
+	PTMultiplierMicro int64
+	CreatedAt         time.Time
+	// Price is the price version effective at snapshot load time; nil when
+	// no price version covers that instant. Used by the personal quota
+	// reservation/discount path (PQ-06).
+	Price *Price
 }
 
 // Callable reports whether the model may be called and listed
@@ -267,10 +284,18 @@ func (s *Snapshotter) Refresh(ctx context.Context) error {
 }
 
 func (s *Snapshotter) loadModels(ctx context.Context) ([]Model, error) {
+	// The current price version (effective_from <= now < effective_to) is
+	// joined in the same query; price intervals never overlap, so at most one
+	// row matches per model.
+	now := time.Now().UTC()
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, model_name, provider, router_model_id, to_json(modalities)::text,
-		       context_window, max_output_tokens, status, deprecated_at, created_at
-		FROM models`)
+		SELECT m.id, m.model_name, m.provider, m.router_model_id, to_json(m.modalities)::text,
+		       m.context_window, m.max_output_tokens, m.status, m.deprecated_at,
+		       m.pt_multiplier_micro, m.created_at,
+		       p.input_price, p.output_price, p.cache_read_price, p.effective_from, p.effective_to
+		FROM models m
+		LEFT JOIN model_prices p ON p.model_id = m.id
+		  AND p.effective_from <= $1 AND (p.effective_to IS NULL OR p.effective_to > $1)`, now)
 	if err != nil {
 		return nil, err
 	}
@@ -279,12 +304,19 @@ func (s *Snapshotter) loadModels(ctx context.Context) ([]Model, error) {
 	var models []Model
 	for rows.Next() {
 		var (
-			m        Model
-			modality string
-			dep      sql.NullTime
+			m         Model
+			modality  string
+			dep       sql.NullTime
+			inPrice   sql.NullInt64
+			outPrice  sql.NullInt64
+			cacheRead sql.NullInt64
+			effFrom   sql.NullTime
+			effTo     sql.NullTime
 		)
 		if err := rows.Scan(&m.ID, &m.ModelName, &m.Provider, &m.RouterModelID, &modality,
-			&m.ContextWindow, &m.MaxOutputTokens, &m.Status, &dep, &m.CreatedAt); err != nil {
+			&m.ContextWindow, &m.MaxOutputTokens, &m.Status, &dep,
+			&m.PTMultiplierMicro, &m.CreatedAt,
+			&inPrice, &outPrice, &cacheRead, &effFrom, &effTo); err != nil {
 			return nil, err
 		}
 		if modality != "" {
@@ -297,6 +329,22 @@ func (s *Snapshotter) loadModels(ctx context.Context) ([]Model, error) {
 			m.DeprecatedAt = &t
 		}
 		m.CreatedAt = m.CreatedAt.UTC()
+		if inPrice.Valid && outPrice.Valid && effFrom.Valid {
+			p := &Price{
+				InputPrice:    inPrice.Int64,
+				OutputPrice:   outPrice.Int64,
+				EffectiveFrom: effFrom.Time.UTC(),
+			}
+			if cacheRead.Valid {
+				v := cacheRead.Int64
+				p.CacheReadPrice = &v
+			}
+			if effTo.Valid {
+				t := effTo.Time.UTC()
+				p.EffectiveTo = &t
+			}
+			m.Price = p
+		}
 		models = append(models, m)
 	}
 	if err := rows.Err(); err != nil {

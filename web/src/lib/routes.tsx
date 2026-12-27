@@ -7,6 +7,7 @@ import {
   KeyIcon,
   ListIcon,
   LogOutIcon,
+  TagIcon,
   UsersIcon,
   WalletIcon,
   type IconProps,
@@ -115,6 +116,14 @@ export const ROUTES: readonly RouteEntry[] = [
     href: "/personal",
     title: "个人额度",
     icon: WalletIcon,
+    group: "main",
+  },
+  {
+    id: "models",
+    label: "模型价格",
+    href: "/models",
+    title: "模型价格",
+    icon: TagIcon,
     group: "main",
   },
   {

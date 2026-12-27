@@ -56,6 +56,13 @@ export const ROUTES = [
     navGroup: "main",
   },
   {
+    path: "/models",
+    heading: "模型价格",
+    navLabel: "模型价格",
+    documentTitle: `模型价格 · ${APP_TITLE}`,
+    navGroup: "main",
+  },
+  {
     path: "/docs",
     heading: "接入文档与错误码",
     navLabel: "接入文档",

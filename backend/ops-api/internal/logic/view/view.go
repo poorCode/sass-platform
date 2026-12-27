@@ -40,18 +40,19 @@ func ModelItem(m ops.Model) types.ModelItem {
 		modalities = []string{}
 	}
 	item := types.ModelItem{
-		ID:              m.ID,
-		ModelName:       m.ModelName,
-		Provider:        m.Provider,
-		RouterModelID:   m.RouterModelID,
-		Modalities:      modalities,
-		ContextWindow:   m.ContextWindow,
-		MaxOutputTokens: m.MaxOutputTokens,
-		Status:          m.Status,
-		DeprecatedAt:    formatTimePtr(m.DeprecatedAt),
-		Version:         m.Version,
-		CreatedAt:       formatTime(m.CreatedAt),
-		UpdatedAt:       formatTime(m.UpdatedAt),
+		ID:                m.ID,
+		ModelName:         m.ModelName,
+		Provider:          m.Provider,
+		RouterModelID:     m.RouterModelID,
+		Modalities:        modalities,
+		ContextWindow:     m.ContextWindow,
+		MaxOutputTokens:   m.MaxOutputTokens,
+		Status:            m.Status,
+		DeprecatedAt:      formatTimePtr(m.DeprecatedAt),
+		PTMultiplierMicro: m.PTMultiplierMicro,
+		Version:           m.Version,
+		CreatedAt:         formatTime(m.CreatedAt),
+		UpdatedAt:         formatTime(m.UpdatedAt),
 	}
 	if m.CurrentPrice != nil {
 		p := PriceItem(*m.CurrentPrice)

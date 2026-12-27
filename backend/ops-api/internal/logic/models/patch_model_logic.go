@@ -36,14 +36,15 @@ func (l *PatchModelLogic) PatchModel(req *types.PatchModelReq) (resp *types.Mode
 		return nil, err
 	}
 	m, err := l.svcCtx.Ops.PatchModel(l.ctx, actor, ops.PatchModelInput{
-		ID:              req.ID,
-		Provider:        req.Provider,
-		RouterModelID:   req.RouterModelID,
-		Modalities:      req.Modalities,
-		ContextWindow:   req.ContextWindow,
-		MaxOutputTokens: req.MaxOutputTokens,
-		Version:         req.Version,
-		ModelName:       req.ModelName,
+		ID:                req.ID,
+		Provider:          req.Provider,
+		RouterModelID:     req.RouterModelID,
+		Modalities:        req.Modalities,
+		ContextWindow:     req.ContextWindow,
+		MaxOutputTokens:   req.MaxOutputTokens,
+		Version:           req.Version,
+		ModelName:         req.ModelName,
+		PTMultiplierMicro: req.PTMultiplierMicro,
 	})
 	if err != nil {
 		return nil, err

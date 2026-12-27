@@ -9,21 +9,17 @@ import { isApiError } from "@/lib/errors";
 import { opsRequestJson } from "@/lib/opsApi";
 import {
   buildModelPatchPayload,
+  modelFormFromModel,
+  opsUserFacingError,
+  parseMultiplierMicro,
+  ptMultiplierSummary,
   validateModelForm,
   type ModelFormValues,
   type OpsModelItem,
- opsUserFacingError,
 } from "@/lib/opsModel";
 
 function initialValues(model: OpsModelItem): ModelFormValues {
-  return {
-    model_name: model.model_name,
-    provider: model.provider,
-    router_model_id: model.router_model_id,
-    modalities: model.modalities ?? [],
-    context_window: String(model.context_window),
-    max_output_tokens: String(model.max_output_tokens),
-  };
+  return modelFormFromModel(model);
 }
 
 /**
@@ -45,6 +41,10 @@ export function ModelEditForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const parsedMultiplier = parseMultiplierMicro(values.pt_multiplier);
+  const multiplierSummary = ptMultiplierSummary(
+    parsedMultiplier ?? model.pt_multiplier_micro,
+  );
 
   const setField = <K extends keyof ModelFormValues>(key: K, value: ModelFormValues[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -79,6 +79,9 @@ export function ModelEditForm({
         },
       );
       if (updated && typeof updated.version === "number") {
+        // Canonicalise the form (e.g. 1.5 -> 1.500000 for the pt multiplier)
+        // and adopt the new optimistic-lock version.
+        setValues(modelFormFromModel(updated));
         onUpdated?.(updated);
       }
       showSuccessToast("模型已保存");
@@ -89,8 +92,11 @@ export function ModelEditForm({
         router.refresh();
         return;
       }
-      if (isApiError(err) && err.param && err.param !== "modalities" && err.param in values) {
-        setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
+      if (isApiError(err) && err.param) {
+        const fieldParam = err.param === "pt_multiplier_micro" ? "pt_multiplier" : err.param;
+        if (fieldParam !== "modalities" && fieldParam in values) {
+          setFieldErrors((prev) => ({ ...prev, [fieldParam]: err.message }));
+        }
       }
       const info = opsUserFacingError(err);
       setError({ message: info.message, requestId: info.requestId });
@@ -157,6 +163,16 @@ export function ModelEditForm({
             isDisabled={submitting}
           />
         </div>
+        <FormField
+          label="pt 倍率（pt_multiplier_micro）"
+          name="pt_multiplier"
+          placeholder="如 1.000000"
+          description={`1.000000 = 原价；0 = 不扣预算（费用由公司承担，不计入个人预算）。当前：${multiplierSummary}`}
+          value={values.pt_multiplier}
+          onValueChange={(value) => setField("pt_multiplier", value)}
+          error={fieldErrors.pt_multiplier}
+          isDisabled={submitting}
+        />
         {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
         <div>
           <Button type="submit" isPending={submitting} isDisabled={submitting}>

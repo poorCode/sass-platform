@@ -171,6 +171,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/models",
 					Handler: models.ListModelsHandler(serverCtx),
 				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/models/summary",
+					Handler: models.GetModelSummaryHandler(serverCtx),
+				},
 			}...,
 		),
 		rest.WithPrefix("/console/api"),

@@ -67,20 +67,23 @@ type ModelPriceItem {
 }
 
 type ModelItem {
-	ID              string           `json:"id"`
-	ModelName       string           `json:"model_name"`
-	Provider        string           `json:"provider"`
-	RouterModelID   string           `json:"router_model_id"`
-	Modalities      []string         `json:"modalities"`
-	ContextWindow   int              `json:"context_window"`
-	MaxOutputTokens int              `json:"max_output_tokens"`
-	Status          string           `json:"status"`
-	DeprecatedAt    *string          `json:"deprecated_at"`
-	Version         int64            `json:"version"`
-	CreatedAt       string           `json:"created_at"`
-	UpdatedAt       string           `json:"updated_at"`
-	CurrentPrice    *ModelPriceItem  `json:"current_price,omitempty"`
-	Prices          []ModelPriceItem `json:"prices,omitempty"`
+	ID              string   `json:"id"`
+	ModelName       string   `json:"model_name"`
+	Provider        string   `json:"provider"`
+	RouterModelID   string   `json:"router_model_id"`
+	Modalities      []string `json:"modalities"`
+	ContextWindow   int      `json:"context_window"`
+	MaxOutputTokens int      `json:"max_output_tokens"`
+	Status          string   `json:"status"`
+	DeprecatedAt    *string  `json:"deprecated_at"`
+	// PTMultiplierMicro is the pt 倍率 in integer micro-units (1_000_000 =
+	// 1.000000 list price; 0 = 不扣预算模型, docs/data/model-catalog.md §1).
+	PTMultiplierMicro int64            `json:"pt_multiplier_micro"`
+	Version           int64            `json:"version"`
+	CreatedAt         string           `json:"created_at"`
+	UpdatedAt         string           `json:"updated_at"`
+	CurrentPrice      *ModelPriceItem  `json:"current_price,omitempty"`
+	Prices            []ModelPriceItem `json:"prices,omitempty"`
 }
 
 type ModelListResp {
@@ -102,6 +105,8 @@ type CreateModelReq {
 	Modalities      []string `json:"modalities" validate:"required"`
 	ContextWindow   int      `json:"context_window" validate:"required,gt=0"`
 	MaxOutputTokens int      `json:"max_output_tokens" validate:"required,gt=0"`
+	// PTMultiplierMicro is optional; defaults to 1_000_000 (1.000000).
+	PTMultiplierMicro *int64 `json:"pt_multiplier_micro,optional"`
 }
 
 type ModelIDReq {
@@ -117,6 +122,8 @@ type PatchModelReq {
 	MaxOutputTokens *int     `json:"max_output_tokens,optional"`
 	Version         int64    `json:"version" validate:"required"`
 	ModelName       *string  `json:"model_name,optional"` // immutable; presence is rejected with 400 validation_failed (param: model_name)
+	// PTMultiplierMicro is the optional new pt 倍率 (non-negative integer micro-units; 0 = 不扣预算模型).
+	PTMultiplierMicro *int64 `json:"pt_multiplier_micro,optional"`
 }
 
 type ModelStatusReq {

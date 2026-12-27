@@ -276,6 +276,13 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM projects WHERE org_id = $1 AND deleted_at IS NULL`, res.ConsoleOrgs[0].FreshOrgID).Scan(&freshProjects); err != nil || freshProjects != 0 {
 		t.Fatalf("fresh org projects = %d (%v)", freshProjects, err)
 	}
+	// /models page fixtures: embed-x is non-budget, claude-x discounted, gpt-x list price.
+	for name, wantMult := range map[string]int64{"embed-x": 0, "claude-x": 1500000, "gpt-x": 1000000} {
+		var got int64
+		if err := db.QueryRow(`SELECT pt_multiplier_micro FROM models WHERE model_name = $1`, name).Scan(&got); err != nil || got != wantMult {
+			t.Fatalf("model %s pt_multiplier_micro = %d (%v), want %d", name, got, err, wantMult)
+		}
+	}
 	var recentAgg int
 	if err := db.QueryRow(`SELECT count(*) FROM usage_aggregates WHERE org_id = $1 AND bucket_start >= $2`, res.OrgID, time.Now().UTC().Add(-48*time.Hour)).Scan(&recentAgg); err != nil || recentAgg == 0 {
 		t.Fatalf("recent usage aggregates = %d (%v)", recentAgg, err)

@@ -181,9 +181,9 @@
 | T-PQ-05 | 集成 | 个人额度对账：每日任务按 `usage_costs` 重算当月 `(org_id, user_id)` 的 pt 并修正 Redis 计数、差异打点 |
 | T-PQ-06 | 集成 | 控制面个人 API：`GET/POST /personal/api-key` 与 `rotate`（一次性明文、只存哈希+last4、掩码、已有 Key 409、无 active Project 409、旧 Key 立即失效、Viewer 可用、跨 Org/他人 404/不可见、CSRF、幂等键、审计白名单不含明文）；`GET /personal/quota`、`GET /personal/usage`、`quota-requests` 状态机与 RBAC |
 | T-PQ-07 | 集成 | 控制面管理与审计：`GET /members` 的 `personal_quota`/`pending_quota_request` 仅 Owner/Admin 可见；`PATCH /members/:id/personal-quota` 校验、即时生效、写审计；`GET /quota-requests`、批准/拒绝写审计并失效缓存 |
-| T-PQ-08 | 集成 | 模型与运维：`GET /models` 含 `pt_multiplier_micro` 与折后 pt 价、`sort=price`、`budget` 过滤；`GET /models/summary`；`PATCH /ops/api/models/:id` 倍率校验、乐观锁 409、写 `ops_audit_events`、`INCR catalog:version` 且网关 1s 内刷新 |
-| T-PQ-09 | E2E | Web（1440×900 + 390×844）：`/personal` 的「我的 API Key」生成 → 一次性明文 → 强制确认、掩码展示、重置确认 → 新明文 → 旧 Key 失效、无项目提示；以及后续票的额度卡/KPI/图表/按模型细分/提额申请/规则卡、`/models`、`/members` 扩展、按角色可见性、无横向溢出、仅中文/仅 light |
-| T-PQ-10 | 单元 | pt 计算与舍入、预占公式、`usage_costs`/`usage_events` 舍入一致性；Web 纯函数（pt/价格/比例格式化、缓存命中率、个人用量查询串与范围解析） |
+| T-PQ-08 | 集成 | 模型与运维：`GET /models` 含 `pt_multiplier_micro` 与折后 pt 价（`pt_input_price`/`pt_output_price`/`pt_cache_read_price`/`pt_cache_write_price`，源分项或当前价格版本为 null 时为 null）、`sort=name|price`（输入价升序、同价按名称、无价格版本排最后，游标含排序键）、`budget=all|non_budget|budget`；`GET /models/summary` 计数（全部可调用模型）与最高/最低输入价（仅统计有当前价格的可调用模型，同价取字典序最小模型名）；`POST/PATCH /ops/api/models` 倍率默认 `1000000`、`0` = 不扣预算、负数/非法 400 `validation_failed` param `pt_multiplier_micro`、乐观锁陈旧 409 `conflict`、写 `ops_audit_events`（before/after 含 `pt_multiplier_micro`）、`INCR catalog:version` 且网关 1s 内刷新快照倍率/价格 |
+| T-PQ-09 | E2E | Web（1440×900 + 390×844）：`/personal` 的「我的 API Key」生成 → 一次性明文 → 强制确认、掩码展示、重置确认 → 新明文 → 旧 Key 失效、无项目提示；`/models`：KPI 四卡、搜索胶囊（`q`）、预算筛选胶囊（全部 / 不扣预算 / 扣预算）、排序切换（按价格 / 按名称）、模型卡片（原价 USD 与折后 pt 分列、不扣预算标记、上下文/最大输出/模态、无协议徽章）、空态与错误态、导航激活态与文档标题 `模型价格 · 模型开放平台`；以及后续票的额度卡/KPI/图表/按模型细分/提额申请/规则卡、`/members` 扩展、按角色可见性、无横向溢出、仅中文/仅 light |
+| T-PQ-10 | 单元 | pt 计算与舍入、预占公式、`usage_costs`/`usage_events` 舍入一致性；共享 pt 折后价纯函数（`internal/ptcalc`：分项 half-up、倍率 0 与默认 1、无价格版本 nil 保持 nil、整数溢出饱和安全）；Web 纯函数（pt/USD/倍率格式化、折后价展示、比例格式化、缓存命中率、个人用量查询串与范围解析） |
 
 ## 4. 性能、负载与故障注入
 

@@ -7,6 +7,7 @@ import {
   KeyIcon,
   ListIcon,
   LogOutIcon,
+  TagIcon,
   UsersIcon,
   WalletIcon,
 } from "@/components/icons";
@@ -35,6 +36,7 @@ describe("Route Config entries (console-ia §2)", () => {
       { id: "projects", label: "项目", href: "/projects", title: "项目", group: "main" },
       { id: "members", label: "成员", href: "/members", title: "成员与组织", group: "main" },
       { id: "personal", label: "个人额度", href: "/personal", title: "个人额度", group: "main" },
+      { id: "models", label: "模型价格", href: "/models", title: "模型价格", group: "main" },
     ]);
     expect(main.map((route) => route.icon)).toEqual([
       HomeIcon,
@@ -44,6 +46,7 @@ describe("Route Config entries (console-ia §2)", () => {
       FolderIcon,
       UsersIcon,
       WalletIcon,
+      TagIcon,
     ]);
   });
 
@@ -60,8 +63,8 @@ describe("Route Config entries (console-ia §2)", () => {
     expect(typeof (footer[1] as ActionRoute).onSelect).toBe("function");
   });
 
-  it("has exactly nine entries", () => {
-    expect(ROUTES).toHaveLength(9);
+  it("has exactly ten entries", () => {
+    expect(ROUTES).toHaveLength(10);
   });
 });
 
@@ -104,6 +107,8 @@ describe("route lookup", () => {
   it("looks up entries by id and by href", () => {
     expect(getRouteById("overview")?.label).toBe("概览");
     expect(getRouteById("keys")?.title).toBe("API Key 管理");
+    expect(getRouteById("models")?.href).toBe("/models");
+    expect(getRouteById("models")?.label).toBe("模型价格");
     expect(getRouteById("missing")).toBeUndefined();
     expect(getRouteByHref("/")?.title).toBe("概览");
     expect(getRouteByHref("/logs")?.label).toBe("调用记录");
@@ -121,6 +126,7 @@ describe("getPageTitle", () => {
     expect(getPageTitle("/projects")).toBe("项目");
     expect(getPageTitle("/members")).toBe("成员与组织");
     expect(getPageTitle("/personal")).toBe("个人额度");
+    expect(getPageTitle("/models")).toBe("模型价格");
     expect(getPageTitle("/docs")).toBe("接入文档与错误码");
   });
 

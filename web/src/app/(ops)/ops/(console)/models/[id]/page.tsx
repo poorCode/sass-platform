@@ -8,6 +8,7 @@ import { formatTime } from "@/lib/format";
 import {
   modelStatusLabel,
   modelStatusTone,
+  ptMultiplierSummary,
   type OpsModelItem,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
@@ -93,6 +94,12 @@ export default async function OpsModelDetailPage({ params }: ModelDetailPageProp
         <p className="text-sm text-muted">
           创建于 {formatTime(model.created_at)} · 更新于 {formatTime(model.updated_at)}
           {model.deprecated_at ? ` · 弃用时间 ${formatTime(model.deprecated_at)}` : ""}
+        </p>
+        <p className="text-sm text-muted" data-testid="model-pt-multiplier">
+          pt 倍率：
+          <span className="font-medium text-foreground">
+            {ptMultiplierSummary(model.pt_multiplier_micro)}
+          </span>
         </p>
       </div>
 
