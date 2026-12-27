@@ -87,6 +87,9 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/personal/api-key"}:         rbac.Read,
 	{http.MethodPost, "/console/api/personal/api-key"}:        rbac.SelfManage,
 	{http.MethodPost, "/console/api/personal/api-key/rotate"}: rbac.SelfManage,
+	// Personal quota / usage (all active roles; own data only).
+	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
+	{http.MethodGet, "/console/api/personal/usage"}: rbac.Read,
 	// Personal quota read (all active roles; own quota only).
 	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
 }

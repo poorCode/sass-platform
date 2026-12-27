@@ -269,6 +269,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Path:    "/personal/quota",
 					Handler: personal.GetPersonalQuotaHandler(serverCtx),
 				},
+				{
+					Method:  http.MethodGet,
+					Path:    "/personal/usage",
+					Handler: personal.GetPersonalUsageHandler(serverCtx),
+				},
 			}...,
 		),
 		rest.WithPrefix("/console/api"),

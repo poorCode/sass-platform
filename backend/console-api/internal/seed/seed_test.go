@@ -295,6 +295,52 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 		res.ConsoleOrgs[0].ID, res.ConsoleOrgs[0].Owner.ID).Scan(&ownerPT); err != nil || ownerPT != 42_500_000 {
 		t.Fatalf("console org owner personal pt = %d (%v), want 42500000", ownerPT, err)
 	}
+	// Every slot of test index PersonalUsageSlotIndex (the /personal usage-view
+	// fixtures) carries a Viewer member with 3 requests / 3,700 tokens / 6 pt
+	// across gpt-x and claude-x in the current UTC month, plus an owner noise
+	// row that must stay invisible to the viewer's own-data query.
+	firstViewSlot := seed.PersonalUsageSlotIndex * seed.SlotsPerTest
+	lastViewSlot := firstViewSlot + seed.SlotsPerTest
+	if lastViewSlot > len(res.ConsoleOrgs) {
+		lastViewSlot = len(res.ConsoleOrgs)
+	}
+	if firstViewSlot >= lastViewSlot {
+		t.Fatalf("no console org slots for personal usage views (slots=%d)", len(res.ConsoleOrgs))
+	}
+	for slot := firstViewSlot; slot < lastViewSlot; slot++ {
+		viewOrg := res.ConsoleOrgs[slot]
+		var viewerPT, ownerNoisePT int64
+		if err := db.QueryRow(`SELECT coalesce(sum(pt_micro), 0) FROM usage_costs WHERE org_id = $1 AND user_id = $2`,
+			viewOrg.ID, viewOrg.Member.ID).Scan(&viewerPT); err != nil || viewerPT != 6_000_000 {
+			t.Fatalf("console slot %d viewer personal pt = %d (%v), want 6000000", slot, viewerPT, err)
+		}
+		if err := db.QueryRow(`SELECT coalesce(sum(pt_micro), 0) FROM usage_costs WHERE org_id = $1 AND user_id = $2`,
+			viewOrg.ID, viewOrg.Owner.ID).Scan(&ownerNoisePT); err != nil || ownerNoisePT != 42_500_000+99_000_000 {
+			t.Fatalf("console slot %d owner noise pt = %d (%v), want 141500000", slot, ownerNoisePT, err)
+		}
+		var viewerReqs, viewerTokens, viewerModels int64
+		if err := db.QueryRow(`SELECT coalesce(sum(requests), 0)::bigint, coalesce(sum(total_tokens), 0)::bigint,
+			count(DISTINCT model_id)::bigint FROM usage_aggregates WHERE org_id = $1 AND user_id = $2 AND granularity = 'day'`,
+			viewOrg.ID, viewOrg.Member.ID).Scan(&viewerReqs, &viewerTokens, &viewerModels); err != nil ||
+			viewerReqs != 3 || viewerTokens != 3700 || viewerModels != 2 {
+			t.Fatalf("console slot %d viewer day aggregates = %d req / %d tokens / %d models (%v), want 3/3700/2", slot, viewerReqs, viewerTokens, viewerModels, err)
+		}
+		// The viewer's hour buckets for the 今天 default view: 3 requests /
+		// 3,700 tokens / 6.0 pt across the current hour and the hour before.
+		var hourReqs, hourTokens, hourPT int64
+		if err := db.QueryRow(`SELECT coalesce(sum(requests), 0)::bigint, coalesce(sum(total_tokens), 0)::bigint
+			FROM usage_aggregates WHERE org_id = $1 AND user_id = $2 AND granularity = 'hour'`,
+			viewOrg.ID, viewOrg.Member.ID).Scan(&hourReqs, &hourTokens); err != nil || hourReqs != 3 || hourTokens != 3700 {
+			t.Fatalf("console slot %d viewer hour aggregates = %d req / %d tokens (%v), want 3/3700", slot, hourReqs, hourTokens, err)
+		}
+		// The「今天」window is the viewer's local day (Asia/Shanghai midnight).
+		localNow := time.Now().UTC().Add(8 * time.Hour)
+		localDayStart := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, time.UTC).Add(-8 * time.Hour)
+		if err := db.QueryRow(`SELECT coalesce(sum(pt_micro), 0) FROM usage_costs WHERE org_id = $1 AND user_id = $2 AND event_time >= $3`,
+			viewOrg.ID, viewOrg.Member.ID, localDayStart).Scan(&hourPT); err != nil || hourPT != 6_000_000 {
+			t.Fatalf("console slot %d viewer today pt = %d (%v), want 6000000", slot, hourPT, err)
+		}
+	}
 }
 
 func TestRun_EmptySuffixGeneratesAUniqueSafeSuffix(t *testing.T) {

@@ -414,6 +414,58 @@ type PersonalQuotaResp struct {
 	Month                 PersonalQuotaPeriodKPI `json:"month"`
 }
 
+type PersonalUsageBucket struct {
+	BucketStart string                    `json:"bucket_start"`
+	Requests    int64                     `json:"requests"`
+	TotalTokens int64                     `json:"total_tokens"`
+	PTMicro     int64                     `json:"pt_micro"`
+	Models      []PersonalUsageModelSlice `json:"models"`
+}
+
+type PersonalUsageModelRow struct {
+	ModelID         string   `json:"model_id"`
+	ModelName       string   `json:"model_name"`
+	Requests        int64    `json:"requests"`
+	InputTokens     int64    `json:"input_tokens"`
+	CacheReadTokens int64    `json:"cache_read_tokens"`
+	TotalTokens     int64    `json:"total_tokens"`
+	CacheHitRate    *float64 `json:"cache_hit_rate"`
+	PTMicro         int64    `json:"pt_micro"`
+	Share           float64  `json:"share"`
+}
+
+type PersonalUsageModelSlice struct {
+	ModelID     string `json:"model_id"`
+	ModelName   string `json:"model_name"`
+	Requests    int64  `json:"requests"`
+	TotalTokens int64  `json:"total_tokens"`
+	PTMicro     int64  `json:"pt_micro"`
+}
+
+type PersonalUsageQuery struct {
+	Granularity string `form:"granularity,optional"`
+	Model       string `form:"model,optional"`
+	From        string `form:"from,optional"`
+	To          string `form:"to,optional"`
+}
+
+type PersonalUsageResp struct {
+	Granularity string                  `json:"granularity"`
+	From        string                  `json:"from"`
+	To          string                  `json:"to"`
+	Model       string                  `json:"model"`
+	Totals      PersonalUsageTotals     `json:"totals"`
+	Buckets     []PersonalUsageBucket   `json:"buckets"`
+	ByModel     []PersonalUsageModelRow `json:"by_model"`
+}
+
+type PersonalUsageTotals struct {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
 type ProjectIDReq struct {
 	ID string `path:"id"`
 }

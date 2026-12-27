@@ -262,3 +262,53 @@ export type PersonalQuotaResp = {
   exhausted: boolean;
   month: PersonalQuotaPeriodKPI;
 };
+
+/** One model's share of a personal usage bucket (「总量 / 按模型」). */
+export type PersonalUsageModelSlice = {
+  model_id: string;
+  model_name: string;
+  requests: number;
+  total_tokens: number;
+  pt_micro: number;
+};
+
+/** One ascending UTC hour/day bucket of `GET /personal/usage` (§2.11). */
+export type PersonalUsageBucket = {
+  bucket_start: string;
+  requests: number;
+  total_tokens: number;
+  pt_micro: number;
+  models: PersonalUsageModelSlice[];
+};
+
+/** Range totals of `GET /personal/usage` (the caller's own calls only). */
+export type PersonalUsageTotals = {
+  requests: number;
+  total_tokens: number;
+  pt_micro: number;
+  covered_models: number;
+};
+
+/** One row of the `GET /personal/usage` 按模型细分 breakdown. */
+export type PersonalUsageModelRow = {
+  model_id: string;
+  model_name: string;
+  requests: number;
+  input_tokens: number;
+  cache_read_tokens: number;
+  total_tokens: number;
+  cache_hit_rate: number | null;
+  pt_micro: number;
+  share: number;
+};
+
+/** `GET /personal/usage` response (docs/api/console-api.md §2.11). */
+export type PersonalUsageResp = {
+  granularity: string;
+  from: string;
+  to: string;
+  model: string;
+  totals: PersonalUsageTotals;
+  buckets: PersonalUsageBucket[];
+  by_model: PersonalUsageModelRow[];
+};

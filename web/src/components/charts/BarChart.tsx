@@ -47,6 +47,10 @@ export type VerticalBarChartProps = {
   height?: number;
   /** Accessible label for the chart wrapper. */
   ariaLabel?: string;
+  /** Optional formatter for y-axis tick labels (defaults to plain numbers). */
+  yTickFormatter?: (value: number) => string;
+  /** Optional formatter for hovered/focused values (e.g. pt or tokens). */
+  valueFormatter?: (value: number | string) => string;
 };
 
 /**
@@ -68,12 +72,16 @@ export function VerticalBarChart({
   barSize = 16,
   height = CHART_HEIGHT,
   ariaLabel,
+  yTickFormatter,
+  valueFormatter,
 }: VerticalBarChartProps) {
   const domainMin = yTicks.length ? yTicks[0] : 0;
   const domainMax = yTicks.length ? yTicks[yTicks.length - 1] : "auto";
+  const formatTick = (value: number) =>
+    yTickFormatter ? yTickFormatter(value) : String(value);
 
   const tooltipContent = (props: TooltipContentProps) =>
-    buildSingleSeriesTooltip(props, { categoryKey, valueKey, name, color });
+    buildSingleSeriesTooltip(props, { categoryKey, valueKey, name, color, valueFormatter });
 
   return (
     <div
@@ -110,6 +118,7 @@ export function VerticalBarChart({
             width={CHART_Y_AXIS_WIDTH}
             domain={[domainMin, domainMax]}
             ticks={yTicks as number[]}
+            tickFormatter={formatTick}
             interval={0}
           />
           <Tooltip

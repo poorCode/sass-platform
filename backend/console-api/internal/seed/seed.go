@@ -57,10 +57,16 @@ const SlotsPerTest = 6
 
 // ConsoleSlots is the number of isolated console Organizations (indexed like
 // token slots: testIndex*6 + project*3 + retry) covering the write-heavy and
-// RBAC console E2E specs (8 test indices x 6 slots; test index 6 is reserved
+// RBAC console E2E specs (9 test indices x 6 slots; test index 6 is reserved
 // for the /personal Personal API Key flows, test index 7 for the /personal
-// quota card flows and test index 8 for the /members personal quota flows).
-const ConsoleSlots = 54
+// quota card flows, test index 8 for the /members personal quota flows and
+// test index 9 for the /personal usage & spend flows).
+const ConsoleSlots = 60
+
+// PersonalUsageSlotIndex is the console-org test index whose Viewer member
+// carries a deterministic personal usage fixture for the /personal 用量与花费
+// E2E flows (today's hour buckets + this UTC month's day aggregates/costs).
+const PersonalUsageSlotIndex = 9
 
 // Options configures one seed run.
 type Options struct {
@@ -1204,6 +1210,135 @@ func seedConsolePersonalUsage(ctx context.Context, tx *sql.Tx, res *Result, base
 				ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
 				day, org.ID, org.Project.ID, org.APIKey.ID, a.modelID, org.Owner.ID, a.reqs, a.tokens); err != nil {
 				return fmt.Errorf("seed: insert console personal usage_aggregates: %w", err)
+			}
+		}
+	}
+	return seedConsolePersonalUsageViews(ctx, tx, res, now, gptID, claudeID)
+}
+
+// seedConsolePersonalUsageViews gives the console-org Viewer member of every
+// slot of test index PersonalUsageSlotIndex (indexes 54..59) a deterministic
+// personal usage footprint for the /personal 用量与花费 E2E flows. Rows are
+// anchored to the current hour (and the hour before when that stays inside the
+// viewer's local「今天」window — Asia/Shanghai midnight, and the current UTC
+// month), so the default 今天/按小时 view, the 本月 KPI and the by-model
+// breakdown match the same fixed figures at any run time:
+//
+//	gpt-x:    2 requests, input 1500 (cache 500), output 700, tokens 2500, 3.5 pt
+//	claude-x: 1 request,  input 800  (cache 200), output 200, tokens 1200, 2.5 pt
+//	totals:   3 requests, tokens 3700, 6.0 pt, 2 covered models
+//
+// The owner of the same console org also carries a 99 pt ledger row in the
+// same hour so the viewer's isolation (own data only) is observable.
+func seedConsolePersonalUsageViews(ctx context.Context, tx *sql.Tx, res *Result, now time.Time, gptID, claudeID string) error {
+	first := PersonalUsageSlotIndex * SlotsPerTest
+	if first >= len(res.ConsoleOrgs) {
+		return nil
+	}
+	now = now.UTC()
+	anchor := now.Truncate(time.Hour)
+	earlier := anchor.Add(-time.Hour)
+	// Keep both buckets inside the viewer's local today (Asia/Shanghai,
+	// UTC+8, no DST: local date = UTC date shifted +8h; local midnight in UTC
+	// = local date 00:00 − 8h) and the current UTC month.
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	local := now.Add(8 * time.Hour)
+	localDayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC).Add(-8 * time.Hour)
+	if earlier.Before(localDayStart) || earlier.Before(monthStart) {
+		earlier = anchor
+	}
+	day := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+
+	type usageRow struct {
+		bucket    time.Time
+		userID    string
+		modelID   string
+		modelName string
+		requests  int64
+		input     int64
+		output    int64
+		cache     int64
+		total     int64
+		ptMicro   int64
+		requestID string
+	}
+	type dayAgg struct {
+		modelID string
+		reqs    int64
+		input   int64
+		output  int64
+		cache   int64
+		total   int64
+	}
+	viewerDays := []dayAgg{
+		{gptID, 2, 1500, 700, 500, 2500},
+		{claudeID, 1, 800, 200, 200, 1200},
+	}
+
+	last := first + SlotsPerTest
+	if last > len(res.ConsoleOrgs) {
+		last = len(res.ConsoleOrgs)
+	}
+	for slot := first; slot < last; slot++ {
+		org := res.ConsoleOrgs[slot]
+		rows := []usageRow{
+			{earlier, org.Member.ID, gptID, "gpt-x", 1, 800, 300, 200, 1100, 1_500_000, fmt.Sprintf("req_e2e_%s_console_%d_pv1", res.Suffix, slot)},
+			{anchor, org.Member.ID, gptID, "gpt-x", 1, 700, 400, 300, 1400, 2_000_000, fmt.Sprintf("req_e2e_%s_console_%d_pv2", res.Suffix, slot)},
+			{anchor, org.Member.ID, claudeID, "claude-x", 1, 800, 200, 200, 1200, 2_500_000, fmt.Sprintf("req_e2e_%s_console_%d_pv3", res.Suffix, slot)},
+			// Owner noise: never visible to the viewer (own data only).
+			{anchor, org.Owner.ID, gptID, "gpt-x", 1, 500, 500, 0, 1000, 99_000_000, fmt.Sprintf("req_e2e_%s_console_%d_pv_owner", res.Suffix, slot)},
+		}
+		for _, r := range rows {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_costs
+				(request_id, event_time, org_id, project_id, api_key_id, user_id, model_id, model_name,
+				 list_cost_micro, multiplier_micro, pt_micro, price_version_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1000000, $9, NULL)
+				ON CONFLICT (request_id, event_time) DO NOTHING`,
+				r.requestID, r.bucket, org.ID, org.Project.ID, org.APIKey.ID, r.userID,
+				r.modelID, r.modelName, r.ptMicro); err != nil {
+				return fmt.Errorf("seed: insert console personal usage view cost: %w", err)
+			}
+		}
+		// Hour aggregate rows keyed by (hour bucket, user, model).
+		type aggKey struct {
+			bucket  time.Time
+			userID  string
+			modelID string
+		}
+		agg := map[aggKey]usageRow{}
+		for _, r := range rows {
+			k := aggKey{r.bucket, r.userID, r.modelID}
+			a := agg[k]
+			a.bucket, a.userID, a.modelID, a.modelName = r.bucket, r.userID, r.modelID, r.modelName
+			a.requests += r.requests
+			a.input += r.input
+			a.output += r.output
+			a.cache += r.cache
+			a.total += r.total
+			agg[k] = a
+		}
+		for _, a := range agg {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+				(granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id,
+				 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens)
+				VALUES ('hour', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+				ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
+				a.bucket, org.ID, org.Project.ID, org.APIKey.ID, a.modelID, a.userID,
+				a.requests, a.input, a.output, a.cache, a.total); err != nil {
+				return fmt.Errorf("seed: insert console personal usage view aggregate (%s): %w", a.modelName, err)
+			}
+		}
+		// Day aggregates for the current UTC month so the 本月 KPI and the day
+		// granularity (7d/14d/30d, single-model trend) see the same figures.
+		for _, a := range viewerDays {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+				(granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id,
+				 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens)
+				VALUES ('day', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+				ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
+				day, org.ID, org.Project.ID, org.APIKey.ID, a.modelID, org.Member.ID,
+				a.reqs, a.input, a.output, a.cache, a.total); err != nil {
+				return fmt.Errorf("seed: insert console personal usage view day aggregate: %w", err)
 			}
 		}
 	}

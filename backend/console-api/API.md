@@ -18,7 +18,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (52 API endpoints + 2 health probes)
+## Endpoints (53 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -72,6 +72,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price + pt multiplier/discounted pt prices (`sort`, `budget`, `q`; no `router_model_id`) |
 | models | GET | `/console/api/models/summary` | `models.GetModelSummaryHandler` | callable / non-budget counts + max/min current input price |
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
+| personal | GET | `/console/api/personal/usage` | `personal.GetPersonalUsageHandler` | own usage + pt spend (hour/day buckets, totals, by_model; `model`, ≤30 days) |
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
 > is implemented in IMP-05..IMP-08 (IMP-05 auth/session, IMP-06 org/members/
@@ -267,6 +268,22 @@ events and client-errors (`internal/quota`, `internal/usage`,
   `usage_aggregates` day buckets with the `user_id` dimension and
   `usage_costs`). Personal quota config: `PersonalQuota.DefaultMonthlyPTMicro`
   (default `200000000` micro-pt; code fallback 200 pt when omitted).
+- `GET /personal/usage` (any active role, own usage only): input
+  `from`/`to` (RFC 3339 UTC, default `to` = now, `from` = `to − 24h`; `from < to`
+  and span ≤ 30 days, else 400 `validation_failed` with `param=from`/`to` and
+  message `time range must be at most 30 days`), `granularity=hour|day`
+  (default `day`), optional `model` (internal `model_id` or public
+  `model_name`; response `model` echoes the resolved internal id). Response
+  `{granularity, from, to, model, totals, buckets, by_model}`: `totals` =
+  `{requests, total_tokens, pt_micro, covered_models}`; `buckets` ascending by
+  `bucket_start` with `{bucket_start, requests, total_tokens, pt_micro,
+  models: [{model_id, model_name, requests, total_tokens, pt_micro}]}`;
+  `by_model` = `[{model_id, model_name, requests, input_tokens,
+  cache_read_tokens, total_tokens, cache_hit_rate, pt_micro, share}]`
+  (`cache_hit_rate` = cache_read / (input + cache_read), `null` when the
+  denominator is 0; `share` = model pt / range pt, 0 when range pt is 0).
+  Requests/tokens come from `usage_aggregates` filtered by `user_id`; pt from
+  the `usage_costs` ledger. Other members' and other orgs' rows never appear.
 - `POST /client-errors`: unauthenticated, no CSRF, JSON only; whitelists
   `{route, message ≤1KB, stack ≤8KB, request_id?, user_agent ≤512}`, ignores
   extra keys, `route` must be a relative path starting with `/` (absolute
