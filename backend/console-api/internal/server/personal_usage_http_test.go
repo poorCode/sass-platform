@@ -338,9 +338,23 @@ func TestHTTP_PersonalUsage(t *testing.T) {
 			t.Errorf("%s: param = %v, want %s", tc.name, env.Error.Param, tc.param)
 		}
 	}
-	_, body = e.doJSON(http.MethodGet, "/console/api/personal/usage?from="+url.QueryEscape(now.Add(-31*24*time.Hour).Format(time.RFC3339))+"&to="+url.QueryEscape(nowStr), nil, viewerCookies, "")
+	_, body = e.doJSON(http.MethodGet, "/console/api/personal/usage?from="+url.QueryEscape(now.Add(-30*24*time.Hour-time.Second).Format(time.RFC3339))+"&to="+url.QueryEscape(nowStr), nil, viewerCookies, "")
 	if !strings.Contains(string(body), "time range must be at most 30 days") {
-		t.Fatalf("30-day limit message missing: %s", body)
+		t.Fatalf("30-day span limit message missing: %s", body)
+	}
+
+	// Past bound: a 30-day window ending yesterday is rejected (now - 31d is
+	// outside「最多可查过去 30 天」) even though its span is <= 30 days.
+	pastBound := url.Values{
+		"from": {now.Add(-31 * 24 * time.Hour).Format(time.RFC3339)},
+		"to":   {now.Add(-24 * time.Hour).Format(time.RFC3339)},
+	}
+	resp, body = e.doJSON(http.MethodGet, "/console/api/personal/usage?"+pastBound.Encode(), nil, viewerCookies, "")
+	if resp.StatusCode != http.StatusBadRequest || errorCodeFromBody(t, body) != "validation_failed" {
+		t.Fatalf("past bound status = %d %s, want 400 validation_failed", resp.StatusCode, body)
+	}
+	if !strings.Contains(string(body), `"param":"from"`) || !strings.Contains(string(body), "time range must be within the last 30 days") {
+		t.Fatalf("past bound body = %s, want param=from + within-last-30-days message", body)
 	}
 
 	// Unauthenticated → 401.

@@ -334,12 +334,50 @@ func TestQueryPersonalUsage_DefaultsAndValidation(t *testing.T) {
 			t.Errorf("%s: err = %v, want %s param=%s", tc.name, err, tc.code, tc.param)
 		}
 	}
-	// The 30-day limit message is specific to personal usage.
+	// The 30-day span limit message is specific to personal usage.
 	_, err = f.svc.QueryPersonalUsage(context.Background(), personalSess("usr_o"), usage.PersonalQueryInput{
-		From: f.now.Add(-31 * 24 * time.Hour).Format(time.RFC3339), To: nowStr,
+		From: f.now.Add(-30*24*time.Hour - time.Second).Format(time.RFC3339), To: nowStr,
 	})
 	if !errors.As(err, &aerr) || aerr.Message != "time range must be at most 30 days" {
 		t.Fatalf("30-day message = %v", err)
+	}
+
+	// Server-side past bound: 「最多可查过去 30 天」 rejects a `from` earlier
+	// than now - 30 days even when the span itself is <= 30 days (param from).
+	// A start exactly 30 days ago, or within the 1-minute page clock-skew
+	// grace, is accepted; an older start is rejected.
+	for _, tc := range []struct {
+		name  string
+		from  time.Time
+		to    time.Time
+		valid bool
+	}{
+		{"from now-31d to now-1d", f.now.Add(-31 * 24 * time.Hour), f.now.Add(-24 * time.Hour), false},
+		// Page loaded 2 minutes ago: from = that moment - 30d, to = that
+		// moment -> span 30d, but from is older than server now - 30d by 2m.
+		{"from now-30d-2m", f.now.Add(-30*24*time.Hour - 2*time.Minute), f.now.Add(-2 * time.Minute), false},
+		{"from old window inside 30d", f.now.AddDate(-1, 0, 0), f.now.AddDate(-1, 0, 0).Add(7 * 24 * time.Hour), false},
+		{"from now-30d exactly", f.now.Add(-30 * 24 * time.Hour), f.now, true},
+		// Page loaded 30s ago: from = now-30d-30s is within the 1-minute grace.
+		{"from now-30d within grace", f.now.Add(-30*24*time.Hour - 30*time.Second), f.now.Add(-30 * time.Second), true},
+	} {
+		_, err := f.svc.QueryPersonalUsage(context.Background(), personalSess("usr_o"), usage.PersonalQueryInput{
+			From: tc.from.Format(time.RFC3339), To: tc.to.Format(time.RFC3339),
+		})
+		if tc.valid {
+			if err != nil {
+				t.Errorf("%s: rejected: %v", tc.name, err)
+			}
+			continue
+		}
+		aerr = nil
+		if !errors.As(err, &aerr) || aerr.Code != "validation_failed" || aerr.Param == nil || *aerr.Param != "from" {
+			t.Errorf("%s: err = %v, want validation_failed param=from", tc.name, err)
+			continue
+		}
+		if aerr.Message != "time range must be within the last 30 days" {
+			t.Errorf("%s: message = %q", tc.name, aerr.Message)
+		}
 	}
 
 	// Permissions: a user without an active membership in the org is 403; nil session is 401.

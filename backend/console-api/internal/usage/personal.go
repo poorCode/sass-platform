@@ -20,6 +20,14 @@ import (
 const (
 	// PersonalMaxRangeDays caps GET /personal/usage; longer ranges are 400.
 	PersonalMaxRangeDays = 30
+	// PersonalPastBoundDays is the earliest allowed `from` (now - 30 days):
+	// "最多可查过去 30 天" is enforced server-side, not only in the web client.
+	PersonalPastBoundDays = 30
+	// PersonalPastBoundGrace allows a small clock skew between the web page
+	// that built `from` (e.g. 近 30 天 = page load time minus 30d) and the API
+	// request a moment later, matching validatePersonalCustomRange's 1-minute
+	// tolerance in web/src/lib/personalUsageModel.ts.
+	PersonalPastBoundGrace = time.Minute
 	// PersonalDefaultRange is the default window when `from` is omitted.
 	PersonalDefaultRange = 24 * time.Hour
 	// PersonalDefaultGranularity is the default granularity.
@@ -134,6 +142,9 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 	}
 	if to.Sub(from) > time.Duration(PersonalMaxRangeDays)*24*time.Hour {
 		return nil, apperror.ValidationFailed("to", "time range must be at most 30 days")
+	}
+	if earliest := now.Add(-time.Duration(PersonalPastBoundDays) * 24 * time.Hour).Add(-PersonalPastBoundGrace); from.Before(earliest) {
+		return nil, apperror.ValidationFailed("from", "time range must be within the last 30 days")
 	}
 	modelID, err := resolveModel(ctx, s.db, in.Model)
 	if err != nil {
