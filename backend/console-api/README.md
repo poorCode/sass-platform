@@ -107,7 +107,7 @@ Layout:
 
 ```
 console-api/
-  console-api.api   contract (58 /console/api endpoints + 2 health probes)
+  console-api.api   contract (59 /console/api endpoints + 2 health probes)
   API.md            endpoint reference + error codes + examples
   etc/              console-api.yaml (port 8081, DevServer metrics 6060, pprof off)
   internal/

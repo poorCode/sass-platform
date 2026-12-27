@@ -72,6 +72,10 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price + pt multiplier/discounted pt prices (`sort`, `budget`, `q`; no `router_model_id`) |
 | models | GET | `/console/api/models/summary` | `models.GetModelSummaryHandler` | callable / non-budget counts + max/min current input price |
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
+| personal | GET | `/console/api/personal/api-key` | `personal.GetPersonalAPIKeyHandler` | own Personal API Key metadata (masked; never plaintext) + `has_active_project` |
+| personal | POST | `/console/api/personal/api-key` | `personal.CreatePersonalAPIKeyHandler` | create own key bound to earliest active Project (201; plaintext once; 409 if exists/no active project) |
+| personal | POST | `/console/api/personal/api-key/rotate` | `personal.RotatePersonalAPIKeyHandler` | rotate: new key + revoke old (200; plaintext once; 409) |
+| personal | GET | `/console/api/personal/quota` | `personal.GetPersonalQuotaHandler` | own effective personal quota, used/remaining, source, period, month KPI |
 | personal | GET | `/console/api/personal/usage` | `personal.GetPersonalUsageHandler` | own usage + pt spend (hour/day buckets, totals, by_model; `model`, ≤30 days) |
 | personal | POST | `/console/api/personal/quota-requests` | `personal.CreatePersonalQuotaRequestHandler` | submit own Quota Request (201; 409 if pending; Idempotency-Key) |
 | personal | GET | `/console/api/personal/quota-requests` | `personal.ListPersonalQuotaRequestsHandler` | own Quota Requests (all statuses, cursor) |
