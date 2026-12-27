@@ -6,7 +6,7 @@ import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { buildQueryString } from "@/lib/query";
-import { logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
+import { CONSOLE_LIST_LIMIT, logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
 import { LogsManager, type DetailState } from "./LogsManager";
 import type {
   APIKeyListResp,
@@ -25,7 +25,7 @@ export const metadata: Metadata = {
 // pages; opt this segment out of instant-navigation validation itself.
 export const instant = false;
 
-const LOG_LIMIT = 50;
+const LOG_LIMIT = CONSOLE_LIST_LIMIT;
 const STATUS_CLASSES = ["2xx", "4xx", "5xx"];
 
 /**

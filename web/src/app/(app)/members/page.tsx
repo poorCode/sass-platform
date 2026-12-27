@@ -4,6 +4,7 @@ import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/conso
 import { requireSession } from "@/lib/session";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
 import { MembersManager } from "./MembersManager";
 import type {
@@ -40,8 +41,8 @@ export default async function MembersPage({
   const invitationQ = param(params, "iq");
   const memberCursor = param(params, "mcursor");
   const invitationCursor = param(params, "icursor");
-  const membersQuery = buildQueryString({ limit: 50, q: memberQ.trim(), cursor: memberCursor });
-  const invitationsQuery = buildQueryString({ limit: 50, q: invitationQ.trim(), cursor: invitationCursor });
+  const membersQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: memberQ.trim(), cursor: memberCursor });
+  const invitationsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: invitationQ.trim(), cursor: invitationCursor });
   const [orgRes, membersRes, invitationsRes] = await Promise.all([
     pageFetch<OrgItem>("/org"),
     pageFetch<MemberListResp>(`/members${membersQuery ? `?${membersQuery}` : ""}`),

@@ -280,6 +280,47 @@ test.describe("logs page", () => {
   });
 });
 
+test.describe("console list pagination", () => {
+  test("members and invitations paginate 20 per page with independent cursors", async ({ page }) => {
+    const seed = loadSeed();
+    await gotoAuthenticated(page, "/members");
+
+    // The seeded main Org has 23+ active members → 20 on page 1, the rest
+    // (including the developer, who sorts last) on the final page. Other
+    // specs may accept seeded invitations in parallel, so page 2's exact
+    // size is not pinned.
+    const membersTable = page.getByRole("grid", { name: "成员列表" });
+    await expect(membersTable).toContainText(seed.owner.email);
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+    const memberPager = page.getByRole("navigation", { name: "成员列表分页" });
+    await expect(memberPager.getByRole("button", { name: "下一页" })).toBeVisible();
+    await expect(memberPager.getByRole("button", { name: "返回第一页" })).toHaveCount(0);
+    await memberPager.getByRole("button", { name: "下一页" }).click();
+    await expect(page).toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: /^成员（[1-9]\d*）$/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toHaveCount(0);
+    await expect(membersTable).toContainText(seed.developer.email);
+    const memberPager2 = page.getByRole("navigation", { name: "成员列表分页" });
+    await expect(memberPager2.getByRole("button", { name: "下一页" })).toHaveCount(0);
+    await memberPager2.getByRole("button", { name: "返回第一页" }).click();
+    await expect(page).not.toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+
+    // Invitations (39 seeded) paginate with their own cursor (?icursor=) and
+    // do not disturb the member list: page 1 = 20, page 2 = 19.
+    const invitePager = page.getByRole("navigation", { name: "邀请列表分页" });
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
+    await invitePager.getByRole("button", { name: "下一页" }).click();
+    await expect(page).toHaveURL(/icursor=/);
+    await expect(page).not.toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: "邀请（19）" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+    await page.getByRole("navigation", { name: "邀请列表分页" }).getByRole("button", { name: "返回第一页" }).click();
+    await expect(page).not.toHaveURL(/icursor=/);
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
+  });
+});
+
 test.describe("docs page", () => {
   test("shows base info, code tabs with copy, SSE, model prices, error table and rate limits", async ({
     page,

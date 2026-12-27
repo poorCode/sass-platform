@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONSOLE_LIST_LIMIT,
   OVERVIEW_RANGES,
   USAGE_RANGES,
   buildCallRecordsQuery,
@@ -351,5 +352,11 @@ describe("troubleshooting copy", () => {
     expect(buildTroubleshootingText({ request_id: "req_2", recorded_at: "2026-06-01T00:00:00Z" })).toBe(
       "request_id: req_2\ntime: 2026-06-01T00:00:00Z",
     );
+  });
+});
+
+describe("console list page size", () => {
+  it("uses 20 rows per page (same as the ops console lists)", () => {
+    expect(CONSOLE_LIST_LIMIT).toBe(20);
   });
 });

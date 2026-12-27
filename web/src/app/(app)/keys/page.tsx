@@ -5,6 +5,7 @@ import { requireSession } from "@/lib/session";
 import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
 import { KeysManager } from "./KeysManager";
 import type { APIKeyListResp, ProjectListResp } from "@/lib/consoleTypes";
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
 // pages; opt this segment out of instant-navigation validation itself.
 export const instant = false;
 
-const KEY_LIMIT = 50;
+const KEY_LIMIT = CONSOLE_LIST_LIMIT;
 
 /**
  * `/keys` — API Key 管理 (console-ia §5.2): current project hint, search +

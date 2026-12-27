@@ -4,6 +4,7 @@ import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/conso
 import { requireSession } from "@/lib/session";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
 import { ProjectsManager } from "./ProjectsManager";
 import type { ProjectListResp } from "@/lib/consoleTypes";
@@ -32,7 +33,7 @@ export default async function ProjectsPage({
   const session = await requireSession();
   const q = param(params, "q");
   const cursor = param(params, "cursor");
-  const query = buildQueryString({ limit: 50, q: q.trim(), cursor });
+  const query = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: q.trim(), cursor });
   const result = await pageFetch<ProjectListResp>(`/projects${query ? `?${query}` : ""}`);
   if (!result.ok) {
     if (isForbiddenFailure(result)) {

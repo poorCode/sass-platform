@@ -186,6 +186,17 @@ export function validateInviteForm(values: InviteFormValues): { email?: string; 
 }
 
 // ---------------------------------------------------------------------------
+// Cursor-paginated list page sizes (console lists; ops lists use 20 too)
+// ---------------------------------------------------------------------------
+
+/**
+ * Page size of every console cursor-paginated list (`/keys`, `/logs`,
+ * `/projects`, `/members` members + invitations). Matches the ops console's
+ * 20 per page; the backend default stays 50 / max 100 (console-api.md §4).
+ */
+export const CONSOLE_LIST_LIMIT = 20;
+
+// ---------------------------------------------------------------------------
 // Overview / usage ranges and query builders
 // ---------------------------------------------------------------------------
 
