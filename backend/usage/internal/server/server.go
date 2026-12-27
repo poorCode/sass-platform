@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/usage/internal/config"
 	"github.com/poorCode/sass-platform/backend/usage/internal/consumer"
 	"github.com/poorCode/sass-platform/backend/usage/internal/jobs"
@@ -110,6 +112,7 @@ func NewWithClock(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock
 		ProbeTokenHeader:    c.Jobs.ProbeTokenHeader,
 		ProbeTimeout:        c.Jobs.ProbeTimeout,
 		ReconcileProjectIDs: c.Jobs.ReconcileProjectIDs,
+		ReconcilePersonal:   parsePersonalMembers(c.Jobs.ReconcilePersonal),
 		Observer:            obs,
 		Interval:            c.Jobs.Interval,
 	})
@@ -194,6 +197,20 @@ func (p *Process) Stop() {
 	p.Consumer.Close()
 }
 
+// parsePersonalMembers parses the "org_id:user_id" member filter for the
+// personal quota reconciliation job (empty/invalid entries are ignored).
+func parsePersonalMembers(items []string) []ratelimit.PersonalMember {
+	var out []ratelimit.PersonalMember
+	for _, it := range items {
+		org, user, ok := strings.Cut(it, ":")
+		if !ok || org == "" || user == "" {
+			continue
+		}
+		out = append(out, ratelimit.PersonalMember{OrgID: org, UserID: user})
+	}
+	return out
+}
+
 func logMeteringSignal(s metering.Signal) {
 	switch s.Kind {
 	case metering.SignalDeadLetter, metering.SignalReconcileDiff, metering.SignalCatalogMismatch,
@@ -203,6 +220,8 @@ func logMeteringSignal(s metering.Signal) {
 			logc.Field("signal", string(s.Kind)),
 			logc.Field("request_id", s.RequestID),
 			logc.Field("project_id", s.ProjectID),
+			logc.Field("org_id", s.OrgID),
+			logc.Field("user_id", s.UserID),
 			logc.Field("detail", s.Detail),
 			logc.Field("count", s.Count))
 	}

@@ -52,7 +52,7 @@ func TestAcquire_DecisionOrderAndShortCircuit(t *testing.T) {
 			t.Errorf("concurrency = %d, want 2", n)
 		}
 		for _, le := range leases {
-			if _, err := le.Release(ctx, 5); err != nil {
+			if _, err := le.Release(ctx, ratelimit.ReleaseUsage{Tokens: 5}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -83,7 +83,7 @@ func TestAcquire_DecisionOrderAndShortCircuit(t *testing.T) {
 		if n := mustParseInt(t, redisGet(t, rds, ratelimit.MonthlyQuotaKey(pid, time.Now()))); n != 80 {
 			t.Errorf("monthly = %d, want 80", n)
 		}
-		if _, err := res.Lease.Release(context.Background(), 80); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 80}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -106,7 +106,7 @@ func TestAcquire_DecisionOrderAndShortCircuit(t *testing.T) {
 		if second.RetryAfterMs < 1 {
 			t.Fatalf("concurrency RetryAfterMs = %d, want >= 1", second.RetryAfterMs)
 		}
-		if _, err := res.Lease.Release(context.Background(), 5); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 5}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -134,7 +134,7 @@ func TestAcquire_DecisionOrderAndShortCircuit(t *testing.T) {
 		if n := mustParseInt(t, redisGet(t, rds, ratelimit.TPMTotalKey(pid))); n != 40 {
 			t.Errorf("TPM total = %d, want 40 (rolled back)", n)
 		}
-		if _, err := first.Lease.Release(context.Background(), 40); err != nil {
+		if _, err := first.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 40}); err != nil {
 			t.Fatal(err)
 		}
 	})

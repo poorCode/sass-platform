@@ -59,11 +59,16 @@ entry JSON format are the canonical shared convention in `internal/apikey`
 6. Catalog check: `model` must be `active`/`deprecated` → else 404
    `model_not_found` (before rate limiting).
 7. Rate limit/quota (`internal/ratelimit`): concurrency → RPM → TPM reserve →
-   monthly quota in one Lua script. On success the six `x-ratelimit-*` headers
-   are set; rejection → 429 with `code` `rate_limit_exceeded` /
+   monthly quota → personal pt quota (Personal API Keys on models with
+   `pt_multiplier_micro > 0` only; 不扣预算模型 skip the dimension) in one Lua
+   script. On success the six `x-ratelimit-*` headers (Project values) are set;
+   rejection → 429 with `code` `rate_limit_exceeded` /
    `concurrency_limit_exceeded` / `quota_exceeded` plus `Retry-After`,
-   `retry-after-ms`, `x-should-retry`. Redis failures fail open; the lease is
-   released at the end with the actual token count.
+   `retry-after-ms`, `x-should-retry` (`quota_exceeded` — project monthly or
+   personal quota — carries `x-should-retry: false` and no Retry-After). Redis
+   failures fail open; the lease is released at the end with the actual token
+   count and actual pt (`ptcalc.EventPT` with the request-start price/multiplier
+   snapshot, corrected by `actual - reserved`).
 8. Forward to a Router endpoint (round-robin, per-instance circuit breaker):
    - body `model` replaced with the catalog `router_model_id` (other fields
      unchanged; only key order may change);

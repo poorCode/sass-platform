@@ -54,7 +54,7 @@ func TestFailOpen_RedisUnavailableAllowsAndEmitsEvent(t *testing.T) {
 			t.Errorf("stats = %+v, want FailOpen 1", st)
 		}
 		// Release on a fail-open lease is a no-op that still reports the delta.
-		rel, err := res.Lease.Release(context.Background(), 20)
+		rel, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 20})
 		if err != nil {
 			t.Fatalf("Release on fail-open lease: %v", err)
 		}
@@ -78,7 +78,7 @@ func TestFailOpen_RedisUnavailableAllowsAndEmitsEvent(t *testing.T) {
 		if len(got) != 1 || got[0].Kind != ratelimit.EventFailOpen {
 			t.Fatalf("events = %+v", got)
 		}
-		if _, err := res.Lease.Release(context.Background(), 5); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 5}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -113,7 +113,7 @@ func TestFailOpen_RedisUnavailableAllowsAndEmitsEvent(t *testing.T) {
 		if hbErr != nil || !ok {
 			t.Errorf("heartbeat with dead redis = %v, %v; want fail-open true, nil", ok, hbErr)
 		}
-		if _, relErr := res.Lease.Release(context.Background(), 10); relErr != nil {
+		if _, relErr := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); relErr != nil {
 			t.Errorf("release with dead redis = %v, want nil (fail-open)", relErr)
 		}
 		mu.Lock()
