@@ -5,7 +5,6 @@ import { CursorPagination, EmptyState } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
-  formatModelMultiplier,
   modelStatusLabel,
   modelStatusTone,
   priceSummary,
@@ -15,7 +14,7 @@ import {
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
 import { buildQueryString } from "@/lib/query";
-import { formatTime } from "@/lib/format";
+import { formatMultiplier, formatTime } from "@/lib/format";
 import { ModelsFilterForm } from "./ModelsFilterForm";
 
 export const metadata: Metadata = {
@@ -148,7 +147,7 @@ function ModelRow({ model }: { model: OpsModelItem }) {
         >
           {model.pt_multiplier_micro === 0
             ? "不扣预算"
-            : formatModelMultiplier(model.pt_multiplier_micro)}
+            : formatMultiplier(model.pt_multiplier_micro)}
         </span>
       </Table.Cell>
       <Table.Cell>{model.context_window.toLocaleString("en-US")}</Table.Cell>

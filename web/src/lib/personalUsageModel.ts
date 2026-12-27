@@ -5,6 +5,7 @@
  * building with zero-filled buckets, and the month KPI row. No React or Next
  * imports so Vitest covers it directly (T-PQ-10 Web).
  */
+import { formatPt } from "./format";
 import { buildQueryString } from "./query";
 import type {
   PersonalQuotaResp,
@@ -246,16 +247,14 @@ export function personalQuotaRequestPageHref(
   return buildPersonalPageHref({ ...current, rcursor: rcursor ?? "" });
 }
 
-/** Formats micro-pt with the `pt` unit: `200.01 pt`, `0.00 pt` (— when invalid). */
+/**
+ * Formats micro-pt with the `pt` unit: `200.01 pt`, `0.00 pt` (— when invalid).
+ * Delegates to the shared formatPt formatter so pt display matches the rest
+ * of the console.
+ */
 export function formatPersonalPt(microPt: number | null | undefined): string {
-  if (microPt === null || microPt === undefined || !Number.isFinite(microPt)) return "—";
-  const negative = microPt < 0;
-  const abs = Math.abs(Math.round(microPt));
-  const whole = Math.floor(abs / 1_000_000);
-  let frac = (abs % 1_000_000).toString().padStart(6, "0").replace(/0+$/, "");
-  if (frac.length < 2) frac = frac.padEnd(2, "0");
-  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${negative ? "-" : ""}${wholeStr}.${frac} pt`;
+  const text = formatPt(microPt);
+  return text === "—" ? text : `${text} pt`;
 }
 
 /** Formats a 0..1 cache hit rate as `95.5%`; null (0 denominator) → `—`. */

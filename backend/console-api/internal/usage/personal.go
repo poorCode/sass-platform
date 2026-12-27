@@ -94,11 +94,25 @@ type PersonalUsageResult struct {
 	ByModel     []PersonalModelRow
 }
 
-// modelKey identifies a model row in the personal breakdown. The name is part
-// of the key because usage_costs snapshots model_name at event time (a model
-// renamed later keeps its historical ledger name).
-type modelKey struct {
-	id, name string
+// modelNames tracks the display name of one model_id in the personal
+// breakdown. Breakdowns group by model_id only (usage_costs snapshots
+// model_name at event time, so a model renamed later would otherwise split
+// into two rows); the display name prefers the current catalog name (models
+// table) and falls back to the snapshotted ledger name when the model row is
+// missing.
+type modelNames struct {
+	catalog  string
+	snapshot string
+}
+
+func (n modelNames) display(id string) string {
+	if n.catalog != "" {
+		return n.catalog
+	}
+	if n.snapshot != "" {
+		return n.snapshot
+	}
+	return id
 }
 
 type personalAcc struct {
@@ -153,37 +167,60 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 
 	scoped := tenant.NewScoped(s.db, scope)
 
+	// names records the display names per model_id (catalog name preferred,
+	// snapshotted ledger name as fallback) without splitting rows on rename.
+	names := map[string]*modelNames{}
+	observeName := func(id, catalog, snapshot string) {
+		n, ok := names[id]
+		if !ok {
+			n = &modelNames{}
+			names[id] = n
+		}
+		if catalog != "" {
+			n.catalog = catalog
+		}
+		if snapshot != "" && n.snapshot == "" {
+			n.snapshot = snapshot
+		}
+	}
+	displayName := func(id string) string {
+		if n, ok := names[id]; ok {
+			return n.display(id)
+		}
+		return id
+	}
+
 	// 1) usage_aggregates: requests / input / cache_read / total tokens per
-	// bucket × model.
+	// bucket × model (keyed by model_id).
 	type bucketAcc struct {
 		start                time.Time
 		requests, tokens, pt int64
-		models               map[modelKey]*PersonalModelSlice
+		models               map[string]*PersonalModelSlice
 	}
 	bucketsByStart := map[time.Time]*bucketAcc{}
 	getBucket := func(at time.Time) *bucketAcc {
 		at = at.UTC()
 		b, ok := bucketsByStart[at]
 		if !ok {
-			b = &bucketAcc{start: at, models: map[modelKey]*PersonalModelSlice{}}
+			b = &bucketAcc{start: at, models: map[string]*PersonalModelSlice{}}
 			bucketsByStart[at] = b
 		}
 		return b
 	}
-	rangeAcc := map[modelKey]*personalAcc{}
-	getRange := func(k modelKey) *personalAcc {
-		a, ok := rangeAcc[k]
+	rangeAcc := map[string]*personalAcc{}
+	getRange := func(id string) *personalAcc {
+		a, ok := rangeAcc[id]
 		if !ok {
 			a = &personalAcc{}
-			rangeAcc[k] = a
+			rangeAcc[id] = a
 		}
 		return a
 	}
-	getSlice := func(b *bucketAcc, k modelKey) *PersonalModelSlice {
-		m, ok := b.models[k]
+	getSlice := func(b *bucketAcc, id string) *PersonalModelSlice {
+		m, ok := b.models[id]
 		if !ok {
-			m = &PersonalModelSlice{ModelID: k.id, ModelName: k.name}
-			b.models[k] = m
+			m = &PersonalModelSlice{ModelID: id}
+			b.models[id] = m
 		}
 		return m
 	}
@@ -192,7 +229,7 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 	// (same口径 as GET /personal/quota's count(DISTINCT model_id)).
 	covered := map[string]struct{}{}
 	aggRows, err := scoped.Query(ctx, `
-		SELECT ua.bucket_start, ua.model_id, coalesce(m.model_name, ua.model_id),
+		SELECT ua.bucket_start, ua.model_id, coalesce(m.model_name, ''),
 		       coalesce(sum(ua.requests), 0)::bigint, coalesce(sum(ua.input_tokens), 0)::bigint,
 		       coalesce(sum(ua.cache_read_tokens), 0)::bigint, coalesce(sum(ua.total_tokens), 0)::bigint
 		FROM usage_aggregates ua
@@ -207,21 +244,21 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 	}
 	for aggRows.Next() {
 		var at time.Time
-		var id, name string
+		var id, catalogName string
 		var req, inTok, cacheTok, tok int64
-		if err := aggRows.Scan(&at, &id, &name, &req, &inTok, &cacheTok, &tok); err != nil {
+		if err := aggRows.Scan(&at, &id, &catalogName, &req, &inTok, &cacheTok, &tok); err != nil {
 			aggRows.Close()
 			return nil, fmt.Errorf("usage: scan personal aggregate bucket: %w", err)
 		}
-		k := modelKey{id: id, name: name}
+		observeName(id, catalogName, "")
 		covered[id] = struct{}{}
 		b := getBucket(at)
 		b.requests += req
 		b.tokens += tok
-		sl := getSlice(b, k)
+		sl := getSlice(b, id)
 		sl.Requests += req
 		sl.TotalTokens += tok
-		ra := getRange(k)
+		ra := getRange(id)
 		ra.requests += req
 		ra.input += inTok
 		ra.cache += cacheTok
@@ -235,32 +272,35 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 	}
 
 	// 2) usage_costs ledger: pt per bucket × model (event time truncated to
-	// the UTC hour/day bucket).
+	// the UTC hour/day bucket). Grouped by model_id only; the snapshotted
+	// model_name is the fallback display name when the model row is missing.
 	costRows, err := scoped.Query(ctx, `
 		SELECT date_trunc($6, uc.event_time AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS bucket,
-		       uc.model_id, uc.model_name, coalesce(sum(uc.pt_micro), 0)::bigint
+		       uc.model_id, max(uc.model_name), coalesce(max(m.model_name), ''),
+		       coalesce(sum(uc.pt_micro), 0)::bigint
 		FROM usage_costs uc
+		LEFT JOIN models m ON m.id = uc.model_id
 		WHERE uc.org_id = $1 AND uc.user_id = $2
 		  AND uc.event_time >= $3 AND uc.event_time < $4
 		  AND ($5 = '' OR uc.model_id = $5)
-		GROUP BY bucket, uc.model_id, uc.model_name
+		GROUP BY bucket, uc.model_id
 		ORDER BY bucket ASC, uc.model_id ASC`, sess.UserID, from, to, modelID, gran)
 	if err != nil {
 		return nil, fmt.Errorf("usage: personal cost buckets: %w", err)
 	}
 	for costRows.Next() {
 		var at time.Time
-		var id, name string
+		var id, snapshotName, catalogName string
 		var pt int64
-		if err := costRows.Scan(&at, &id, &name, &pt); err != nil {
+		if err := costRows.Scan(&at, &id, &snapshotName, &catalogName, &pt); err != nil {
 			costRows.Close()
 			return nil, fmt.Errorf("usage: scan personal cost bucket: %w", err)
 		}
-		k := modelKey{id: id, name: name}
+		observeName(id, catalogName, snapshotName)
 		b := getBucket(at)
 		b.pt += pt
-		getSlice(b, k).PTMicro += pt
-		getRange(k).pt += pt
+		getSlice(b, id).PTMicro += pt
+		getRange(id).pt += pt
 	}
 	if err := costRows.Close(); err != nil {
 		return nil, fmt.Errorf("usage: close personal cost buckets: %w", err)
@@ -279,8 +319,10 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 	for _, at := range starts {
 		b := bucketsByStart[at]
 		models := make([]PersonalModelSlice, 0, len(b.models))
-		for _, m := range b.models {
-			models = append(models, *m)
+		for id, m := range b.models {
+			cp := *m
+			cp.ModelName = displayName(id)
+			models = append(models, cp)
 		}
 		sort.Slice(models, func(i, j int) bool {
 			if models[i].PTMicro != models[j].PTMicro {
@@ -309,29 +351,29 @@ func (s *Service) QueryPersonalUsage(ctx context.Context, sess *auth.Session, in
 
 	// Assemble the range by-model rows: ordered by pt desc, requests desc,
 	// name asc; rates and shares filled from the range totals.
-	keys := make([]modelKey, 0, len(rangeAcc))
-	for k := range rangeAcc {
-		keys = append(keys, k)
+	ids := make([]string, 0, len(rangeAcc))
+	for id := range rangeAcc {
+		ids = append(ids, id)
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		a, b := rangeAcc[keys[i]], rangeAcc[keys[j]]
+	sort.Slice(ids, func(i, j int) bool {
+		a, b := rangeAcc[ids[i]], rangeAcc[ids[j]]
 		if a.pt != b.pt {
 			return a.pt > b.pt
 		}
 		if a.requests != b.requests {
 			return a.requests > b.requests
 		}
-		if keys[i].name != keys[j].name {
-			return keys[i].name < keys[j].name
+		if ni, nj := displayName(ids[i]), displayName(ids[j]); ni != nj {
+			return ni < nj
 		}
-		return keys[i].id < keys[j].id
+		return ids[i] < ids[j]
 	})
-	byModel := make([]PersonalModelRow, 0, len(keys))
-	for _, k := range keys {
-		a := rangeAcc[k]
+	byModel := make([]PersonalModelRow, 0, len(ids))
+	for _, id := range ids {
+		a := rangeAcc[id]
 		row := PersonalModelRow{
-			ModelID:         k.id,
-			ModelName:       k.name,
+			ModelID:         id,
+			ModelName:       displayName(id),
 			Requests:        a.requests,
 			InputTokens:     a.input,
 			CacheReadTokens: a.cache,

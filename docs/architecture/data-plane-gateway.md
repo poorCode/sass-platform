@@ -77,8 +77,8 @@
 
 - **服务配置**（超时、池、熔断阈值、Router 静态地址）：`conf.MustLoad` 启动加载，**变更走重新部署**；不做文件 watch / etcd。
 - **模型目录、价格、默认配额**：进程内**全量快照**（`atomic.Value`），每 30s 从 PG 刷新；控制面/运维页面写 PG 后往 Redis 自增 `catalog:version`，网关每秒比较 version 发现变化即刷新；最坏 30s 兜底。启动时预加载，加载失败沿用上次成功缓存，无缓存才 503 `service_unavailable`。
-- **快照内容**（个人额度所需）：每个可调用模型携带 `pt_multiplier_micro` 与**当前生效**的 `ModelPrice`（`input_price`、`output_price`、`cache_read_price`，半开区间 `[effective_from, effective_to)` 命中请求时刻）；个人 pt 预占/实际 pt 均使用请求开始时的快照价格与倍率（与计量账本按事件时间快照的口径一致，倍率/改价对进行中的请求不追溯）。
-- **个人额度配置**：不放进目录快照，由限流器按请求读取 `personal_quotas`：Redis 键 `quota:personal:cfg:<org_id>:<user_id>`（短 TTL 10s，值 = `monthly_pt_micro` 字符串）命中即用，未命中/Redis 出错回源 PG 并回填；无行取 `PersonalQuota.DefaultMonthlyPTMicro`（默认 200 pt），显式 `0` = 禁止调用；`PATCH /members/:id/personal-quota` 与提额批准提交后删除该键，下一个请求即按新额度判定。
+- **快照内容**（个人额度所需）：每个可调用模型携带 `pt_multiplier_micro` 与**当前生效**的 `ModelPrice`（`input_price`、`output_price`、`cache_read_price`，半开区间 `[effective_from, effective_to)` 命中快照加载时刻，时刻由注入的时钟提供）；个人 pt 预占/实际 pt 均使用请求开始时的快照价格与倍率（与计量账本的口径一致：价格按事件时间匹配，倍率随 `UsageEvent.pt_multiplier_micro` 携带请求时快照，见 ADR-0024；倍率/改价对进行中的请求不追溯）。
+- **个人额度配置**：不放进目录快照（对 ADR-0012 的有意偏离，见 ADR-0024），由限流器按请求读取 `personal_quotas`：Redis 键 `quota:personal:cfg:<org_id>:<user_id>`（短 TTL 10s，值 = `monthly_pt_micro` 字符串）命中即用，未命中/Redis 出错回源 PG 并回填（经 tenant-scoped 仓储读取）；无行取 `PersonalQuota.DefaultMonthlyPTMicro`（默认 200 pt），显式 `0` = 禁止调用；`PATCH /members/:id/personal-quota` 与提额批准提交后删除该键，下一个请求即按新额度判定。
 - 限流/鉴权键即查即用。
 
 ## 8. 无状态扩展、部署与优雅关闭

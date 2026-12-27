@@ -10,7 +10,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
-	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/zeromicro/go-zero/core/logx"
 )
 
@@ -70,14 +69,7 @@ func (s *Service) PatchMemberPersonalQuota(ctx context.Context, sess *auth.Sessi
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tenant.NewScoped(tx, scope).Exec(ctx, `
-		INSERT INTO personal_quotas (org_id, user_id, monthly_pt_micro, updated_by, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (org_id, user_id) DO UPDATE SET
-			monthly_pt_micro = EXCLUDED.monthly_pt_micro,
-			updated_by = EXCLUDED.updated_by,
-			updated_at = EXCLUDED.updated_at`,
-		target.UserID, in.MonthlyPTMicro, sess.UserID, now); err != nil {
+	if err := personalquota.SetTx(ctx, tx, scope, target.UserID, in.MonthlyPTMicro, sess.UserID, now); err != nil {
 		return nil, fmt.Errorf("org: patch personal quota upsert: %w", err)
 	}
 	if err := s.audit.WriteTenantTx(ctx, tx, scope, audit.Event{

@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -105,6 +106,10 @@ type Config struct {
 	// DefaultQuota is the platform default quota for projects without a
 	// quotas row (zero fields inherit ratelimit.DefaultQuota()).
 	DefaultQuota ratelimit.Quota
+	// Clock is the time source used to select the current price version at
+	// refresh time (ADR-0012, testing-strategy §2.3: injectable clock). Nil
+	// uses clock.System.
+	Clock clock.Clock
 }
 
 func normalizeConfig(c Config) Config {
@@ -136,6 +141,7 @@ type Snapshotter struct {
 	db  *sql.DB
 	rds *redis.Redis
 	cfg Config
+	clk clock.Clock
 	cur atomic.Pointer[Snapshot]
 
 	// version is the last catalog:version value observed (guarded by mu).
@@ -158,7 +164,11 @@ func NewSnapshotter(db *sql.DB) *Snapshotter {
 // NewSnapshotterWithConfig returns a Snapshotter with the given refresh
 // configuration and optional Redis client for catalog:version watching.
 func NewSnapshotterWithConfig(db *sql.DB, rds *redis.Redis, cfg Config) *Snapshotter {
-	return &Snapshotter{db: db, rds: rds, cfg: normalizeConfig(cfg), stopCh: make(chan struct{})}
+	clk := cfg.Clock
+	if clk == nil {
+		clk = clock.System{}
+	}
+	return &Snapshotter{db: db, rds: rds, cfg: normalizeConfig(cfg), clk: clk, stopCh: make(chan struct{})}
 }
 
 // Bootstrap performs the startup preload (ADR-0012): it reads the current
@@ -286,8 +296,9 @@ func (s *Snapshotter) Refresh(ctx context.Context) error {
 func (s *Snapshotter) loadModels(ctx context.Context) ([]Model, error) {
 	// The current price version (effective_from <= now < effective_to) is
 	// joined in the same query; price intervals never overlap, so at most one
-	// row matches per model.
-	now := time.Now().UTC()
+	// row matches per model. The snapshotter clock is injected (ADR-0012,
+	// testing-strategy §2.3) so tests can pin the price boundary.
+	now := s.clk.Now().UTC()
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT m.id, m.model_name, m.provider, m.router_model_id, to_json(m.modalities)::text,
 		       m.context_window, m.max_output_tokens, m.status, m.deprecated_at,

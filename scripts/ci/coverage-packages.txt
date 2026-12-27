@@ -39,6 +39,7 @@ ops-api/internal/ops
 ops-api/internal/server
 cmd/opsctl
 internal/apikey
+internal/pgerr
 internal/idempotency
 console-api/internal/access
 console-api/internal/projects

@@ -27,7 +27,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
-	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -83,35 +82,10 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 // of every Personal API Key of (orgID, userID) after the commit. Membership
 // status is part of the gateway's cached auth decision for personal keys
 // (ADR-0023, data-plane-gateway §2), so a removed/left member's key must fail
-// immediately rather than after the 60s positive TTL. A nil Redis client is a
-// no-op; errors are logged (the business change is already committed).
+// immediately rather than after the 60s positive TTL. Delegates to the shared
+// apikey helper (tenant-scoped query; errors logged).
 func (s *Service) invalidateMemberPersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
-	if s.rds == nil {
-		return
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND user_id = $2`, orgID, userID)
-	if err != nil {
-		logx.WithContext(ctx).Errorf("org: list personal key hashes for cache invalidation: %v", err)
-		return
-	}
-	defer rows.Close()
-	var hashes []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			logx.WithContext(ctx).Errorf("org: scan personal key hash: %v", err)
-			return
-		}
-		hashes = append(hashes, h)
-	}
-	if err := rows.Err(); err != nil {
-		logx.WithContext(ctx).Errorf("org: personal key hash rows: %v", err)
-		return
-	}
-	if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
-		logx.WithContext(ctx).Errorf("org: invalidate personal key auth cache: %v", err)
-	}
+	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, userID)
 }
 
 // callerMembership loads the caller's live active membership in the session's

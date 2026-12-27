@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export const instant = false;
 
 /**
- * `/models` — 模型价格 (console-ia §5.9): KPI cards (可用模型、不扣预算模型、
+ * `/models` — 模型价格 (console-ia §5.7a): KPI cards (可用模型、不扣预算模型、
  * 最高/最低输入价), search capsule (`?q=`), budget filter capsule
  * (`?budget=all|non_budget|budget`), sort toggle (`?sort=name|price`),
  * responsive model cards (USD list price and discounted pt price per

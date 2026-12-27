@@ -319,10 +319,6 @@ export function parseNonNegativeInt(raw: string): number | null {
 export const MAX_MULTIPLIER_MICRO = 1_000_000_000;
 
 /** Formats an integer micro-unit multiplier as a 6-decimal number (0 → 0.000000). */
-export function formatModelMultiplier(multiplierMicro: number | null | undefined): string {
-  return formatMultiplier(multiplierMicro);
-}
-
 /** Ops-facing one-line explanation of a pt multiplier value. */
 export function ptMultiplierSummary(multiplierMicro: number): string {
   if (multiplierMicro === 0) return "不扣预算（0，费用由公司承担）";

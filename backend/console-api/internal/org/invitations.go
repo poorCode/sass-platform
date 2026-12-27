@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/pgerr"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
@@ -235,7 +235,7 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *auth.Session, in C
 			(org_id, inv_id, email, role, token_hash, invited_by, status, expires_at, resend_count, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, 0, $8, $8)`,
 		invID, email, in.Role, hash, sess.UserID, expiresAt, now); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("")
 		}
 		return nil, fmt.Errorf("org: create invitation insert: %w", err)
@@ -490,11 +490,4 @@ func encodeTimeIDCursor(t time.Time, id string) string {
 // decodeTimeIDCursor decodes a cursor produced by encodeTimeIDCursor.
 func decodeTimeIDCursor(raw string) (time.Time, string, error) {
 	return pagination.DecodeTimeIDCursorRaw(raw)
-}
-
-// isUniqueViolation reports whether err is a PostgreSQL unique_violation
-// (SQLSTATE 23505).
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

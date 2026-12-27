@@ -43,7 +43,7 @@ function modalityLabel(value: string): string {
 }
 
 /**
- * `/models` client surface (console-ia §5.9): four KPI cards, search capsule
+ * `/models` client surface (console-ia §5.7a): four KPI cards, search capsule
  * (`?q=`), budget filter capsule (`?budget=`), sort toggle (`?sort=`) and a
  * responsive card grid with cursor pagination (`?cursor=`). Filters/actions
  * write the URL query so the Server Component re-fetches; search uses

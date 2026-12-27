@@ -26,7 +26,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
@@ -35,6 +34,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/pgerr"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
@@ -134,11 +134,6 @@ func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	return p, nil
 }
 
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
-
 // CreateProject creates a project in the session's current org
 // (POST /projects): Owner/Admin only; name trimmed and required; unique among
 // non-deleted projects of the org (409 conflict); audits project.created.
@@ -168,7 +163,7 @@ func (s *Service) CreateProject(ctx context.Context, sess *auth.Session, in Crea
 		INSERT INTO projects (org_id, id, name, status, created_at, updated_at)
 		VALUES ($1, $2, $3, 'active', $4, $4)`,
 		id, name, now); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("")
 		}
 		return nil, fmt.Errorf("projects: create insert: %w", err)
@@ -316,7 +311,7 @@ func (s *Service) PatchProject(ctx context.Context, sess *auth.Session, in Patch
 	if _, err := tenant.NewScoped(tx, scope).Exec(ctx, `
 		UPDATE projects SET name = $2, updated_at = $3
 		WHERE org_id = $1 AND id = $4`, name, now, in.ID); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("")
 		}
 		return nil, fmt.Errorf("projects: patch update: %w", err)
@@ -574,30 +569,30 @@ func (s *Service) invalidateProjectKeyAuthCache(ctx context.Context, scope tenan
 		return
 	}
 	rows, err := tenant.NewScoped(s.db, scope).Query(ctx, `
-		SELECT key_hash FROM api_keys WHERE org_id = $1 AND project_id = $2
-		UNION ALL
-		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND project_id = $2`, projectID)
+		SELECT key_hash FROM api_keys WHERE org_id = $1 AND project_id = $2`, projectID)
 	if err != nil {
 		logx.WithContext(ctx).Errorf("projects: list key hashes for cache invalidation: %v", err)
-		return
-	}
-	defer rows.Close()
-	var hashes []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			logx.WithContext(ctx).Errorf("projects: scan key hash: %v", err)
-			return
+	} else {
+		var hashes []string
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				logx.WithContext(ctx).Errorf("projects: scan key hash: %v", err)
+				break
+			}
+			hashes = append(hashes, h)
 		}
-		hashes = append(hashes, h)
+		if err := rows.Err(); err != nil {
+			logx.WithContext(ctx).Errorf("projects: key hash rows: %v", err)
+		}
+		rows.Close()
+		if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
+			logx.WithContext(ctx).Errorf("projects: invalidate auth cache: %v", err)
+		}
 	}
-	if err := rows.Err(); err != nil {
-		logx.WithContext(ctx).Errorf("projects: key hash rows: %v", err)
-		return
-	}
-	if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
-		logx.WithContext(ctx).Errorf("projects: invalidate auth cache: %v", err)
-	}
+	// Personal API Keys bound to the project share the same archiving /
+	// deletion semantics; delegate to the shared tenant-scoped helper.
+	apikey.InvalidateProjectPersonalKeyAuthCache(ctx, s.db, s.rds, scope, projectID)
 }
 
 func nullableTime(t time.Time) any {

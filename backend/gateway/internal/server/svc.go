@@ -54,6 +54,7 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 		RefreshInterval:     c.Catalog.RefreshInterval,
 		VersionPollInterval: c.Catalog.VersionPollInterval,
 		DefaultQuota:        defQuota,
+		Clock:               clk,
 	}
 	snap := catalog.NewSnapshotterWithConfig(db, rds, snapCfg)
 	s := &service{

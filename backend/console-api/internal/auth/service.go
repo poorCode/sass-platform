@@ -1345,28 +1345,8 @@ func (st *sessionStore) setNegativeCache(ctx context.Context, hash string) {
 
 // invalidatePersonalKeyAuthCache deletes the gateway auth-cache entries of
 // every Personal API Key of (orgID, userID). Called after membership
-// re-activation so the gateway sees the active membership immediately; a nil
-// Redis client is a no-op.
+// re-activation so the gateway sees the active membership immediately; errors
+// are logged by the shared apikey helper.
 func (s *Service) invalidatePersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
-	if s.rds == nil {
-		return
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND user_id = $2`, orgID, userID)
-	if err != nil {
-		return
-	}
-	defer rows.Close()
-	var hashes []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			return
-		}
-		hashes = append(hashes, h)
-	}
-	if rows.Err() != nil {
-		return
-	}
-	_ = apikey.InvalidateAuthCache(ctx, s.rds, hashes...)
+	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, userID)
 }

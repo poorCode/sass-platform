@@ -328,10 +328,12 @@ func (s *Service) invalidateOrgKeyAuthCache(ctx context.Context, orgID string) {
 	if s.rds == nil {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT key_hash FROM api_keys WHERE org_id = $1
-		UNION ALL
-		SELECT key_hash FROM personal_api_keys WHERE org_id = $1`, orgID)
+	scope, serr := tenant.NewScope(orgID)
+	if serr != nil {
+		logx.WithContext(ctx).Errorf("ops: invalid org cache scope: %v", serr)
+		return
+	}
+	rows, err := tenant.NewScoped(s.db, scope).Query(ctx, `SELECT key_hash FROM api_keys WHERE org_id = $1`)
 	if err != nil {
 		logx.WithContext(ctx).Errorf("ops: list key hashes for cache invalidation: %v", err)
 		return
@@ -353,6 +355,7 @@ func (s *Service) invalidateOrgKeyAuthCache(ctx context.Context, orgID string) {
 	if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
 		logx.WithContext(ctx).Errorf("ops: invalidate auth cache: %v", err)
 	}
+	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, "")
 }
 
 // ListOrgProjects lists one Organization's projects (non-deleted) with cursor

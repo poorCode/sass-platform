@@ -7,7 +7,6 @@ import {
   buildModelPayload,
   buildPricePayload,
   buildQuotaPayload,
-  formatModelMultiplier,
   isValidRfc3339,
   modelFormFromModel,
   parseMultiplierMicro,
@@ -277,9 +276,6 @@ describe("ops error copy", () => {
 
 describe("pt multiplier input (ops)", () => {
   it("formats micro-units as a 6-decimal multiplier and marks 0 as 不扣预算", () => {
-    expect(formatModelMultiplier(1_000_000)).toBe("1.000000");
-    expect(formatModelMultiplier(1_500_000)).toBe("1.500000");
-    expect(formatModelMultiplier(0)).toBe("0.000000");
     expect(ptMultiplierSummary(1_000_000)).toBe("1.000000（原价）");
     expect(ptMultiplierSummary(1_500_000)).toBe("1.500000（折后价）");
     expect(ptMultiplierSummary(0)).toBe("不扣预算（0，费用由公司承担）");

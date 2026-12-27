@@ -165,6 +165,25 @@ func Resolve(ctx context.Context, q tenant.Execer, scope tenant.Scope, userID st
 	return v, SourceSet, nil
 }
 
+// SetTx writes (upserts) the effective personal quota row for userID in scope
+// inside the caller's transaction: monthly_pt_micro (0 = 禁止调用),
+// updated_by and updated_at. It is the single write path for
+// PATCH /members/:id/personal-quota and quota-request approval, so both keep
+// the effective-quota semantics identical.
+func SetTx(ctx context.Context, tx tenant.Execer, scope tenant.Scope, userID string, monthlyPTMicro int64, updatedBy string, now time.Time) error {
+	if _, err := tenant.NewScoped(tx, scope).Exec(ctx, `
+		INSERT INTO personal_quotas (org_id, user_id, monthly_pt_micro, updated_by, updated_at)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (org_id, user_id) DO UPDATE SET
+			monthly_pt_micro = EXCLUDED.monthly_pt_micro,
+			updated_by = EXCLUDED.updated_by,
+			updated_at = EXCLUDED.updated_at`,
+		userID, monthlyPTMicro, updatedBy, now.UTC()); err != nil {
+		return fmt.Errorf("personalquota: set effective quota: %w", err)
+	}
+	return nil
+}
+
 // UsedPT returns the user's used pt (micro-pt) in the half-open [start, end)
 // range summed from the append-only usage_costs pt ledger.
 func UsedPT(ctx context.Context, q tenant.Execer, scope tenant.Scope, userID string, start, end time.Time) (int64, error) {

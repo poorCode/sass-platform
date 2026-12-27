@@ -1,5 +1,5 @@
 /**
- * Pure helpers for the `/models` 模型价格 page (console-ia §5.9): URL query
+ * Pure helpers for the `/models` 模型价格 page (console-ia §5.7a): URL query
  * parsing/builders, price display rows and badges. No React or Next imports
  * so Vitest covers it directly (T-PQ-10 Web).
  */

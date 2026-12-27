@@ -36,9 +36,13 @@ func (f *fixture) seedCost(requestID, userID string, at time.Time, ptMicro int64
 func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	adminUserID := f.addMember("mem_admin", "admin-"+f.suffix+"@example.com", rbac.RoleAdmin)
-	devUserID := f.addMember("mem_dev", "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
-	f.addMember("mem_viewer", "viewer-"+f.suffix+"@example.com", rbac.RoleViewer)
+	// Per-test member IDs keep the shared-Redis personal quota cache keys
+	// unique across parallel tests (testOrgID is shared).
+	adminMemID := "mem_admin_" + f.suffix
+	devMemID := "mem_dev_" + f.suffix
+	adminUserID := f.addMember(adminMemID, "admin-"+f.suffix+"@example.com", rbac.RoleAdmin)
+	devUserID := f.addMember(devMemID, "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
+	f.addMember("mem_viewer_"+f.suffix, "viewer-"+f.suffix+"@example.com", rbac.RoleViewer)
 	rds := dbtest.Redis(t)
 	devKey := ratelimit.PersonalQuotaCacheKey(testOrgID, devUserID)
 	otherKey := ratelimit.PersonalQuotaCacheKey(testOrgID, adminUserID)
@@ -55,12 +59,12 @@ func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) 
 	ctx := context.Background()
 
 	m, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(adminUserID, rbac.RoleAdmin), org.PatchPersonalQuotaInput{
-		MemberID: "mem_dev", MonthlyPTMicro: 300_000_000, IP: "203.0.113.10", UserAgent: "ua-1",
+		MemberID: devMemID, MonthlyPTMicro: 300_000_000, IP: "203.0.113.10", UserAgent: "ua-1",
 	})
 	if err != nil {
 		t.Fatalf("PatchMemberPersonalQuota: %v", err)
 	}
-	if m.ID != "mem_dev" || m.UserID != devUserID || m.PersonalQuota == nil ||
+	if m.ID != devMemID || m.UserID != devUserID || m.PersonalQuota == nil ||
 		m.PersonalQuota.MonthlyPTMicro != 300_000_000 || m.PersonalQuota.Source != "set" {
 		t.Fatalf("member = %+v (quota %+v)", m, m.PersonalQuota)
 	}
@@ -71,7 +75,7 @@ func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) 
 		t.Fatalf("personal_quotas row = %d / %q (%v), want 300000000 / %q", monthly, updatedBy, err, adminUserID)
 	}
 	ev := f.lastAudit(testOrgID, "personal_quota.update")
-	if ev.Actor != adminUserID || ev.TargetType != "member" || ev.TargetID != "mem_dev" || ev.IP != "203.0.113.10" {
+	if ev.Actor != adminUserID || ev.TargetType != "member" || ev.TargetID != devMemID || ev.IP != "203.0.113.10" {
 		t.Fatalf("audit = %+v", ev)
 	}
 	if ev.Before["monthly_pt_micro"] != float64(200_000_000) || ev.Before["source"] != "default" ||
@@ -91,7 +95,7 @@ func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) 
 	// Used pt in the response comes from the current month's ledger.
 	f.seedCost("req_org_1", devUserID, f.now.Add(-time.Hour), 12_000_000)
 	m, err = f.svc.PatchMemberPersonalQuota(ctx, f.sess(ownerUserID, rbac.RoleOwner), org.PatchPersonalQuotaInput{
-		MemberID: "mem_dev", MonthlyPTMicro: 0,
+		MemberID: devMemID, MonthlyPTMicro: 0,
 	})
 	if err != nil {
 		t.Fatalf("owner zero quota: %v", err)
@@ -133,33 +137,36 @@ func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) 
 func TestPatchMemberPersonalQuota_ForbiddenNotFoundAndValidation(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	devID := f.addMember("mem_dev", "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
-	viewerID := f.addMember("mem_viewer", "viewer-"+f.suffix+"@example.com", rbac.RoleViewer)
-	otherUserID := "usr_other_target"
+	devMemID := "mem_dev_" + f.suffix
+	devID := f.addMember(devMemID, "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
+	viewerID := f.addMember("mem_viewer_"+f.suffix, "viewer-"+f.suffix+"@example.com", rbac.RoleViewer)
+	otherMemID := "mem_other_" + f.suffix
+	otherUserID := "usr_other_" + f.suffix
 	f.addUser(otherUserID, "other-"+f.suffix+"@example.com", testPW, nil)
-	f.addMembership("mem_other_target", otherUserID, otherOrgID, rbac.RoleOwner)
+	f.addMembership(otherMemID, otherUserID, otherOrgID, rbac.RoleOwner)
 	// Removed member in the same org.
-	removedUserID := "usr_removed_target"
+	removedMemID := "mem_removed_" + f.suffix
+	removedUserID := "usr_removed_" + f.suffix
 	f.addUser(removedUserID, "removed-"+f.suffix+"@example.com", testPW, nil)
-	f.mustExec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status, deleted_at) VALUES ('mem_removed_target', $1, $2, 'developer', 'removed', $3)`,
-		removedUserID, testOrgID, f.now)
+	f.mustExec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status, deleted_at) VALUES ($1, $2, $3, 'developer', 'removed', $4)`,
+		removedMemID, removedUserID, testOrgID, f.now)
 	ctx := context.Background()
 
 	// Developer and viewer are forbidden (live role check).
 	for _, tc := range []struct {
 		user, role string
 	}{{devID, rbac.RoleDeveloper}, {viewerID, rbac.RoleViewer}} {
-		_, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(tc.user, tc.role), org.PatchPersonalQuotaInput{MemberID: "mem_dev", MonthlyPTMicro: 1})
+		_, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(tc.user, tc.role), org.PatchPersonalQuotaInput{MemberID: devMemID, MonthlyPTMicro: 1})
 		wantAppErr(t, err, 403, "forbidden")
 	}
 	// Negative value -> 400 validation_failed param monthly_pt_micro.
-	_, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(ownerUserID, rbac.RoleOwner), org.PatchPersonalQuotaInput{MemberID: "mem_dev", MonthlyPTMicro: -1})
+	_, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(ownerUserID, rbac.RoleOwner), org.PatchPersonalQuotaInput{MemberID: devMemID, MonthlyPTMicro: -1})
 	appErr := wantAppErr(t, err, 400, "validation_failed")
 	if appErr.Param == nil || *appErr.Param != "monthly_pt_micro" {
 		t.Fatalf("negative param = %v", err)
 	}
 	// Cross-org, missing and removed members -> 404 not_found.
-	for _, memID := range []string{"mem_other_target", "mem_missing", "mem_removed_target"} {
+	for _, memID := range []string{otherMemID, "mem_missing", removedMemID} {
 		_, err := f.svc.PatchMemberPersonalQuota(ctx, f.sess(ownerUserID, rbac.RoleOwner), org.PatchPersonalQuotaInput{MemberID: memID, MonthlyPTMicro: 1})
 		wantAppErr(t, err, 404, "not_found")
 	}
@@ -174,7 +181,7 @@ func TestPatchMemberPersonalQuota_ForbiddenNotFoundAndValidation(t *testing.T) {
 func TestPersonalQuotaResolveAndUsedPTSemantics(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	devUserID := f.addMember("mem_dev", "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
+	devUserID := f.addMember("mem_dev_"+f.suffix, "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
 	scope, err := f.sess(devUserID, rbac.RoleDeveloper).Scope()
 	if err != nil {
 		t.Fatal(err)

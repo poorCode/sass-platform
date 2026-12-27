@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
@@ -40,6 +39,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/pgerr"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/zeromicro/go-zero/core/logx"
@@ -275,7 +275,7 @@ func (s *Service) Create(ctx context.Context, sess *auth.Session, in Input) (*Cr
 			(org_id, key_id, user_id, project_id, key_hash, last4, status, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $7)`,
 		keyID, sess.UserID, proj.ID, hash, last4, now); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("You already have a non-revoked personal API key. Rotate it instead.")
 		}
 		return nil, fmt.Errorf("personalkeys: create insert: %w", err)
@@ -387,9 +387,4 @@ func (s *Service) invalidateAuthCache(ctx context.Context, hash string) {
 	if err := apikey.InvalidateAuthCache(ctx, s.rds, hash); err != nil {
 		logx.WithContext(ctx).Errorf("personalkeys: invalidate auth cache: %v", err)
 	}
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

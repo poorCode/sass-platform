@@ -390,3 +390,84 @@ func TestQueryPersonalUsage_DefaultsAndValidation(t *testing.T) {
 		t.Fatalf("nil session err = %v, want unauthenticated", err)
 	}
 }
+
+// M10: a model renamed after historical usage was recorded must not split
+// into two rows in by_model / buckets[].models. Breakdowns are keyed by
+// model_id only; the display name is the current catalog name, falling back to
+// the snapshotted ledger name when the model row is missing.
+func TestQueryPersonalUsage_RenamedModelStaysOneRow(t *testing.T) {
+	f := personalFixture(t)
+	hour := f.now.Truncate(time.Hour)
+	// Historical ledger rows (snapshot name "gpt-old") + aggregate rows for
+	// the same model id; the catalog now names it "gpt-x" (from the fixture).
+	insertPersonalCost(t, f, "req_rn_1", hour.Add(-time.Hour), orgID, "usr_o", "mdl_x", "gpt-old", 1_500_000)
+	insertPersonalCost(t, f, "req_rn_2", hour.Add(10*time.Minute), orgID, "usr_o", "mdl_x", "gpt-x", 2_500_000)
+	insertPersonalAggregate(t, f, "hour", hour.Add(-time.Hour), "usr_o", "mdl_x", 2, 100, 50, 10, 150)
+	// A removed model with no catalog row keeps its snapshotted name.
+	insertPersonalCost(t, f, "req_rn_old", hour.Add(-time.Hour), orgID, "usr_o", "mdl_gone", "legacy-model", 1_000_000)
+	from := f.now.Add(-3 * time.Hour).Format(time.RFC3339)
+	to := f.now.Add(time.Hour).Format(time.RFC3339)
+
+	res, err := f.svc.QueryPersonalUsage(context.Background(), personalSess("usr_o"), usage.PersonalQueryInput{
+		Granularity: "hour", From: from, To: to,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two rows total: mdl_x (renamed) once + mdl_gone once.
+	if len(res.ByModel) != 2 {
+		t.Fatalf("by_model = %+v, want 2 rows (renamed model not split)", res.ByModel)
+	}
+	if res.ByModel[0].ModelID != "mdl_x" || res.ByModel[0].ModelName != "gpt-x" ||
+		res.ByModel[0].PTMicro != 4_000_000 || res.ByModel[0].Requests != 2 {
+		t.Fatalf("by_model[0] = %+v, want mdl_x merged with catalog name gpt-x (4 pt, 2 requests)", res.ByModel[0])
+	}
+	if res.ByModel[1].ModelID != "mdl_gone" || res.ByModel[1].ModelName != "legacy-model" || res.ByModel[1].PTMicro != 1_000_000 {
+		t.Fatalf("by_model[1] = %+v, want mdl_gone fallback snapshot name legacy-model", res.ByModel[1])
+	}
+	// Buckets: each bucket has one slice per model id (merged names, no split).
+	if len(res.Buckets) != 2 {
+		t.Fatalf("buckets = %+v", res.Buckets)
+	}
+	for _, b := range res.Buckets {
+		seen := map[string]int{}
+		for _, m := range b.Models {
+			seen[m.ModelID]++
+			if m.ModelName == "gpt-old" {
+				t.Errorf("bucket %v still carries the stale snapshot name for mdl_x: %+v", b.BucketStart, m)
+			}
+		}
+		if seen["mdl_x"] != 1 {
+			t.Errorf("bucket %v mdl_x slices = %d, want 1 merged slice", b.BucketStart, seen["mdl_x"])
+		}
+	}
+	// The first bucket has mdl_x (2.5 pt from the snapshot-named row) and
+	// mdl_gone (1 pt); the second has mdl_x (2.5 pt).
+	b0 := res.Buckets[0]
+	var x0, gone0 *usage.PersonalModelSlice
+	for i := range b0.Models {
+		switch b0.Models[i].ModelID {
+		case "mdl_x":
+			x0 = &b0.Models[i]
+		case "mdl_gone":
+			gone0 = &b0.Models[i]
+		}
+	}
+	if x0 == nil || x0.ModelName != "gpt-x" || x0.PTMicro != 1_500_000 {
+		t.Fatalf("bucket0 mdl_x = %+v, want merged name gpt-x pt 1500000", x0)
+	}
+	if gone0 == nil || gone0.ModelName != "legacy-model" {
+		t.Fatalf("bucket0 mdl_gone = %+v", gone0)
+	}
+	if res.Totals.PTMicro != 5_000_000 {
+		t.Fatalf("totals pt = %d, want 5000000", res.Totals.PTMicro)
+	}
+	// Filtering by the catalog name also includes the snapshot-named rows of
+	// the same model id (filter resolves to mdl_x).
+	filtered, err := f.svc.QueryPersonalUsage(context.Background(), personalSess("usr_o"), usage.PersonalQueryInput{
+		Granularity: "hour", From: from, To: to, Model: "gpt-x",
+	})
+	if err != nil || len(filtered.ByModel) != 1 || filtered.ByModel[0].ModelID != "mdl_x" || filtered.ByModel[0].PTMicro != 4_000_000 {
+		t.Fatalf("filtered by renamed model = %+v %v", filtered, err)
+	}
+}

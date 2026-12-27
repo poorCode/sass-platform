@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
@@ -115,10 +116,16 @@ func (s *PGPersonalQuotaSource) PersonalQuota(ctx context.Context, orgID, userID
 	if s.db == nil {
 		return 0, errors.New("ratelimit: nil database")
 	}
+	// personal_quotas is a tenant table: read it through the tenant-scoped
+	// repository (ADR-0001).
+	scope, serr := tenant.NewScope(orgID)
+	if serr != nil {
+		return 0, fmt.Errorf("personal quota scope: %w", serr)
+	}
 	var monthly int64
-	err := s.db.QueryRowContext(ctx,
+	err := tenant.NewScoped(s.db, scope).QueryRow(ctx,
 		`SELECT monthly_pt_micro FROM personal_quotas WHERE org_id = $1 AND user_id = $2`,
-		orgID, userID).Scan(&monthly)
+		userID).Scan(&monthly)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		monthly = s.defaultMicro

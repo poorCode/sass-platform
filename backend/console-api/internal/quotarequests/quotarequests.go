@@ -28,7 +28,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
@@ -37,6 +36,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/pgerr"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
@@ -274,7 +274,7 @@ func (s *Service) Create(ctx context.Context, sess *auth.Session, in Input) (*Re
 			(org_id, request_id, user_id, requested_pt_micro, reason, status, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, 'pending', $6, $6)`,
 		requestID, sess.UserID, in.RequestedPTMicro, reason, now); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("You already have a pending quota request.")
 		}
 		return nil, fmt.Errorf("quotarequests: create insert: %w", err)
@@ -606,14 +606,7 @@ func (s *Service) Approve(ctx context.Context, sess *auth.Session, in DecideInpu
 		return nil, err
 	}
 	scoped := tenant.NewScoped(tx, scope)
-	if _, err := scoped.Exec(ctx, `
-		INSERT INTO personal_quotas (org_id, user_id, monthly_pt_micro, updated_by, updated_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (org_id, user_id) DO UPDATE SET
-			monthly_pt_micro = EXCLUDED.monthly_pt_micro,
-			updated_by = EXCLUDED.updated_by,
-			updated_at = EXCLUDED.updated_at`,
-		userID, r.RequestedPTMicro, sess.UserID, now); err != nil {
+	if err := personalquota.SetTx(ctx, tx, scope, userID, r.RequestedPTMicro, sess.UserID, now); err != nil {
 		return nil, fmt.Errorf("quotarequests: approve upsert quota: %w", err)
 	}
 	if _, err := scoped.Exec(ctx, `
@@ -771,9 +764,4 @@ func nullableTime(t time.Time) any {
 		return nil
 	}
 	return t
-}
-
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

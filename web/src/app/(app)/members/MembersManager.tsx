@@ -28,11 +28,11 @@ import {
 } from "@/components/console";
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
-import { buildQueryString } from "@/lib/query";
 import { formatPt, formatRole, formatTime } from "@/lib/format";
 import {
   canApproveQuotaRequest,
   quotaRequestFilterOptions,
+  quotaRequestHistoryHref,
   quotaRequestStatusLabel,
   QUOTA_REQUEST_STATUS_PENDING,
   type MembersQueryState,
@@ -70,16 +70,6 @@ const ROLE_OPTIONS: { value: ConsoleRole; label: string }[] = [
   { value: "developer", label: "开发者" },
   { value: "viewer", label: "查看者" },
 ];
-
-/**
- * Builds a /members URL from the merged query state ("" drops the key); the
- * members, invitations and quota-request lists each keep their own search /
- * cursor / filter keys so acting on one never resets another.
- */
-function buildMembersHref(state: MembersQueryState): string {
-  const query = buildQueryString(state);
-  return query ? `/members?${query}` : "/members";
-}
 
 function roleLabel(role: string): string {
   return ROLE_OPTIONS.find((o) => o.value === role)?.label ?? formatRole(role);
@@ -152,7 +142,7 @@ export function MembersManager({
     rcursor: quotaRequestCursor,
   };
   const navigate = (updates: Partial<MembersQueryState>, opts: { replace?: boolean } = {}) => {
-    const href = buildMembersHref({ ...currentQuery, ...updates });
+    const href = quotaRequestHistoryHref(currentQuery, updates);
     if (opts.replace) {
       router.replace(href);
     } else {
@@ -1407,9 +1397,9 @@ function QuotaRequestsCard({
   const [approveTarget, setApproveTarget] = useState<AdminQuotaRequestItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<AdminQuotaRequestItem | null>(null);
   const [rowError, setRowError] = useState<{
-    requestId: string;
+    quotaRequestId: string;
     message: string;
-    requestIdText: string | null;
+    traceRequestId: string | null;
   } | null>(null);
   const [pendingApprove, setPendingApprove] = useState(false);
 
@@ -1433,7 +1423,11 @@ function QuotaRequestsCard({
         return;
       }
       const info = consoleActionError(err);
-      setRowError({ requestId: approveTarget.request_id, message: info.message, requestIdText: info.requestId });
+      setRowError({
+        quotaRequestId: approveTarget.request_id,
+        message: info.message,
+        traceRequestId: info.requestId,
+      });
       throw new Error("approve failed");
     } finally {
       setPendingApprove(false);
@@ -1498,7 +1492,11 @@ function QuotaRequestsCard({
                     key={item.request_id}
                     item={item}
                     callerUserID={callerUserID}
-                    error={rowError?.requestId === item.request_id ? rowError : null}
+                    error={
+                      rowError?.quotaRequestId === item.request_id
+                        ? { message: rowError.message, traceRequestId: rowError.traceRequestId }
+                        : null
+                    }
                     onApprove={() => {
                       setRowError(null);
                       setApproveTarget(item);
@@ -1542,7 +1540,7 @@ function QuotaRequestsCard({
             <p>批准后不能修改审批金额；如需不同额度，可拒绝后直接设置成员额度。</p>
             {pendingApprove ? <Spinner size="sm" label="提交中" /> : null}
             {rowError ? (
-              <ConsoleErrorCard message={rowError.message} requestId={rowError.requestIdText} />
+              <ConsoleErrorCard message={rowError.message} requestId={rowError.traceRequestId} />
             ) : null}
           </div>
         </AlertDialog>
@@ -1574,7 +1572,7 @@ function QuotaRequestRow({
 }: {
   item: AdminQuotaRequestItem;
   callerUserID: string;
-  error: { message: string; requestIdText: string | null } | null;
+  error: { message: string; traceRequestId: string | null } | null;
   onApprove: () => void;
   onReject: () => void;
 }) {
@@ -1637,7 +1635,7 @@ function QuotaRequestRow({
         </div>
         {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={error.message} requestId={error.requestIdText} />
+            <ConsoleErrorCard message={error.message} requestId={error.traceRequestId} />
           </div>
         ) : null}
       </Table.Cell>
@@ -1662,7 +1660,7 @@ function RejectQuotaRequestDialog({
   const { csrfToken } = useSession();
   const [note, setNote] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [error, setError] = useState<{ message: string; traceRequestId: string | null } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const noteLength = [...note].length;
 
@@ -1687,7 +1685,7 @@ function RejectQuotaRequestDialog({
         return;
       }
       const info = consoleActionError(err);
-      setError(info);
+      setError({ message: info.message, traceRequestId: info.requestId });
       if ((err as { param?: string | null }).param === "note") setFieldError(info.message);
     } finally {
       setSubmitting(false);
@@ -1744,7 +1742,7 @@ function RejectQuotaRequestDialog({
           </p>
         </div>
         {error && !fieldError ? (
-          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+          <ConsoleErrorCard message={error.message} requestId={error.traceRequestId} />
         ) : null}
       </div>
     </Modal>

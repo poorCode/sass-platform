@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/catalog"
+	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 )
@@ -432,5 +433,51 @@ func TestSnapshot_LoadsPTMultiplierAndCurrentPrice(t *testing.T) {
 			t.Fatal("snapshot did not refresh multiplier/price within 1s of catalog:version bump")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// M10 (ADR-0012 / testing-strategy §2.3): the current price version is
+// selected with the injected snapshot clock, not time.Now, so a price
+// boundary can be exercised deterministically with a fake clock.
+func TestSnapshot_UsesInjectedClockForCurrentPrice(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	boundary := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if _, err := db.Exec(`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, pt_multiplier_micro, created_at)
+		VALUES ('mdl_clk', 'clock-x', 'openai', 'openai/clock-x', $1, 128000, 4096, 'active', 1000000, $2)`,
+		[]string{"text"}, boundary.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO model_prices (id, model_id, input_price, output_price, effective_from, effective_to) VALUES
+		('mpx_clk_old', 'mdl_clk', 1000000, 2000000, $1, $2),
+		('mpx_clk_new', 'mdl_clk', 5000000, 6000000, $2, NULL)`,
+		boundary.Add(-24*time.Hour), boundary); err != nil {
+		t.Fatal(err)
+	}
+	fake := clock.NewFake(boundary.Add(-time.Second))
+	s := catalog.NewSnapshotterWithConfig(db, nil, catalog.Config{
+		RefreshInterval:     time.Hour,
+		VersionPollInterval: time.Hour,
+		Clock:               fake,
+	})
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh before boundary: %v", err)
+	}
+	m, appErr := s.Resolve("clock-x")
+	if appErr != nil || m.Price == nil || m.Price.InputPrice != 1000000 || m.Price.OutputPrice != 2000000 {
+		t.Fatalf("before boundary price = %+v err=%v, want old 1000000/2000000", m.Price, appErr)
+	}
+	// Move the fake clock to the boundary (effective_to is exclusive): the new
+	// version becomes current on the next refresh.
+	fake.Advance(time.Second)
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh at boundary: %v", err)
+	}
+	m, appErr = s.Resolve("clock-x")
+	if appErr != nil || m.Price == nil || m.Price.InputPrice != 5000000 || m.Price.OutputPrice != 6000000 {
+		t.Fatalf("at boundary price = %+v err=%v, want new 5000000/6000000", m.Price, appErr)
+	}
+	if !m.Price.EffectiveFrom.Equal(boundary) || m.Price.EffectiveTo != nil {
+		t.Fatalf("new price interval = [%v, %v)", m.Price.EffectiveFrom, m.Price.EffectiveTo)
 	}
 }

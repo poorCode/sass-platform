@@ -405,3 +405,77 @@ func TestQueries_PropagateDatabaseErrors(t *testing.T) {
 		t.Fatalf("Get on closed DB = %+v, want error", v)
 	}
 }
+
+// SetTx is the single write path for the effective personal quota: it upserts
+// personal_quotas (monthly_pt_micro, updated_by, updated_at) inside the
+// caller's transaction, including setting the quota to 0 (禁止调用) and
+// overwriting an existing row; an unrelated member/org row is untouched.
+func TestSetTx_UpsertsEffectiveQuota(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	scope := f.scope(testOrgID)
+	now := f.now
+
+	run := func(userID string, monthly int64, updatedBy string) {
+		t.Helper()
+		tx, err := f.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := personalquota.SetTx(ctx, tx, scope, userID, monthly, updatedBy, now); err != nil {
+			_ = tx.Rollback()
+			t.Fatalf("SetTx(%s, %d): %v", userID, monthly, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(userID string) (monthly int64, updatedBy string, updatedAt time.Time) {
+		t.Helper()
+		if err := f.db.QueryRow(`SELECT monthly_pt_micro, updated_by, updated_at FROM personal_quotas WHERE org_id = $1 AND user_id = $2`,
+			testOrgID, userID).Scan(&monthly, &updatedBy, &updatedAt); err != nil {
+			t.Fatalf("read personal_quotas %s: %v", userID, err)
+		}
+		return monthly, updatedBy, updatedAt
+	}
+
+	// Insert.
+	run(devUserID, 350_000_000, ownerUserID)
+	if m, by, at := read(devUserID); m != 350_000_000 || by != ownerUserID || !at.Equal(now) {
+		t.Fatalf("after insert = %d/%q/%v", m, by, at)
+	}
+	// Overwrite with an explicit 0 (禁止调用) by another admin.
+	run(devUserID, 0, viewerID)
+	if m, by, _ := read(devUserID); m != 0 || by != viewerID {
+		t.Fatalf("after overwrite = %d/%q", m, by)
+	}
+	// Resolve sees the explicit 0 as source "set".
+	monthly, source, err := personalquota.Resolve(ctx, f.db, scope, devUserID, 200_000_000)
+	if err != nil || monthly != 0 || source != personalquota.SourceSet {
+		t.Fatalf("Resolve after SetTx(0) = %d %q %v", monthly, source, err)
+	}
+	// An unrelated member has no row.
+	var count int
+	if err := f.db.QueryRow(`SELECT count(*) FROM personal_quotas WHERE org_id = $1`, testOrgID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("personal_quotas rows = %d (%v), want 1", count, err)
+	}
+	// A failed transaction rolls the write back.
+	tx, err := f.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := personalquota.SetTx(ctx, tx, scope, viewerID, 500_000_000, ownerUserID, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow(`SELECT count(*) FROM personal_quotas WHERE org_id = $1 AND user_id = $2`, testOrgID, viewerID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rolled-back SetTx left %d rows (%v), want 0", count, err)
+	}
+	// SetTx on a cancelled/invalid scope surfaces the validation error.
+	if err := personalquota.SetTx(ctx, f.db, tenant.Scope{}, devUserID, 1, ownerUserID, now); err == nil {
+		t.Error("SetTx with empty scope returned nil error")
+	}
+}
