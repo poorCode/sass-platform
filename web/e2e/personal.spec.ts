@@ -588,9 +588,6 @@ test.describe.serial("personal usage and spend", () => {
     const trend = page.getByTestId("personal-model-trend");
     await expect(trend).toBeVisible();
     await expect(trend.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
-    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("共 2 次请求");
-    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("2,500 tokens");
-    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("3.50 pt");
     await expect(trend.getByTestId("personal-trend-pt-card").locator("[data-slot='vertical-bar-chart']")).toBeVisible();
     await expect(trend.getByTestId("personal-trend-tokens-card").locator("[data-slot='vertical-bar-chart']")).toBeVisible();
     // The aggregate chart grid and table are replaced by the trend sub-view.
@@ -604,6 +601,19 @@ test.describe.serial("personal usage and spend", () => {
     await expect(page.getByTestId("personal-model-trend")).toHaveCount(0);
     await expect(page.getByTestId("personal-chart-grid")).toBeVisible();
     await expect(page.getByRole("grid", { name: "按模型细分" })).toBeVisible();
+    await assertNoPageOverflow(page);
+
+    // The 今天 day-granularity trend's request/token totals come from the UTC
+    // day bucket, which only overlaps the local「今天」window outside the
+    // 00:00–08:00 Asia/Shanghai edge; widening to 近 7 天 always includes it.
+    await page.getByRole("grid", { name: "按模型细分" }).getByRole("button", { name: "gpt-x" }).click();
+    await expect(page).toHaveURL(/\/personal\?model=mdl_/);
+    await page.getByRole("tab", { name: "近 7 天" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
+    await expect(trend.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("共 2 次请求");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("2,500 tokens");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("3.50 pt");
     await assertNoPageOverflow(page);
   });
 
@@ -625,6 +635,10 @@ test.describe.serial("personal usage and spend", () => {
     await expect(page).toHaveURL(/\/personal\?model=mdl_/);
     await expect(page).not.toHaveURL(/range=/);
     await expect(page.getByTestId("personal-model-trend-title")).toHaveText("claude-x 趋势（按天）");
+    // Widen to 近 7 天 for the exact request/token totals (the UTC day bucket
+    // does not overlap the local「今天」window during 00:00–08:00 Shanghai).
+    await page.getByRole("tab", { name: "近 7 天" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("共 1 次请求");
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("1,200 tokens");
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("2.50 pt");
@@ -657,6 +671,9 @@ test.describe.serial("personal usage and spend", () => {
     await page.goto(`/personal?model=${encodeURIComponent(modelId!)}`);
     await expect(page.getByTestId("personal-model-trend")).toBeVisible();
     await expect(page.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
+    // Widen to 近 7 天 for the exact request/token totals (see above).
+    await page.getByRole("tab", { name: "近 7 天" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("共 2 次请求");
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("3.50 pt");
     await assertNoPageOverflow(page);
