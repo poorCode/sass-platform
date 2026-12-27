@@ -694,3 +694,70 @@ func TestPGPersonalQuotaSource_RowDefaultCacheAndFallback(t *testing.T) {
 		t.Error("expected error from closed database")
 	}
 }
+
+// T-PQ-02 (M5): quota 0 forbids every call, even when the reservation is 0 pt
+// (e.g. no current price version); being exactly at quota with a zero
+// reservation also rejects (exhausted = used >= quota); being below quota with
+// a zero reservation still allows. 不扣预算模型 (multiplier 0) skip the
+// dimension entirely via Personal = nil and remain allowed at quota 0.
+func TestPersonalQuota_ZeroQuotaAndZeroReserveRejects(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	rds := sharedRDS(t)
+	pid := newProjectID(t)
+	cleanupProject(t, rds, pid)
+	orgID, userID := personalFixture(t, rds)
+	limit := ratelimit.Quota{RPM: 100, TPM: 100000, Concurrency: 10, MonthlyTokenQuota: 100000}
+
+	// Quota 0 + zero reservation -> rejected (personal dimension).
+	zero := ratelimit.New(rds, staticQuota(limit), ratelimit.Config{},
+		ratelimit.WithPersonalQuotaSource(personalSource(0)))
+	res := mustAcquire(t, zero, ratelimit.AcquireInput{ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: 10,
+		Personal: &ratelimit.PersonalLimit{OrgID: orgID, UserID: userID, ReservePTMicro: 0}})
+	if res.Allowed || res.Dimension != ratelimit.DimensionPersonalQuota {
+		t.Fatalf("quota 0 + zero reserve = allowed=%v dim=%s, want rejected personal_quota", res.Allowed, res.Dimension)
+	}
+	if exists, err := rds.ExistsCtx(ctx, ratelimit.PersonalQuotaKey(orgID, userID, time.Now().UTC())); err != nil || exists {
+		t.Fatalf("rejected zero-reserve call created a personal counter key (exists=%v err=%v)", exists, err)
+	}
+
+	// used == quota with zero reservation -> rejected.
+	quota := int64(1000)
+	l := ratelimit.New(rds, staticQuota(limit), ratelimit.Config{},
+		ratelimit.WithPersonalQuotaSource(personalSource(quota)))
+	// Seed the counter at exactly quota for the current UTC month.
+	month := time.Now().UTC().Format("200601")
+	pkey := ratelimit.PersonalQuotaKey(orgID, userID, time.Now().UTC())
+	if pkey != "quota:personal:"+orgID+":"+userID+":"+month {
+		t.Fatalf("personal key = %q, unexpected format", pkey)
+	}
+	t.Cleanup(func() { _, _ = rds.DelCtx(ctx, pkey) })
+	if err := rds.SetexCtx(ctx, pkey, "1000", 3600); err != nil {
+		t.Fatal(err)
+	}
+	res = mustAcquire(t, l, ratelimit.AcquireInput{ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: 10,
+		Personal: &ratelimit.PersonalLimit{OrgID: orgID, UserID: userID, ReservePTMicro: 0}})
+	if res.Allowed || res.Dimension != ratelimit.DimensionPersonalQuota {
+		t.Fatalf("used == quota + zero reserve = allowed=%v dim=%s, want rejected personal_quota", res.Allowed, res.Dimension)
+	}
+
+	// used < quota with zero reservation -> allowed (and counter unchanged).
+	if err := rds.SetexCtx(ctx, pkey, "999", 3600); err != nil {
+		t.Fatal(err)
+	}
+	res = mustAcquire(t, l, ratelimit.AcquireInput{ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: 10,
+		Personal: &ratelimit.PersonalLimit{OrgID: orgID, UserID: userID, ReservePTMicro: 0}})
+	if !res.Allowed {
+		t.Fatalf("used < quota + zero reserve rejected: %s", res.Dimension)
+	}
+	if got := redisInt(t, rds, pkey); got != 999 {
+		t.Fatalf("personal counter = %d after zero-reserve allow, want 999 unchanged", got)
+	}
+
+	// 不扣预算模型 (Personal = nil) skips the dimension and remains allowed even
+	// at quota 0.
+	res = mustAcquire(t, zero, ratelimit.AcquireInput{ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: 10})
+	if !res.Allowed {
+		t.Fatalf("non-budget model (no personal dimension) rejected at quota 0: %s", res.Dimension)
+	}
+}

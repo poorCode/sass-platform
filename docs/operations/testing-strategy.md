@@ -175,7 +175,7 @@
 | 编号 | 层级 | 必测项 |
 |---|---|---|
 | T-PQ-01 | 集成 | 网关个人 Key 鉴权：仅 `active` → `revoked` 终态（无 `disabled`、无到期，非 active/revoked 状态 → 401 `invalid_api_key`）；active 可用；revoked → 401 `api_key_revoked`；Membership 移除 / User 停用 → 401 `invalid_api_key` 且重新加入/启用后恢复；绑定 Project 归档 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；绑定组织最早 active Project；重置后重新绑定；正/负缓存命中与写路径即时失效（重置、成员移除/退出/重新接受、User 停用/启用、Project 归档/恢复/删除、Org 挂起/恢复） |
-| T-PQ-02 | 集成 | 网关管线：个人 Key 走 并发 → RPM → TPM → Project 月度 → 个人 pt 的单 Lua 判定；个人额度耗尽 → 429 `quota_exceeded`、`x-should-retry: false`、无 `Retry-After`、message 区分 Project 额度与个人额度；绝不返回 402；`pt 倍率 = 0` 跳过个人额度检查；`x-ratelimit-*` 仍为 Project 值 |
+| T-PQ-02 | 集成 | 网关管线：个人 Key 走 并发 → RPM → TPM → Project 月度 → 个人 pt 的单 Lua 判定；个人额度耗尽（含额度 `0` 禁止调用、`已用 >= 额度` 与零预占路径如无当前价格版本）→ 429 `quota_exceeded`、`x-should-retry: false`、无 `Retry-After`、message 区分 Project 额度与个人额度；绝不返回 402；`pt 倍率 = 0` 跳过个人额度检查（额度 `0` 仍可调用）；`x-ratelimit-*` 仍为 Project 值 |
 | T-PQ-03 | 集成 | 预占/校正：reserve pt 公式（`max_completion_tokens` 显式 / 缺省用模型最大输出）、结束按 `实际 pt − 预占 pt` 校正（含负差值、中断/估算路径）、并发 goroutine 不变量、Redis 不可用 fail-open、个人额度缓存失效即时生效、降额不中断进行中请求、网关实际 pt 与 `usage_costs` 账本一致 |
 | T-PQ-04 | 集成 | pt 账本：`usage_costs` 与 `usage_events` 同事务写入；`request_id` 幂等；价格版本按事件时间匹配、倍率取事件携带的请求时快照（`pt_multiplier_micro`，缺失时回退写入时模型当前倍率，延迟事件在倍率调整后仍保留请求时倍率）；无价格版本时 `pt_micro = 0`；倍率修改不影响历史行；`usage_events`/`call_records`/`usage_aggregates` 含 `user_id` 维度且每日重建一致；`usage_costs` 月度分区创建/整分区 DROP、append-only 权限/触发器与 24 个月保留（T-MT-07 回归） |
 | T-PQ-05 | 集成 | 个人额度对账：每日任务按 `usage_costs` 重算当月 `(org_id, user_id)` 的 pt 并修正 Redis 计数、差异打点 |

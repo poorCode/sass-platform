@@ -290,7 +290,11 @@ local personal_used = 0
 if personal_flag == 1 then
   local pkey, personal_expire_ms = month_key(personal_prefix)
   personal_used = tonumber(redis.call('GET', pkey) or '0')
-  if personal_used + reserve_pt > personal_quota then
+  -- Reject when the member is already at/over quota (exhausted = used >=
+  -- quota) or when the new reservation would exceed it, even if reserve_pt
+  -- is 0 (zero-reserve path, e.g. no current price version). This makes
+  -- quota 0 (禁止调用) reject every call regardless of reserve_pt.
+  if personal_quota <= 0 or personal_used >= personal_quota or personal_used + reserve_pt > personal_quota then
     rollback_conc()
     redis.call('ZREM', KEYS[4], rid)
     if reserve > 0 then
