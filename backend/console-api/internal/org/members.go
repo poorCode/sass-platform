@@ -9,6 +9,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
@@ -16,17 +17,19 @@ import (
 )
 
 // Member is one membership row joined with its user (GET /members,
-// PATCH /members/:id). LastLoginAt and PersonalQuota are only populated for
-// Owner/Admin callers (docs/operations/audit-and-privacy.md §2; ADR-0023).
+// PATCH /members/:id). LastLoginAt, PersonalQuota and PendingQuotaRequest are
+// only populated for Owner/Admin callers
+// (docs/operations/audit-and-privacy.md §2; ADR-0023).
 type Member struct {
-	ID            string
-	UserID        string
-	Email         string
-	Role          string
-	Status        string
-	JoinedAt      time.Time
-	LastLoginAt   *time.Time
-	PersonalQuota *personalquota.MemberQuota
+	ID                  string
+	UserID              string
+	Email               string
+	Role                string
+	Status              string
+	JoinedAt            time.Time
+	LastLoginAt         *time.Time
+	PersonalQuota       *personalquota.MemberQuota
+	PendingQuotaRequest *quotarequests.PendingSummary
 }
 
 // ListMembersInput is the input of ListMembers.
@@ -132,6 +135,17 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 			if qv, ok := quotas[items[i].UserID]; ok {
 				v := qv
 				items[i].PersonalQuota = &v
+			}
+		}
+		// Each member's currently pending Quota Request, if any (batch).
+		pending, perr := quotarequests.PendingByUser(ctx, s.db, scope, userIDs)
+		if perr != nil {
+			return nil, perr
+		}
+		for i := range items {
+			if pv, ok := pending[items[i].UserID]; ok {
+				v := pv
+				items[i].PendingQuotaRequest = &v
 			}
 		}
 	}

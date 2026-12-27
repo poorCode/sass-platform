@@ -1,0 +1,327 @@
+package quotarequests_test
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/clock"
+	"github.com/poorCode/sass-platform/backend/internal/dbtest"
+	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/partition"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
+	"github.com/poorCode/sass-platform/backend/internal/rbac"
+)
+
+const testOrgID = "org_01QRSTESTSERVICE0000000001"
+
+type fixture struct {
+	t   *testing.T
+	db  *sql.DB
+	clk *clock.Fake
+	svc *quotarequests.Service
+	now time.Time
+	gen ids.Generator
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db, _ := dbtest.TempDB(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	f := &fixture{t: t, db: db, clk: clock.NewFake(now), now: now, gen: ids.NewSequence(now)}
+	for _, table := range []string{"audit_events"} {
+		for i := 0; i < 3; i++ {
+			if _, err := partition.EnsureMonth(context.Background(), db, table, now.AddDate(0, i, 0)); err != nil {
+				t.Fatalf("ensure %s partition: %v", table, err)
+			}
+		}
+	}
+	f.svc = quotarequests.NewService(db, dbtest.Redis(t), f.clk, quotarequests.Config{
+		DefaultPersonalQuotaMicro: 200_000_000, NewID: f.gen,
+	})
+	f.mustExec(`INSERT INTO organizations (id, name, status) VALUES ($1, 'Acme', 'active')`, testOrgID)
+	for _, m := range []struct{ id, email, role string }{
+		{"usr_owner", "owner@example.com", rbac.RoleOwner},
+		{"usr_admin", "admin@example.com", rbac.RoleAdmin},
+		{"usr_dev", "dev@example.com", rbac.RoleDeveloper},
+		{"usr_viewer", "viewer@example.com", rbac.RoleViewer},
+	} {
+		uid := m.id
+		f.mustExec(`INSERT INTO users (user_id, email, password_hash, status) VALUES ($1, $2, 'x', 'active')`, uid, m.email)
+		f.mustExec(`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ($1, $2, $3, $4, 'active')`,
+			"mem_"+strings.TrimPrefix(uid, "usr_"), uid, testOrgID, m.role)
+	}
+	return f
+}
+
+func (f *fixture) mustExec(q string, args ...any) {
+	f.t.Helper()
+	if _, err := f.db.Exec(q, args...); err != nil {
+		f.t.Fatalf("exec %q: %v", q, err)
+	}
+}
+
+func (f *fixture) sess(userID, role string) *auth.Session {
+	return &auth.Session{UserID: userID, CurrentOrgID: testOrgID, Role: role, Email: userID + "@example.com"}
+}
+
+func wantAppErr(t *testing.T, err error, status int, code string) *apperror.Error {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected %d %s, got nil", status, code)
+	}
+	var ae *apperror.Error
+	if !errors.As(err, &ae) {
+		t.Fatalf("err = %v (%T), want *apperror.Error", err, err)
+	}
+	if ae.Status != status || ae.Code != code {
+		t.Fatalf("err = %d %q (%q), want %d %q", ae.Status, ae.Code, ae.Message, status, code)
+	}
+	return ae
+}
+
+// T-PQ-06 (service): the generated request_id is qtr_ + the injected
+// generator's ULID; reason is trimmed and the 500-rune boundary accepted;
+// audit quota_request.create carries only the whitelisted keys.
+func TestCreate_UsesInjectedIDTrimsReasonAndAudits(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	maxReason := strings.Repeat("理", 500)
+	out, err := f.svc.Create(ctx, f.sess("usr_viewer", rbac.RoleViewer), quotarequests.Input{
+		RequestedPTMicro: 300_000_000, Reason: "  " + maxReason + "  ", IP: "203.0.113.7", UserAgent: "ua-1",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if !strings.HasPrefix(out.RequestID, "qtr_") || len(out.RequestID) != len("qtr_")+26 {
+		t.Fatalf("request_id = %q, want qtr_ + 26-char ULID", out.RequestID)
+	}
+	if out.Reason != maxReason || out.Status != "pending" || out.CreatedAt != f.now {
+		t.Fatalf("created = %+v", out)
+	}
+	var after string
+	var actor, targetType, targetID string
+	if err := f.db.QueryRow(`SELECT actor, target_type, target_id, after::text FROM audit_events WHERE action = 'quota_request.create'`).
+		Scan(&actor, &targetType, &targetID, &after); err != nil {
+		t.Fatalf("read audit: %v", err)
+	}
+	if actor != "usr_viewer" || targetType != "quota_request" || targetID != out.RequestID {
+		t.Fatalf("audit header = %q %q %q", actor, targetType, targetID)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(after), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != 3 || payload["status"] != "pending" || payload["requested_pt_micro"] != float64(300_000_000) {
+		t.Fatalf("audit after = %v", payload)
+	}
+	// The audit reason is capped at 200 runes + "…" even though the row keeps
+	// the full 500-rune reason.
+	reason, _ := payload["reason"].(string)
+	if r := []rune(reason); len(r) != 201 || r[200] != '…' {
+		t.Fatalf("audit reason = %d runes, want 200 + …", len(r))
+	}
+
+	// Boundary validation.
+	_, err = f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{
+		RequestedPTMicro: 1, Reason: strings.Repeat("x", 501),
+	})
+	wantAppErr(t, err, 400, "validation_failed")
+	_, err = f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{
+		RequestedPTMicro: 1, Reason: "   ",
+	})
+	wantAppErr(t, err, 400, "validation_failed")
+	_, err = f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{
+		RequestedPTMicro: 0, Reason: "ok",
+	})
+	wantAppErr(t, err, 400, "validation_failed")
+}
+
+// T-PQ-07 (service): approve in one transaction upserts personal_quotas with
+// updated_by = approver, records before (deleted/default or set) and after
+// (requested/set), and after commit evicts only the target member's quota
+// config cache key. A failure (self-approve / non-pending) rolls back with no
+// quota row, no audit and no cache change.
+func TestApprove_UpsertsQuotaAuditsAndInvalidatesCache(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	rds := dbtest.Redis(t)
+	cacheKey := ratelimit.PersonalQuotaCacheKey(testOrgID, "usr_dev")
+	otherKey := ratelimit.PersonalQuotaCacheKey(testOrgID, "usr_admin")
+	for _, k := range []string{cacheKey, otherKey} {
+		if err := rds.SetexCtx(ctx, k, "200000000", 60); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = rds.DelCtx(ctx, cacheKey)
+		_, _ = rds.DelCtx(ctx, otherKey)
+	})
+
+	req, err := f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{
+		RequestedPTMicro: 420_000_000, Reason: "more",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	// Self-approve (developer lacks MemberManage anyway; use an admin's own
+	// request to hit the 403 forbidden branch).
+	adminReq, err := f.svc.Create(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.Input{
+		RequestedPTMicro: 100_000_000, Reason: "self",
+	})
+	if err != nil {
+		t.Fatalf("admin Create: %v", err)
+	}
+	_, err = f.svc.Approve(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: adminReq.RequestID})
+	wantAppErr(t, err, 403, "forbidden")
+	// Developer cannot approve (MemberManage).
+	_, err = f.svc.Approve(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.DecideInput{RequestID: req.RequestID})
+	wantAppErr(t, err, 403, "forbidden")
+	if exists, _ := rds.ExistsCtx(ctx, cacheKey); !exists {
+		t.Fatal("cache key deleted by rejected approve")
+	}
+
+	out, err := f.svc.Approve(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: req.RequestID, IP: "203.0.113.9"})
+	if err != nil {
+		t.Fatalf("Approve: %v", err)
+	}
+	if out.Status != "approved" || out.UserID != "usr_dev" || out.Email != "dev@example.com" ||
+		out.DecidedBy == nil || *out.DecidedBy != "usr_admin" || out.DecidedAt == nil {
+		t.Fatalf("approved = %+v", out)
+	}
+	var monthly int64
+	var updatedBy string
+	if err := f.db.QueryRow(`SELECT monthly_pt_micro, updated_by FROM personal_quotas WHERE org_id = $1 AND user_id = 'usr_dev'`, testOrgID).
+		Scan(&monthly, &updatedBy); err != nil || monthly != 420_000_000 || updatedBy != "usr_admin" {
+		t.Fatalf("personal_quotas = %d / %q (%v)", monthly, updatedBy, err)
+	}
+	if exists, _ := rds.ExistsCtx(ctx, cacheKey); exists {
+		t.Fatal("target cache key survived approve")
+	}
+	if exists, _ := rds.ExistsCtx(ctx, otherKey); !exists {
+		t.Fatal("unrelated cache key deleted by approve")
+	}
+	var before, after, targetID string
+	if err := f.db.QueryRow(`SELECT coalesce(before::text, ''), coalesce(after::text, ''), target_id FROM audit_events WHERE action = 'quota_request.approve'`).
+		Scan(&before, &after, &targetID); err != nil {
+		t.Fatalf("read approve audit: %v", err)
+	}
+	if targetID != req.RequestID {
+		t.Fatalf("approve audit target = %q", targetID)
+	}
+	var b, a map[string]any
+	if err := json.Unmarshal([]byte(before), &b); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(after), &a); err != nil {
+		t.Fatal(err)
+	}
+	if b["monthly_pt_micro"] != float64(200_000_000) || b["source"] != "default" || b["status"] != "pending" ||
+		a["monthly_pt_micro"] != float64(420_000_000) || a["source"] != "set" || a["status"] != "approved" {
+		t.Fatalf("approve audit = %v → %v", b, a)
+	}
+
+	// Second approval on a set quota: before reflects the existing row.
+	req2, err := f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{
+		RequestedPTMicro: 500_000_000, Reason: "more again",
+	})
+	if err != nil {
+		t.Fatalf("Create 2: %v", err)
+	}
+	if _, err := f.svc.Approve(ctx, f.sess("usr_owner", rbac.RoleOwner), quotarequests.DecideInput{RequestID: req2.RequestID}); err != nil {
+		t.Fatalf("Approve 2: %v", err)
+	}
+	if err := f.db.QueryRow(`SELECT before::text FROM audit_events WHERE action = 'quota_request.approve' AND target_id = $1`, req2.RequestID).
+		Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	b = map[string]any{}
+	if err := json.Unmarshal([]byte(before), &b); err != nil {
+		t.Fatal(err)
+	}
+	if b["monthly_pt_micro"] != float64(420_000_000) || b["source"] != "set" {
+		t.Fatalf("second approve before = %v, want 420pt set", b)
+	}
+
+	// Cancel only allows pending; cancel of an approved request is 409.
+	_, err = f.svc.Cancel(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.DecideInput{RequestID: req.RequestID})
+	wantAppErr(t, err, 409, "conflict")
+
+	// Reject with whitespace-only note stores NULL (no note) and keeps quota.
+	req3, err := f.svc.Create(ctx, f.sess("usr_viewer", rbac.RoleViewer), quotarequests.Input{
+		RequestedPTMicro: 250_000_000, Reason: "viewer asks",
+	})
+	if err != nil {
+		t.Fatalf("Create 3: %v", err)
+	}
+	rej, err := f.svc.Reject(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: req3.RequestID, Note: "   "})
+	if err != nil {
+		t.Fatalf("Reject: %v", err)
+	}
+	if rej.Status != "rejected" || rej.DecisionNote != nil || rej.DecidedBy == nil || *rej.DecidedBy != "usr_admin" {
+		t.Fatalf("rejected = %+v", rej)
+	}
+	var viewerRows int
+	if err := f.db.QueryRow(`SELECT count(*) FROM personal_quotas WHERE org_id = $1 AND user_id = 'usr_viewer'`, testOrgID).Scan(&viewerRows); err != nil || viewerRows != 0 {
+		t.Fatalf("viewer personal_quotas rows = %d (%v), want 0", viewerRows, err)
+	}
+	// Reject note > 500 runes is 400 validation_failed param note.
+	_, err = f.svc.Reject(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: req3.RequestID, Note: strings.Repeat("x", 501)})
+	ae := wantAppErr(t, err, 400, "validation_failed")
+	if ae.Param == nil || *ae.Param != "note" {
+		t.Fatalf("param = %v, want note", ae.Param)
+	}
+	// Reject of a request that is already rejected is 409 conflict.
+	_, err = f.svc.Reject(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: req3.RequestID})
+	wantAppErr(t, err, 409, "conflict")
+	// Self-reject of an admin's own pending request is 403 forbidden (and no
+	// status change).
+	_, err = f.svc.Reject(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.DecideInput{RequestID: adminReq.RequestID, Note: "nope"})
+	wantAppErr(t, err, 403, "forbidden")
+	var adminReqStatus string
+	if err := f.db.QueryRow(`SELECT status FROM quota_requests WHERE request_id = $1`, adminReq.RequestID).Scan(&adminReqStatus); err != nil || adminReqStatus != "pending" {
+		t.Fatalf("admin request status after self-reject = %q (%v), want pending", adminReqStatus, err)
+	}
+}
+
+// PendingByUser batch helper returns only pending requests for the requested
+// users, keyed by user_id, and tolerates an empty input.
+func TestPendingByUser(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	devReq, err := f.svc.Create(ctx, f.sess("usr_dev", rbac.RoleDeveloper), quotarequests.Input{RequestedPTMicro: 100, Reason: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewerReq, err := f.svc.Create(ctx, f.sess("usr_viewer", rbac.RoleViewer), quotarequests.Input{RequestedPTMicro: 200, Reason: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := &auth.Session{UserID: "usr_admin", CurrentOrgID: testOrgID}
+	scope, _ := sess.Scope()
+	got, err := quotarequests.PendingByUser(ctx, f.db, scope, []string{"usr_dev", "usr_viewer", "usr_admin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got["usr_dev"].RequestID != devReq.RequestID || got["usr_viewer"].RequestID != viewerReq.RequestID ||
+		got["usr_dev"].RequestedPTMicro != 100 {
+		t.Fatalf("pending = %+v", got)
+	}
+	if _, ok := got["usr_admin"]; ok {
+		t.Fatalf("admin has no pending request but appears in %+v", got)
+	}
+	empty, err := quotarequests.PendingByUser(ctx, f.db, scope, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty pending = %v (%v)", empty, err)
+	}
+}

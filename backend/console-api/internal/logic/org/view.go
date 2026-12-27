@@ -36,6 +36,13 @@ func memberItemFromView(m *org.Member) types.MemberItem {
 			Source:         m.PersonalQuota.Source,
 		}
 	}
+	if m.PendingQuotaRequest != nil {
+		item.PendingQuotaRequest = &types.PendingQuotaRequestItem{
+			RequestID:        m.PendingQuotaRequest.RequestID,
+			RequestedPTMicro: m.PendingQuotaRequest.RequestedPTMicro,
+			CreatedAt:        m.PendingQuotaRequest.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
 	return item
 }
 

@@ -29,6 +29,25 @@ type AcceptInviteReq struct {
 	Password string `json:"password,optional"`
 }
 
+type AdminQuotaRequestItem struct {
+	RequestID        string  `json:"request_id"`
+	UserID           string  `json:"user_id"`
+	Email            string  `json:"email"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedBy        *string `json:"decided_by"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+type AdminQuotaRequestListResp struct {
+	Items      []AdminQuotaRequestItem `json:"items"`
+	NextCursor *string                 `json:"next_cursor"`
+}
+
 type AuditEventItem struct {
 	EventID    string                 `json:"event_id"`
 	Actor      string                 `json:"actor"`
@@ -140,6 +159,11 @@ type CreateKeyReq struct {
 
 type CreateProjectReq struct {
 	Name string `json:"name" validate:"required"`
+}
+
+type CreateQuotaRequestReq struct {
+	RequestedPTMicro int64  `json:"requested_pt_micro"`
+	Reason           string `json:"reason"`
 }
 
 type DeleteProjectReq struct {
@@ -260,14 +284,15 @@ type MemberIDReq struct {
 }
 
 type MemberItem struct {
-	ID            string             `json:"id"`
-	UserID        string             `json:"user_id"`
-	Email         string             `json:"email"`
-	Role          string             `json:"role"`
-	Status        string             `json:"status"`
-	JoinedAt      string             `json:"joined_at"`
-	LastLoginAt   *string            `json:"last_login_at,omitempty"`
-	PersonalQuota *PersonalQuotaItem `json:"personal_quota,omitempty"`
+	ID                  string                   `json:"id"`
+	UserID              string                   `json:"user_id"`
+	Email               string                   `json:"email"`
+	Role                string                   `json:"role"`
+	Status              string                   `json:"status"`
+	JoinedAt            string                   `json:"joined_at"`
+	LastLoginAt         *string                  `json:"last_login_at,omitempty"`
+	PersonalQuota       *PersonalQuotaItem       `json:"personal_quota,omitempty"`
+	PendingQuotaRequest *PendingQuotaRequestItem `json:"pending_quota_request,omitempty"`
 }
 
 type MemberListResp struct {
@@ -366,6 +391,12 @@ type PatchProjectReq struct {
 	Name string `json:"name" validate:"required"`
 }
 
+type PendingQuotaRequestItem struct {
+	RequestID        string `json:"request_id"`
+	RequestedPTMicro int64  `json:"requested_pt_micro"`
+	CreatedAt        string `json:"created_at"`
+}
+
 type PersonalAPIKeyItem struct {
 	KeyID       string  `json:"key_id"`
 	Last4       string  `json:"last4"`
@@ -399,6 +430,11 @@ type PersonalQuotaPeriodKPI struct {
 	TotalTokens   int64 `json:"total_tokens"`
 	PTMicro       int64 `json:"pt_micro"`
 	CoveredModels int64 `json:"covered_models"`
+}
+
+type PersonalQuotaRequestsQuery struct {
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
 }
 
 type PersonalQuotaResp struct {
@@ -437,12 +473,43 @@ type QuotaPeak struct {
 	Tokens   int64 `json:"tokens"`
 }
 
+type QuotaRequestIDReq struct {
+	ID string `path:"id"`
+}
+
+type QuotaRequestItem struct {
+	RequestID        string  `json:"request_id"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+type QuotaRequestListResp struct {
+	Items      []QuotaRequestItem `json:"items"`
+	NextCursor *string            `json:"next_cursor"`
+}
+
+type QuotaRequestsQuery struct {
+	Status string `form:"status,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
 type QuotaResp struct {
 	RPM               int       `json:"rpm"`
 	TPM               int64     `json:"tpm"`
 	Concurrency       int       `json:"concurrency"`
 	MonthlyTokenQuota int64     `json:"monthly_token_quota"`
 	Peak30d           QuotaPeak `json:"peak_30d"`
+}
+
+type RejectQuotaRequestReq struct {
+	ID   string `path:"id"`
+	Note string `json:"note,optional"`
 }
 
 type ResetPasswordReq struct {

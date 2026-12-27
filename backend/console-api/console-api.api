@@ -167,18 +167,30 @@ type PersonalQuotaItem {
 	Source         string `json:"source"`
 }
 
+// PendingQuotaRequestItem is the summary of a member's currently pending
+// Quota Request embedded in GET /members for Owner/Admin callers
+// (docs/api/console-api.md §2.2, §2.11).
+type PendingQuotaRequestItem {
+	RequestID        string `json:"request_id"`
+	RequestedPTMicro int64  `json:"requested_pt_micro"`
+	CreatedAt        string `json:"created_at"`
+}
+
 // MemberItem is one active member of the session's current org. last_login_at
 // and personal_quota are returned only to Owner/Admin callers; Developer and
 // Viewer responses omit them entirely (not null), matching ADR-0022.
+// pending_quota_request (present only when the member has a pending Quota
+// Request) is likewise Owner/Admin only.
 type MemberItem {
-	ID            string             `json:"id"`
-	UserID        string             `json:"user_id"`
-	Email         string             `json:"email"`
-	Role          string             `json:"role"`
-	Status        string             `json:"status"`
-	JoinedAt      string             `json:"joined_at"`
-	LastLoginAt   *string            `json:"last_login_at,omitempty"`
-	PersonalQuota *PersonalQuotaItem `json:"personal_quota,omitempty"`
+	ID                  string                   `json:"id"`
+	UserID              string                   `json:"user_id"`
+	Email               string                   `json:"email"`
+	Role                string                   `json:"role"`
+	Status              string                   `json:"status"`
+	JoinedAt            string                   `json:"joined_at"`
+	LastLoginAt         *string                  `json:"last_login_at,omitempty"`
+	PersonalQuota       *PersonalQuotaItem       `json:"personal_quota,omitempty"`
+	PendingQuotaRequest *PendingQuotaRequestItem `json:"pending_quota_request,omitempty"`
 }
 
 // PatchMemberPersonalQuotaReq is PATCH /members/:id/personal-quota: :id is the
@@ -225,6 +237,90 @@ type PersonalQuotaResp {
 type MemberListResp {
 	Items      []MemberItem `json:"items"`
 	NextCursor *string      `json:"next_cursor"`
+}
+
+// ---------------------------------------------------------------------------
+// Quota Requests (docs/api/console-api.md §2.11, ADR-0023, GLOSSARY.md)
+// ---------------------------------------------------------------------------
+// QuotaRequestItem is one Quota Request of the session user (personal create /
+// list / cancel responses). requested_pt_micro is the desired monthly Personal
+// Quota in micro-pt (> 0); reason is 1..500 characters; status is one of
+// pending | approved | rejected | cancelled. decision_note / decided_at stay
+// null until the request is decided (cancel sets decided_at / updated_at to
+// the cancel time).
+type QuotaRequestItem {
+	RequestID        string  `json:"request_id"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+// AdminQuotaRequestItem is a Quota Request in the Owner/Admin list and
+// approve/reject responses; it additionally carries the applicant's user_id
+// and email (Owner/Admin see member emails, like GET /members).
+type AdminQuotaRequestItem {
+	RequestID        string  `json:"request_id"`
+	UserID           string  `json:"user_id"`
+	Email            string  `json:"email"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedBy        *string `json:"decided_by"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+type QuotaRequestListResp {
+	Items      []QuotaRequestItem `json:"items"`
+	NextCursor *string            `json:"next_cursor"`
+}
+
+type AdminQuotaRequestListResp {
+	Items      []AdminQuotaRequestItem `json:"items"`
+	NextCursor *string                 `json:"next_cursor"`
+}
+
+// CreateQuotaRequestReq is POST /personal/quota-requests: requested_pt_micro
+// is an integer > 0 in micro-pt and reason is 1..500 characters after
+// trimming. Invalid values are 400 validation_failed param
+// requested_pt_micro | reason.
+type CreateQuotaRequestReq {
+	RequestedPTMicro int64  `json:"requested_pt_micro"`
+	Reason           string `json:"reason"`
+}
+
+// QuotaRequestIDReq addresses one Quota Request by request_id (qtr_ + ULID).
+type QuotaRequestIDReq {
+	ID string `path:"id"`
+}
+
+// PersonalQuotaRequestsQuery is GET /personal/quota-requests: cursor
+// pagination (limit default 50 max 100, created_at DESC).
+type PersonalQuotaRequestsQuery {
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// QuotaRequestsQuery is GET /quota-requests (Owner/Admin): status filters by
+// pending (default) | approved | rejected | cancelled | all; cursor paging
+// created_at DESC.
+type QuotaRequestsQuery {
+	Status string `form:"status,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// RejectQuotaRequestReq is POST /quota-requests/:id/reject: optional note
+// (at most 500 characters after trimming; empty or omitted means no note).
+type RejectQuotaRequestReq {
+	ID   string `path:"id"`
+	Note string `json:"note,optional"`
 }
 
 type PatchMemberReq {
@@ -893,5 +989,35 @@ service console-api {
 
 	@handler GetPersonalQuota
 	get /personal/quota returns (PersonalQuotaResp)
+
+	@handler CreatePersonalQuotaRequest
+	post /personal/quota-requests (CreateQuotaRequestReq) returns (QuotaRequestItem)
+
+	@handler ListPersonalQuotaRequests
+	get /personal/quota-requests (PersonalQuotaRequestsQuery) returns (QuotaRequestListResp)
+
+	@handler CancelPersonalQuotaRequest
+	post /personal/quota-requests/:id/cancel (QuotaRequestIDReq) returns (QuotaRequestItem)
+}
+
+// Owner/Admin Quota Request review (docs/api/console-api.md §2.11, §3):
+// pending (default) / approved / rejected / cancelled / all filter, approve
+// (sets the member's Personal Quota to the requested value in the same
+// transaction) and reject (optional note). A member cannot approve or reject
+// their own request (403).
+@server (
+	group:      quotarequests
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
+)
+service console-api {
+	@handler ListQuotaRequests
+	get /quota-requests (QuotaRequestsQuery) returns (AdminQuotaRequestListResp)
+
+	@handler ApproveQuotaRequest
+	post /quota-requests/:id/approve (QuotaRequestIDReq) returns (AdminQuotaRequestItem)
+
+	@handler RejectQuotaRequest
+	post /quota-requests/:id/reject (RejectQuotaRequestReq) returns (AdminQuotaRequestItem)
 }
 

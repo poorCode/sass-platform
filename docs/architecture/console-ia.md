@@ -94,10 +94,11 @@
 - 权限：写操作 Owner/Admin；Developer/Viewer 只读。
 
 ### 5.6 成员与组织 `/members`
-- 数据：`GET /members`、`GET /invitations`、`PATCH/DELETE /members/:id`、`PATCH /members/:id/personal-quota`、`POST /members/leave`、invitations CRUD、`GET/PATCH /org`、`POST /session/org`。
-- 内容块：分节——**组织**（名称编辑、当前组织切换）+ **成员**（搜索胶囊按邮箱 `?mq=` + 头像、姓名、邮箱、角色 Select、状态、加入时间、「个人额度」列（仅 Owner/Admin：当前额度 pt + 来源标记 默认/已设置、本月已用 pt）、「最后登录」（仅 Owner/Admin）、操作 + 游标分页 `?mcursor=`）+ **邀请**（搜索胶囊按邮箱 `?iq=` + 邮箱、角色、状态、过期时间、重发/撤销 + 游标分页 `?icursor=`）；两处搜索与分页状态互不影响。
+- 数据：`GET /members`、`GET /invitations`、`GET /quota-requests`、`PATCH/DELETE /members/:id`、`PATCH /members/:id/personal-quota`、`POST /quota-requests/:id/approve|reject`、`POST /members/leave`、invitations CRUD、`GET/PATCH /org`、`POST /session/org`。
+- 内容块：分节——**组织**（名称编辑、当前组织切换）+ **成员**（搜索胶囊按邮箱 `?mq=` + 头像、姓名、邮箱、角色 Select、状态、加入时间、「个人额度」列（仅 Owner/Admin：当前额度 pt + 来源标记 默认/已设置、本月已用 pt；有待审批提额申请时在额度下方提示「申请升至 X pt」）、「最后登录」（仅 Owner/Admin）、操作 + 游标分页 `?mcursor=`）+ **邀请**（搜索胶囊按邮箱 `?iq=` + 邮箱、角色、状态、过期时间、重发/撤销 + 游标分页 `?icursor=`）+ **提额申请**（仅 Owner/Admin 渲染：普通块标题「提额申请（N）」+ 状态筛选胶囊 `?rq_status=`（待审批（默认）/ 已批准 / 已拒绝 / 已取消 / 全部）+ 表格：申请人邮箱、期望额度 pt、理由、提交时间、操作「批准 / 拒绝」图标按钮 + 游标分页 `?rcursor=`）；成员搜索/邀请搜索/提额申请筛选与分页状态互不影响。
+- 提额申请交互：行操作图标按钮「批准」（确认 AlertDialog「将该成员的个人额度设为 X pt，即时生效」→ `POST /quota-requests/:id/approve`）与「拒绝」（Modal 可填备注 {{note}}（≤500 字符）→ `POST /quota-requests/:id/reject`）；申请人自己的待审批申请两个按钮禁用并提示「不能审批自己的申请」；成功 Toast + 刷新；409（已被处理）等错误内联显示 `error.message` 与 `request_id`。
 - 主交互：邀请弹窗（邮箱 + 角色）→ 成功后显示**邀请链接+一次性令牌**（复制按钮，说明需自行发给对方，不发邮件）；成员角色变更（Select，Owner 角色仅 Owner 可改）；**设置额度**（行操作图标按钮「设置额度」→ 弹窗「设置个人额度」：月额度（pt）支持两位小数（如 `200.00`，转微 pt；≥ 0、最多 6 位小数；说明「设为 0 表示禁止调用；修改即时生效，降低额度不会中断进行中的请求」；显示当前生效额度与来源；提交 `PATCH /members/:id/personal-quota` → 成功 Toast + 刷新）；移除成员确认（输当前密码）；退出组织确认；Org 改名。
-- 权限：成员/邀请/组织/个人额度管理 Owner/Admin（Developer/Viewer 不显示「个人额度」列、「最后登录」列与「设置额度」按钮）；Owner 角色授予/撤销仅 Owner。
+- 权限：成员/邀请/组织/个人额度管理与提额申请审批 Owner/Admin（Developer/Viewer 不显示「个人额度」列、「最后登录」列、「设置额度」按钮与「提额申请」区块）；Owner 角色授予/撤销仅 Owner。
 
 ### 5.7 接入文档与错误码 `/docs`
 - 纯静态 Server Component（模型与价格摘要可读 `GET /models`）。
@@ -118,7 +119,8 @@
 ### 5.9 个人额度 `/personal`
 - 所有 active 角色（含 Viewer）可见，仅展示/操作本人数据。
 - 当前实现：**个人额度卡**（`GET /personal/quota`）——顶部「个人额度」标签 + 状态 Chip（启用中 / 已用尽）、`已用 pt / 额度 pt` 大字、`已使用 X%`（超支时 `已超支 X pt`）、进度条（耗尽时 danger 色）、`当前周期 <period_start> → <period_end>`（Asia/Shanghai 本地时区）与 `YYYY-MM-DD HH:mm 重置`、来源提示（平台默认 / 管理员设置）；**额度规则卡**——额度类型（日历月硬控）、重置时间（每 UTC 自然月 1 日 00:00 对应本地时间，如 08:00）、超支行为（请求返回 429 `quota_exceeded`）、计费口径（积分 pt，按模型倍率）、不扣预算模型说明（不占用个人额度）；**「我的 API Key」卡片**（`GET/POST /personal/api-key`、`POST /personal/api-key/rotate`）——无 Key 时「生成我的 API Key」→ 一次性明文 Modal（复制 + 强制「我已保存」才能关闭）；有 Key 时显示掩码 `sk-••••••••<last4>`（复制掩码）、状态 Chip、创建时间、最后使用时间（或「尚未使用」）、绑定 Project 名称，以及「重置 Key」→ AlertDialog 确认 → 新明文 Modal；组织无 active Project 时提示「请先创建项目后再生成个人 API Key」并链接到 `/projects`，不提供生成入口。
-- 后续票扩展（同一页面组合多个卡片组件）：本月 KPI、用量与花费图表、按模型细分表、提额申请入口与历史。
+- **提额申请**（`GET/POST /personal/quota-requests`、`POST /personal/quota-requests/:id/cancel`）：个人额度卡头部（或额度卡下方）「申请提额」按钮 → 弹窗「申请提额」（期望额度（pt，支持小数，转微 pt，> 0）+ 理由（必填，≤500 字符带计数））→ `POST /personal/quota-requests` → 成功 Toast + 刷新；存在 `pending` 申请时显示待审批状态（状态 Chip「待审批」+ 期望额度与提交时间）与「取消申请」按钮（AlertDialog 确认 → `POST /personal/quota-requests/:id/cancel` → 成功 Toast + 刷新），不再显示「申请提额」按钮；下方「我的申请」历史列表（状态 Chip：待审批 / 已批准 / 已拒绝 / 已取消；期望额度、提交时间、拒绝/审批备注与决定时间），按 `created_at DESC`，超过一页时提供游标翻页。
+- 后续票扩展（同一页面组合多个卡片组件）：本月 KPI、用量与花费图表、按模型细分表。
 
 （以上页面与 #9 端点一一对应；具体字段以 `docs/api/console-api.md` 为准。）
 
