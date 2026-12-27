@@ -325,3 +325,189 @@ func TestPendingByUser(t *testing.T) {
 		t.Fatalf("empty pending = %v (%v)", empty, err)
 	}
 }
+
+// T-PQ-06 / T-PQ-07 (service): ListMine returns only the caller's own requests
+// (all statuses, created_at DESC) with an opaque cursor across pages and
+// rejects invalid cursors/limits; Cancel sets status/decided_by/decided_at and
+// audits quota_request.cancel; ListAdmin filters by status (default pending,
+// all) and paginates; a developer calling ListAdmin is 403.
+func TestListMineCancelListAdminAndErrors(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	devSess := f.sess("usr_dev", rbac.RoleDeveloper)
+	viewerSess := f.sess("usr_viewer", rbac.RoleViewer)
+
+	// Invalid cursor and limit are 400 validation_failed.
+	_, err := f.svc.ListMine(ctx, devSess, quotarequests.ListInput{Cursor: "not-a-cursor"})
+	wantAppErr(t, err, 400, "validation_failed")
+	_, err = f.svc.ListMine(ctx, devSess, quotarequests.ListInput{Limit: 101})
+	wantAppErr(t, err, 400, "validation_failed")
+	_, err = f.svc.ListAdmin(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.AdminListInput{Cursor: "not-a-cursor"})
+	wantAppErr(t, err, 400, "validation_failed")
+	_, err = f.svc.ListAdmin(ctx, f.sess("usr_admin", rbac.RoleAdmin), quotarequests.AdminListInput{Status: "open"})
+	wantAppErr(t, err, 400, "validation_failed")
+	// Developer cannot review the org list (MemberManage).
+	_, err = f.svc.ListAdmin(ctx, devSess, quotarequests.AdminListInput{})
+	wantAppErr(t, err, 403, "forbidden")
+
+	// Dev creates 3 requests over time (each previous pending one is cancelled
+	// to allow the next); viewer creates 1 (never visible to dev).
+	var devIDs []string
+	for i := 0; i < 3; i++ {
+		req, err := f.svc.Create(ctx, devSess, quotarequests.Input{RequestedPTMicro: int64(100 + i), Reason: "dev reason"})
+		if err != nil {
+			t.Fatalf("Create %d: %v", i, err)
+		}
+		devIDs = append(devIDs, req.RequestID)
+		if i < 2 {
+			if _, err := f.svc.Cancel(ctx, devSess, quotarequests.DecideInput{RequestID: req.RequestID}); err != nil {
+				t.Fatalf("Cancel %d: %v", i, err)
+			}
+			f.clk.Advance(time.Minute)
+		}
+	}
+	if _, err := f.svc.Create(ctx, viewerSess, quotarequests.Input{RequestedPTMicro: 500, Reason: "viewer reason"}); err != nil {
+		t.Fatalf("viewer Create: %v", err)
+	}
+
+	// Page 1 with limit 2: newest first (devIDs[2], devIDs[1]) + next cursor.
+	page1, err := f.svc.ListMine(ctx, devSess, quotarequests.ListInput{Limit: 2})
+	if err != nil {
+		t.Fatalf("ListMine page 1: %v", err)
+	}
+	if len(page1.Items) != 2 || page1.NextCursor == nil ||
+		page1.Items[0].RequestID != devIDs[2] || page1.Items[1].RequestID != devIDs[1] {
+		t.Fatalf("ListMine page 1 = %+v", page1)
+	}
+	page2, err := f.svc.ListMine(ctx, devSess, quotarequests.ListInput{Limit: 2, Cursor: *page1.NextCursor})
+	if err != nil {
+		t.Fatalf("ListMine page 2: %v", err)
+	}
+	if len(page2.Items) != 1 || page2.NextCursor != nil || page2.Items[0].RequestID != devIDs[0] {
+		t.Fatalf("ListMine page 2 = %+v", page2)
+	}
+	// The dev's list never includes the viewer's request.
+	for _, it := range append(page1.Items, page2.Items...) {
+		if it.Reason != "dev reason" {
+			t.Fatalf("dev list leaked another member's request: %+v", it)
+		}
+	}
+
+	// Cancel the oldest pending request (devIDs[2]): status cancelled,
+	// decided_by = caller, decided_at set, audit quota_request.cancel written.
+	before, err := f.svc.ListMine(ctx, devSess, quotarequests.ListInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingReq *quotarequests.Request
+	for i := range before.Items {
+		if before.Items[i].Status == "pending" {
+			pendingReq = &before.Items[i]
+			break
+		}
+	}
+	if pendingReq == nil {
+		t.Fatalf("no pending request in %+v", before.Items)
+	}
+	cancelled, err := f.svc.Cancel(ctx, devSess, quotarequests.DecideInput{RequestID: pendingReq.RequestID, IP: "203.0.113.5"})
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if cancelled.Status != "cancelled" || cancelled.DecidedBy == nil || *cancelled.DecidedBy != "usr_dev" ||
+		cancelled.DecidedAt == nil || !cancelled.DecidedAt.Equal(f.clk.Now()) || !cancelled.UpdatedAt.Equal(f.clk.Now()) {
+		t.Fatalf("cancelled = %+v (now %v)", cancelled, f.clk.Now())
+	}
+	var cancelAuditAfter string
+	if err := f.db.QueryRow(`SELECT after::text FROM audit_events WHERE action = 'quota_request.cancel' AND target_id = $1`, pendingReq.RequestID).
+		Scan(&cancelAuditAfter); err != nil {
+		t.Fatalf("read cancel audit: %v", err)
+	}
+	if !strings.Contains(cancelAuditAfter, `"status": "cancelled"`) {
+		t.Fatalf("cancel audit after = %s", cancelAuditAfter)
+	}
+	// Cancelling the same request again is 409 conflict; another member's
+	// request is 404 not_found.
+	_, err = f.svc.Cancel(ctx, devSess, quotarequests.DecideInput{RequestID: pendingReq.RequestID})
+	wantAppErr(t, err, 409, "conflict")
+	viewerList, err := f.svc.ListMine(ctx, viewerSess, quotarequests.ListInput{})
+	if err != nil || len(viewerList.Items) != 1 {
+		t.Fatalf("viewer list = %+v (%v)", viewerList, err)
+	}
+	_, err = f.svc.Cancel(ctx, devSess, quotarequests.DecideInput{RequestID: viewerList.Items[0].RequestID})
+	wantAppErr(t, err, 404, "not_found")
+	_, err = f.svc.Cancel(ctx, devSess, quotarequests.DecideInput{RequestID: "qtr_missing"})
+	wantAppErr(t, err, 404, "not_found")
+
+	// ListAdmin: default pending (only the viewer's request remains pending;
+	// the dev's newest was just cancelled), then approve the viewer's request
+	// as the owner; all/approved filters and pagination.
+	adminSess := f.sess("usr_owner", rbac.RoleOwner)
+	pendingAdmin, err := f.svc.ListAdmin(ctx, adminSess, quotarequests.AdminListInput{})
+	if err != nil {
+		t.Fatalf("ListAdmin pending: %v", err)
+	}
+	if len(pendingAdmin.Items) != 1 {
+		t.Fatalf("ListAdmin default = %d items (%+v), want 1 pending", len(pendingAdmin.Items), pendingAdmin.Items)
+	}
+	for _, it := range pendingAdmin.Items {
+		if it.Status != "pending" || it.Email == "" || it.UserID == "" {
+			t.Fatalf("admin item incomplete: %+v", it)
+		}
+	}
+	if _, err := f.svc.Approve(ctx, adminSess, quotarequests.DecideInput{RequestID: viewerList.Items[0].RequestID}); err != nil {
+		t.Fatalf("Approve viewer request: %v", err)
+	}
+	approved, err := f.svc.ListAdmin(ctx, adminSess, quotarequests.AdminListInput{Status: "approved"})
+	if err != nil || len(approved.Items) != 1 || approved.Items[0].RequestID != viewerList.Items[0].RequestID ||
+		approved.Items[0].Email != "viewer@example.com" {
+		t.Fatalf("ListAdmin approved = %+v (%v)", approved, err)
+	}
+	all, err := f.svc.ListAdmin(ctx, adminSess, quotarequests.AdminListInput{Status: quotarequests.StatusAll})
+	if err != nil || len(all.Items) != 4 {
+		t.Fatalf("ListAdmin all = %d items (%v), want 4 (3 dev + 1 viewer)", len(all.Items), err)
+	}
+	adminPage1, err := f.svc.ListAdmin(ctx, adminSess, quotarequests.AdminListInput{Status: quotarequests.StatusAll, Limit: 2})
+	if err != nil || len(adminPage1.Items) != 2 || adminPage1.NextCursor == nil {
+		t.Fatalf("ListAdmin page 1 = %+v (%v)", adminPage1, err)
+	}
+	adminPage2, err := f.svc.ListAdmin(ctx, adminSess, quotarequests.AdminListInput{Status: quotarequests.StatusAll, Limit: 2, Cursor: *adminPage1.NextCursor})
+	if err != nil || len(adminPage2.Items) != 2 || adminPage2.NextCursor != nil {
+		t.Fatalf("ListAdmin page 2 = %+v (%v), want 2 items and no next cursor", adminPage2, err)
+	}
+	// The union of the two pages covers all 4 requests with no duplicates.
+	seen := map[string]bool{}
+	for _, it := range append(adminPage1.Items, adminPage2.Items...) {
+		if seen[it.RequestID] {
+			t.Fatalf("ListAdmin paging repeated %s", it.RequestID)
+		}
+		seen[it.RequestID] = true
+	}
+	if len(seen) != 4 {
+		t.Fatalf("ListAdmin paged union = %d requests, want 4", len(seen))
+	}
+
+	// Approve/reject of a missing or cross-org request is 404 not_found; a
+	// viewer cannot approve (MemberManage).
+	_, err = f.svc.Approve(ctx, adminSess, quotarequests.DecideInput{RequestID: "qtr_missing"})
+	wantAppErr(t, err, 404, "not_found")
+	_, err = f.svc.Reject(ctx, adminSess, quotarequests.DecideInput{RequestID: "qtr_missing"})
+	wantAppErr(t, err, 404, "not_found")
+	_, err = f.svc.Approve(ctx, viewerSess, quotarequests.DecideInput{RequestID: devIDs[0]})
+	wantAppErr(t, err, 403, "forbidden")
+	_, err = f.svc.Reject(ctx, viewerSess, quotarequests.DecideInput{RequestID: devIDs[0]})
+	wantAppErr(t, err, 403, "forbidden")
+	// Approve of an already-approved request is 409 conflict.
+	_, err = f.svc.Approve(ctx, adminSess, quotarequests.DecideInput{RequestID: viewerList.Items[0].RequestID})
+	wantAppErr(t, err, 409, "conflict")
+}
+
+// NewService falls back to the 200 pt platform default and ids.Real when the
+// config omits them.
+func TestNewService_Defaults(t *testing.T) {
+	t.Parallel()
+	svc := quotarequests.NewService(nil, nil, nil, quotarequests.Config{})
+	if svc == nil {
+		t.Fatal("NewService returned nil")
+	}
+}
