@@ -52,14 +52,15 @@ type Event struct {
 
 // action keys whitelists (docs/operations/audit-and-privacy.md §1.3).
 var (
-	apiKeyKeys     = []string{"name", "status", "last4", "expires_at"}
-	memberKeys     = []string{"role", "status"}
-	invitationKeys = []string{"email", "role", "status", "expires_at"}
-	projectKeys    = []string{"name", "status"}
-	quotaKeys      = []string{"rpm", "tpm", "concurrency", "monthly_token_quota"}
-	orgKeys        = []string{"name", "status"}
-	userKeys       = []string{"status"}
-	modelKeys      = []string{
+	apiKeyKeys      = []string{"name", "status", "last4", "expires_at"}
+	personalKeyKeys = []string{"last4", "status", "project_id"}
+	memberKeys      = []string{"role", "status"}
+	invitationKeys  = []string{"email", "role", "status", "expires_at"}
+	projectKeys     = []string{"name", "status"}
+	quotaKeys       = []string{"rpm", "tpm", "concurrency", "monthly_token_quota"}
+	orgKeys         = []string{"name", "status"}
+	userKeys        = []string{"status"}
+	modelKeys       = []string{
 		"model_name", "provider", "router_model_id", "modalities",
 		"context_window", "max_output_tokens", "status", "deprecated_at",
 		"effective_from", "effective_to",
@@ -78,6 +79,11 @@ var allowedKeys = map[string][]string{
 	"api_key.disabled": apiKeyKeys,
 	"api_key.enabled":  apiKeyKeys,
 	"api_key.revoked":  apiKeyKeys,
+
+	// Personal API Key events: before/after only last4/status/project_id; the
+	// plaintext and hash are never written (ADR-0023, audit-and-privacy §1.3).
+	"personal_api_key.create": personalKeyKeys,
+	"personal_api_key.rotate": personalKeyKeys,
 
 	"member.role_changed": memberKeys,
 	"member.removed":      memberKeys,

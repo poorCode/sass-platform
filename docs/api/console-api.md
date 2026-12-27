@@ -100,6 +100,17 @@
 | GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；`q` 按模型名模糊搜索（大小写不敏感）；不暴露 `router_model_id` |
 | GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
 
+### 2.9 个人 API Key（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/api-key` | 当前用户未吊销的 Personal API Key 元数据（`key_id`、`last4`、`masked`（`sk-••••••••<last4>`）、`status`、`created_at`、`last_used_at`、`expires_at`、`project_id`、`project_name`；无则 `key: null`）+ `has_active_project`；**永不含明文或哈希**；只返回会话用户自己的 Key |
+| POST | `/personal/api-key` | 创建本人 Personal API Key：绑定组织内按 `(created_at, id)` 最早的 active Project；返回 201 `{key, secret}`，**明文只返回一次**；已有未吊销 Key → 409 `conflict`；无 active Project → 409 `conflict`（提示先创建项目）；接受可选 `Idempotency-Key`；写审计 `personal_api_key.create` |
+| POST | `/personal/api-key/rotate` | 原子创建新 Key（返回 200 `{key, secret}`，明文只返回一次）并吊销旧 Key，重新绑定当前最早的 active Project；无未吊销 Key 或无 active Project → 409 `conflict`（旧 Key 不变）；提交后立即删除旧 Key 的网关鉴权缓存；写审计 `personal_api_key.rotate`；接受可选 `Idempotency-Key` |
+
+- 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无成员 id），任何 active 角色（含 Viewer）可拥有自己的 Personal API Key；任何角色都看不到他人 Key 的明文或元数据。
+- 状态机：`active` → `revoked`（终态，`revoked_at` 记录时间）；重置换新即 Key Rotation（旧 Key 立即失效，无宽限期）。Membership 被移除/退出或 User 被停用**不**修改 Key 状态，网关鉴权失败，重新加入/启用后恢复（见 `docs/architecture/data-plane-gateway.md` §2）。
+
 > 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
 
 ## 3. RBAC 权限矩阵
@@ -113,6 +124,7 @@
 | 改 Org 名称 | ✓ | ✓ | — | — |
 | 授予 / 撤销 Owner 角色（含 Owner 转移） | ✓ | — | — | — |
 | 查看审计事件 | ✓ | ✓ | — | — |
+| 管理自己的 Personal API Key（查看 / 生成 / 重置，仅本人） | ✓ | ✓ | ✓ | ✓ |
 | 改自己密码 / 退出 Org / 切换 Org | ✓ | ✓ | ✓ | ✓ |
 
 - 无权限 → 403 `forbidden`。
@@ -153,7 +165,7 @@
 
 ## 6. 幂等键
 
-- 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
+- 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出、创建 Personal API Key、重置 Personal API Key）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
 - Redis 存 `(org_id, 端点, key)` → 请求体哈希 + 响应（含状态码），TTL **24 小时**；同 key 同 body 重放原响应；同 key 不同 body → 409 `idempotency_conflict`。
 - 不带 `Idempotency-Key` 则不去重（前端防重复提交自行处理）。
 - **v1 不做批量端点**。
@@ -179,10 +191,10 @@
 ## 9. 审计事件
 
 - `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。Developer/Viewer 调用返回 403 `forbidden`。
-- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、配额变更、Org 改名。
+- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、Personal API Key 创建/轮换（`personal_api_key.create` / `personal_api_key.rotate`，目标 `personal_api_key`）、配额变更、Org 改名。
 - 事件字段：`event_id`、`org_id`、`actor`（`usr_…` | `system` | `ops_admin:<opu_id>`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
 - **查询返回字段**（Owner/Admin）：`event_id`、`actor`、`action`、`target`、`before`/`after`（脱敏后）、`ip`、`user_agent`（入库截断 ≤512 字节）、`created_at`；`ip`/`user_agent` 对 Owner/Admin 完整返回（本 Org 安全溯源）。客户端 IP 取 Higress `X-Forwarded-For` 最左有效项，缺失回退 `RemoteAddr`。
-- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
+- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，Personal API Key 的 `last4`/`status`/`project_id`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
 - **append-only、不可修改**；保留期 **24 个月**，按 `created_at` 月度分区整分区 `DROP`；append-only 由 DB 权限（应用角色仅 `INSERT`/`SELECT`）+ `BEFORE UPDATE OR DELETE` 触发器双保证。
 - 审计写入与业务变更同事务；写入失败则业务回滚返回 500 `internal_error`（不静默丢审计）。
 

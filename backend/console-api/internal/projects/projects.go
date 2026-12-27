@@ -565,15 +565,18 @@ func loadProject(ctx context.Context, q tenant.Execer, scope tenant.Scope, id st
 }
 
 // invalidateProjectKeyAuthCache deletes the gateway auth-cache entries of all
-// API keys of projectID (including soft-deleted rows, so a stale positive or
-// negative entry can never survive). Errors are logged: the business change is
-// already committed and the cache TTL bounds staleness (ADR-0003).
+// API keys and bound Personal API Keys of projectID (including soft-deleted
+// rows, so a stale positive or negative entry can never survive). Errors are
+// logged: the business change is already committed and the cache TTL bounds
+// staleness (ADR-0003, ADR-0023).
 func (s *Service) invalidateProjectKeyAuthCache(ctx context.Context, scope tenant.Scope, projectID string) {
 	if s.rds == nil {
 		return
 	}
 	rows, err := tenant.NewScoped(s.db, scope).Query(ctx, `
-		SELECT key_hash FROM api_keys WHERE org_id = $1 AND project_id = $2`, projectID)
+		SELECT key_hash FROM api_keys WHERE org_id = $1 AND project_id = $2
+		UNION ALL
+		SELECT key_hash FROM personal_api_keys WHERE org_id = $1 AND project_id = $2`, projectID)
 	if err != nil {
 		logx.WithContext(ctx).Errorf("projects: list key hashes for cache invalidation: %v", err)
 		return
