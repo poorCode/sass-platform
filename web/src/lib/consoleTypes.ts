@@ -158,7 +158,6 @@ export type ModelPriceItem = {
   input_price: number;
   output_price: number;
   cache_read_price: number | null;
-  cache_write_price: number | null;
   effective_from: string;
   effective_to: string | null;
 };
@@ -179,7 +178,6 @@ export type ModelItem = {
   pt_input_price: number | null;
   pt_output_price: number | null;
   pt_cache_read_price: number | null;
-  pt_cache_write_price: number | null;
   billing_unit: string;
   created: number;
 };

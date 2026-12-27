@@ -37,10 +37,6 @@ func modelItemFromView(m *catalog.Model) types.ModelItem {
 			v := *m.Price.CacheReadPrice
 			p.CacheReadPrice = &v
 		}
-		if m.Price.CacheWritePrice != nil {
-			v := *m.Price.CacheWritePrice
-			p.CacheWritePrice = &v
-		}
 		if m.Price.EffectiveTo != nil {
 			s := m.Price.EffectiveTo.UTC().Format(time.RFC3339)
 			p.EffectiveTo = &s
@@ -55,10 +51,6 @@ func modelItemFromView(m *catalog.Model) types.ModelItem {
 		if m.PTPrices.CacheRead != nil {
 			v := *m.PTPrices.CacheRead
 			item.PTCacheReadPrice = &v
-		}
-		if m.PTPrices.CacheWrite != nil {
-			v := *m.PTPrices.CacheWrite
-			item.PTCacheWritePrice = &v
 		}
 	}
 	return item

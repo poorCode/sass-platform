@@ -41,13 +41,15 @@ const (
 const BillingUnit = "per_1m_tokens"
 
 // Price is the current price version of a model (per 1M tokens, micro-units).
+// The console catalog surfaces only the v1-billed components (input, output,
+// cache_read); cache write is not charged in v1 (docs/data/model-catalog.md
+// §1) and stays an ops-only field.
 type Price struct {
-	InputPrice      int64
-	OutputPrice     int64
-	CacheReadPrice  *int64
-	CacheWritePrice *int64
-	EffectiveFrom   time.Time
-	EffectiveTo     *time.Time
+	InputPrice     int64
+	OutputPrice    int64
+	CacheReadPrice *int64
+	EffectiveFrom  time.Time
+	EffectiveTo    *time.Time
 }
 
 // Model is the public catalog view (router_model_id is never loaded).
@@ -192,7 +194,7 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 		query = `
 		SELECT m.model_name, m.provider, array_to_json(m.modalities)::text, m.context_window, m.max_output_tokens,
 		       m.status, m.deprecated_at, m.created_at, m.pt_multiplier_micro,
-		       p.input_price, p.output_price, p.cache_read_price, p.cache_write_price, p.effective_from, p.effective_to
+		       p.input_price, p.output_price, p.cache_read_price, p.effective_from, p.effective_to
 		FROM models m
 		LEFT JOIN model_prices p ON p.model_id = m.id
 		  AND p.effective_from <= $1 AND (p.effective_to IS NULL OR p.effective_to > $1)
@@ -215,7 +217,7 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 		query = `
 		SELECT m.model_name, m.provider, array_to_json(m.modalities)::text, m.context_window, m.max_output_tokens,
 		       m.status, m.deprecated_at, m.created_at, m.pt_multiplier_micro,
-		       p.input_price, p.output_price, p.cache_read_price, p.cache_write_price, p.effective_from, p.effective_to
+		       p.input_price, p.output_price, p.cache_read_price, p.effective_from, p.effective_to
 		FROM models m
 		LEFT JOIN model_prices p ON p.model_id = m.id
 		  AND p.effective_from <= $1 AND (p.effective_to IS NULL OR p.effective_to > $1)
@@ -242,13 +244,12 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 			inPrice    sql.NullInt64
 			outPrice   sql.NullInt64
 			cacheRead  sql.NullInt64
-			cacheWrite sql.NullInt64
 			effFrom    sql.NullTime
 			effTo      sql.NullTime
 		)
 		if err := rows.Scan(&m.ModelName, &m.Provider, &modalities, &m.ContextWindow, &m.MaxOutputTokens,
 			&m.Status, &deprecated, &m.CreatedAt, &m.PTMultiplierMicro,
-			&inPrice, &outPrice, &cacheRead, &cacheWrite, &effFrom, &effTo); err != nil {
+			&inPrice, &outPrice, &cacheRead, &effFrom, &effTo); err != nil {
 			return nil, fmt.Errorf("catalog: scan model: %w", err)
 		}
 		m.Modalities = decodeModalities(modalities)
@@ -262,20 +263,15 @@ func (s *Service) ListModels(ctx context.Context, sess *auth.Session, in ListInp
 				v := cacheRead.Int64
 				p.CacheReadPrice = &v
 			}
-			if cacheWrite.Valid {
-				v := cacheWrite.Int64
-				p.CacheWritePrice = &v
-			}
 			if effTo.Valid {
 				t := effTo.Time
 				p.EffectiveTo = &t
 			}
 			m.Price = p
 			discounted := ptcalc.DiscountPrices(ptcalc.UnitPrices{
-				Input:      p.InputPrice,
-				Output:     p.OutputPrice,
-				CacheRead:  p.CacheReadPrice,
-				CacheWrite: p.CacheWritePrice,
+				Input:     p.InputPrice,
+				Output:    p.OutputPrice,
+				CacheRead: p.CacheReadPrice,
 			}, m.PTMultiplierMicro)
 			m.PTPrices = &discounted
 		}

@@ -78,6 +78,9 @@ test.describe("models page (/models 模型价格)", () => {
     await expect(gpt.getByTestId("price-badge")).toHaveText("原价");
     await expect(gpt).toContainText("$1.00 /M");
     await expect(gpt).toContainText("1.00 /M pt");
+    // Only the v1-billed components are shown: 输入 / 输出 / 缓存读, never 缓存写.
+    await expect(gpt).toContainText("缓存读");
+    await expect(gpt).not.toContainText("缓存写");
     await expect(gpt).toContainText("128,000");
     await expect(gpt).toContainText("4,096");
     await expect(gpt).toContainText("文本");

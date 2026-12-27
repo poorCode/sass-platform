@@ -92,12 +92,20 @@ func TestHTTP_ModelsPTExtensionSortBudgetSummary(t *testing.T) {
 	if alpha["pt_input_price"] != float64(1500000) || alpha["pt_output_price"] != float64(3000000) {
 		t.Errorf("alpha pt prices = %v / %v, want 1500000 / 3000000", alpha["pt_input_price"], alpha["pt_output_price"])
 	}
-	if alpha["pt_cache_read_price"] != float64(375000) || alpha["pt_cache_write_price"] != float64(1875000) {
-		t.Errorf("alpha pt cache prices = %v / %v", alpha["pt_cache_read_price"], alpha["pt_cache_write_price"])
+	if alpha["pt_cache_read_price"] != float64(375000) {
+		t.Errorf("alpha pt_cache_read_price = %v, want 375000", alpha["pt_cache_read_price"])
 	}
 	price := alpha["price"].(map[string]any)
-	if price["cache_write_price"] != float64(1250000) {
-		t.Errorf("alpha price.cache_write_price = %v, want 1250000", price["cache_write_price"])
+	if price["cache_read_price"] != float64(250000) {
+		t.Errorf("alpha price.cache_read_price = %v, want 250000", price["cache_read_price"])
+	}
+	// Cache write is not billed in v1 and is not part of the console model
+	// payload (only the ops model price contract keeps cache_write_price).
+	if _, ok := alpha["pt_cache_write_price"]; ok {
+		t.Errorf("alpha exposes pt_cache_write_price: %v", alpha["pt_cache_write_price"])
+	}
+	if _, ok := price["cache_write_price"]; ok {
+		t.Errorf("alpha price exposes cache_write_price: %v", price["cache_write_price"])
 	}
 
 	// beta: multiplier 0 → pt prices are 0; nullable cache read/write stay null.
@@ -105,8 +113,8 @@ func TestHTTP_ModelsPTExtensionSortBudgetSummary(t *testing.T) {
 	if beta["pt_multiplier_micro"] != float64(0) || beta["pt_input_price"] != float64(0) || beta["pt_output_price"] != float64(0) {
 		t.Errorf("beta multiplier/pt prices = %v %v %v", beta["pt_multiplier_micro"], beta["pt_input_price"], beta["pt_output_price"])
 	}
-	if beta["pt_cache_read_price"] != nil || beta["pt_cache_write_price"] != nil {
-		t.Errorf("beta nullable pt prices = %v / %v, want null/null", beta["pt_cache_read_price"], beta["pt_cache_write_price"])
+	if beta["pt_cache_read_price"] != nil {
+		t.Errorf("beta pt_cache_read_price = %v, want null", beta["pt_cache_read_price"])
 	}
 
 	// gamma: no current price version → pt prices are null (multiplier still returned).
@@ -114,7 +122,7 @@ func TestHTTP_ModelsPTExtensionSortBudgetSummary(t *testing.T) {
 	if gamma["pt_multiplier_micro"] != float64(1000000) {
 		t.Errorf("gamma multiplier = %v, want 1000000", gamma["pt_multiplier_micro"])
 	}
-	for _, k := range []string{"pt_input_price", "pt_output_price", "pt_cache_read_price", "pt_cache_write_price"} {
+	for _, k := range []string{"pt_input_price", "pt_output_price", "pt_cache_read_price"} {
 		if gamma[k] != nil {
 			t.Errorf("gamma %s = %v, want null (no current price)", k, gamma[k])
 		}

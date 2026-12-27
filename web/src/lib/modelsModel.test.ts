@@ -27,7 +27,6 @@ function model(overrides: Partial<ModelItem> = {}): ModelItem {
       input_price: 1_000_000,
       output_price: 2_000_000,
       cache_read_price: 250_000,
-      cache_write_price: null,
       effective_from: "2026-01-01T00:00:00Z",
       effective_to: null,
     },
@@ -35,7 +34,6 @@ function model(overrides: Partial<ModelItem> = {}): ModelItem {
     pt_input_price: 1_000_000,
     pt_output_price: 2_000_000,
     pt_cache_read_price: 250_000,
-    pt_cache_write_price: null,
     billing_unit: "per_1m_tokens",
     created: 1_730_000_000,
     ...overrides,
@@ -114,7 +112,7 @@ describe("model price badge and rows", () => {
     });
   });
 
-  it("returns input/output/cache-read rows and includes cache-write only when non-null", () => {
+  it("returns only the v1-billed input/output/cache-read rows (no cache-write)", () => {
     const plain = modelPriceRows(model());
     expect(plain.map((r) => r.key)).toEqual(["input", "output", "cache_read"]);
     expect(plain[0]).toEqual({ key: "input", label: "输入", usd: 1_000_000, pt: 1_000_000 });
@@ -125,31 +123,8 @@ describe("model price badge and rows", () => {
       pt: 250_000,
     });
 
-    const withWrite = modelPriceRows(
-      model({
-        price: {
-          input_price: 1_000_000,
-          output_price: 2_000_000,
-          cache_read_price: 250_000,
-          cache_write_price: 1_250_000,
-          effective_from: "2026-01-01T00:00:00Z",
-          effective_to: null,
-        },
-        pt_cache_write_price: 1_875_000,
-      }),
-    );
-    expect(withWrite.map((r) => r.key)).toEqual([
-      "input",
-      "output",
-      "cache_read",
-      "cache_write",
-    ]);
-    expect(withWrite[3]).toEqual({
-      key: "cache_write",
-      label: "缓存写",
-      usd: 1_250_000,
-      pt: 1_875_000,
-    });
+    // No cache-write row: v1 never bills cache write, so the card must not show it.
+    expect(plain.some((r) => r.key === "cache_write" || r.label === "缓存写")).toBe(false);
   });
 
   it("treats a model without a current price version as having no price rows", () => {
@@ -158,14 +133,12 @@ describe("model price badge and rows", () => {
         input_price: 0,
         output_price: 0,
         cache_read_price: null,
-        cache_write_price: null,
         effective_from: "",
         effective_to: null,
       },
       pt_input_price: null,
       pt_output_price: null,
       pt_cache_read_price: null,
-      pt_cache_write_price: null,
     });
     expect(hasCurrentPrice(noPrice)).toBe(false);
     expect(modelPriceRows(noPrice)).toEqual([]);

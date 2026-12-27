@@ -36,7 +36,7 @@
 
 - **单位**：每 **1M token**；金额为**整数微单位**（$1 = 1,000,000 微单位，6 位小数精度）——与 #5 的「金额用整数微单位」一致，避免浮点。
 - **不可变 + 半开区间** `[effective_from, effective_to)`：同一模型的价格区间不重叠；改价 = 新增一行（`effective_from` 可为未来时间，此时旧行 `effective_to` 设为同一时刻）；定价错误更正是新增一个回填 `effective_from` 的版本并写审计。
-- **v1 计价范围**：只对 `input_price` / `output_price` / `cache_read_price` 计价；`cache_write_price` / `reasoning_price` 字段先存在但 v1 留空（待计量事件出现对应分项再启用；控制台「模型价格」页在有值时展示缓存写）。
+- **v1 计价范围**：只对 `input_price` / `output_price` / `cache_read_price` 计价；`cache_write_price` / `reasoning_price` 字段先存在但 v1 留空（待计量事件出现对应分项再启用；控制台「模型价格」页与 `GET /models` 只展示输入/输出/缓存读分项，缓存写仅在 ops 模型价格维护中保留）。
 - 成本计算见 `docs/data/metering-model.md` §6（按 **UsageEvent** 事件时间匹配价格版本）。
 - **pt 折后价（共享纯函数 `backend/internal/ptcalc`）**：给定价格版本分项与 `pt_multiplier_micro`，折后 pt 单价 = `价格 × 倍率 / 1_000_000`（整数、half-up、溢出饱和为 `MaxInt64`，负值按 0 处理）；可选分项为 null 时保持 null；倍率 0 时折后价为 0。一次调用的 pt 花费在事件发生时按该规则快照（见 ADR-0023、`docs/data/metering-model.md`）。
 

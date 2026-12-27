@@ -117,16 +117,19 @@ export function priceBadge(model: Pick<ModelItem, "pt_multiplier_micro">): Price
 }
 
 export type ModelPriceRow = {
-  key: "input" | "output" | "cache_read" | "cache_write";
+  key: "input" | "output" | "cache_read";
   label: string;
   usd: number | null;
   pt: number | null;
 };
 
-/** Price rows shown on a model card: 输入 / 输出 / 缓存读, plus 缓存写 only when set. */
+/**
+ * Price rows shown on a model card: 输入 / 输出 / 缓存读 (the v1-billed
+ * components; cache write is never charged in v1 and is not surfaced).
+ */
 export function modelPriceRows(model: ModelItem): ModelPriceRow[] {
   if (!hasCurrentPrice(model)) return [];
-  const rows: ModelPriceRow[] = [
+  return [
     { key: "input", label: "输入", usd: model.price.input_price, pt: model.pt_input_price },
     { key: "output", label: "输出", usd: model.price.output_price, pt: model.pt_output_price },
     {
@@ -136,13 +139,4 @@ export function modelPriceRows(model: ModelItem): ModelPriceRow[] {
       pt: model.pt_cache_read_price,
     },
   ];
-  if (model.price.cache_write_price !== null && model.price.cache_write_price !== undefined) {
-    rows.push({
-      key: "cache_write",
-      label: "缓存写",
-      usd: model.price.cache_write_price,
-      pt: model.pt_cache_write_price,
-    });
-  }
-  return rows;
 }

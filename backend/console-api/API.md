@@ -233,7 +233,7 @@ events and client-errors (`internal/quota`, `internal/usage`,
 - `GET /models`: `active` + `deprecated` models with the price version effective now
   (`effective_from <= now < effective_to`), `billing_unit=per_1m_tokens`,
   `pt_multiplier_micro`, and discounted pt unit prices (`pt_input_price`,
-  `pt_output_price`, `pt_cache_read_price`, `pt_cache_write_price` — current
+  `pt_output_price`, `pt_cache_read_price` — current
   price × multiplier half-up; null when the source price or current version is
   null). `q` is a case-insensitive substring on `model_name`; `sort=name|price`
   (default `name`; `price` = current input price ascending, ties by

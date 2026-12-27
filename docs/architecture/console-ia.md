@@ -108,7 +108,7 @@
 ### 5.7a 模型价格 `/models`
 - 数据：`GET /models/summary`、`GET /models`（`q`、`sort=name|price`、`budget=all|non_budget|budget`、`cursor`、`limit=20`）；RBAC 读取（所有 active 角色可见）。
 - 内容块：顶部 KPI 四卡（可用模型 N 个、不扣预算模型 N 个 + 副标题「费用由公司承担，不计入你的预算」、最高输入价 USD /M + 模型名、最低输入价 USD /M + 模型名）+ 区块标题「全部模型」与说明（原价 = 列表价 USD；折后价 = 预算账本实际扣除 pt）+ 筛选行（搜索胶囊 `?q=` 服务端搜索 300ms 防抖 `router.replace` 并丢弃 `cursor`；预算筛选胶囊 全部 / 不扣预算 / 扣预算 → `?budget=`；排序切换 按价格 / 按名称 → `?sort=price|name`；有筛选时显示「清除筛选」）+ 模型卡片网格（`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3`）+ 游标分页（每页 20 条）。
-- 模型卡片：`model_name`（等宽）、provider、徽章（不扣预算 / 原价 / 折后价；`deprecated` 附「已弃用」）、价格分项行「输入 / 输出 / 缓存读（缓存写仅在有值时显示）」并列展示原价（`$1.00 /M`）与折后 pt 价（`1.00 /M pt`），上下文窗口、最大输出、模态 chips；不展示 `router_model_id` 与「协议」徽章；无当前生效价格时显示「暂无生效价格」。
+- 模型卡片：`model_name`（等宽）、provider、徽章（不扣预算 / 原价 / 折后价；`deprecated` 附「已弃用」）、价格分项行「输入 / 输出 / 缓存读」并列展示原价（`$1.00 /M`）与折后 pt 价（`1.00 /M pt`；v1 不展示缓存写），上下文窗口、最大输出、模态 chips；不展示 `router_model_id` 与「协议」徽章；无当前生效价格时显示「暂无生效价格」。
 - 状态：路由骨架加载（`loading.tsx`）、空态（无匹配筛选 →「没有符合条件的模型」+ 清除筛选；目录为空 →「暂无可调用模型」）、错误内联卡（`ConsoleErrorCard` + `RetryButton`）、403 `ForbiddenCard`；仅中文、仅 light、390×844 无横向溢出。
 
 ### 5.8 登录 `/login` 与邀请接受 `/invite/[token]`

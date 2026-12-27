@@ -314,7 +314,6 @@ type ModelItem struct {
 	PTInputPrice      *int64         `json:"pt_input_price"`
 	PTOutputPrice     *int64         `json:"pt_output_price"`
 	PTCacheReadPrice  *int64         `json:"pt_cache_read_price"`
-	PTCacheWritePrice *int64         `json:"pt_cache_write_price"`
 	BillingUnit       string         `json:"billing_unit"`
 	Created           int64          `json:"created"`
 }
@@ -330,12 +329,11 @@ type ModelPriceExtreme struct {
 }
 
 type ModelPriceItem struct {
-	InputPrice      int64   `json:"input_price"`
-	OutputPrice     int64   `json:"output_price"`
-	CacheReadPrice  *int64  `json:"cache_read_price"`
-	CacheWritePrice *int64  `json:"cache_write_price"`
-	EffectiveFrom   string  `json:"effective_from"`
-	EffectiveTo     *string `json:"effective_to"`
+	InputPrice     int64   `json:"input_price"`
+	OutputPrice    int64   `json:"output_price"`
+	CacheReadPrice *int64  `json:"cache_read_price"`
+	EffectiveFrom  string  `json:"effective_from"`
+	EffectiveTo    *string `json:"effective_to"`
 }
 
 type ModelSummaryResp struct {

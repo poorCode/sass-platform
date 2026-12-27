@@ -74,12 +74,13 @@ func TestConsoleListModels_PTMultiplierDiscountSortAndBudget(t *testing.T) {
 	if alpha.PTMultiplierMicro != 1_500_000 {
 		t.Errorf("alpha multiplier = %d, want 1500000", alpha.PTMultiplierMicro)
 	}
-	if alpha.Price == nil || alpha.Price.CacheWritePrice == nil || *alpha.Price.CacheWritePrice != 1_250_000 {
-		t.Fatalf("alpha current price cache_write = %+v", alpha.Price)
+	if alpha.Price == nil || alpha.Price.CacheReadPrice == nil || *alpha.Price.CacheReadPrice != 250000 {
+		t.Fatalf("alpha current price cache_read = %+v", alpha.Price)
 	}
-	// Discounted pt unit prices: 1e6×1.5, 2e6×1.5, 250000×1.5, 1250000×1.5.
+	// Discounted pt unit prices: 1e6×1.5, 2e6×1.5, 250000×1.5 (v1 bills only
+	// input/output/cache_read; cache_write is not surfaced on the console).
 	wantPT := ptcalc.DiscountPrices(ptcalc.UnitPrices{
-		Input: 1000000, Output: 2000000, CacheRead: int64Ptr(250000), CacheWrite: int64Ptr(1250000),
+		Input: 1000000, Output: 2000000, CacheRead: int64Ptr(250000),
 	}, 1_500_000)
 	if alpha.PTPrices == nil || alpha.PTPrices.Input != wantPT.Input || alpha.PTPrices.Output != wantPT.Output {
 		t.Fatalf("alpha pt prices = %+v, want %+v", alpha.PTPrices, wantPT)
@@ -87,8 +88,8 @@ func TestConsoleListModels_PTMultiplierDiscountSortAndBudget(t *testing.T) {
 	if alpha.PTPrices.CacheRead == nil || *alpha.PTPrices.CacheRead != 375000 {
 		t.Errorf("alpha pt cache read = %v, want 375000", alpha.PTPrices.CacheRead)
 	}
-	if alpha.PTPrices.CacheWrite == nil || *alpha.PTPrices.CacheWrite != 1875000 {
-		t.Errorf("alpha pt cache write = %v, want 1875000", alpha.PTPrices.CacheWrite)
+	if alpha.PTPrices.CacheWrite != nil {
+		t.Errorf("alpha pt cache write = %v, want nil (cache write not surfaced)", *alpha.PTPrices.CacheWrite)
 	}
 
 	// beta: non-budget (multiplier 0) → pt prices are 0 (cache read null stays null).

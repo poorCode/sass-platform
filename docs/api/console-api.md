@@ -98,7 +98,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）+ `pt_multiplier_micro`（pt 倍率，`0` = 不扣预算模型）与折后 pt 单价 `pt_input_price` / `pt_output_price` / `pt_cache_read_price` / `pt_cache_write_price`（当前价格 × 倍率，half-up 整数微单位；源分项为 null 或当前无价格版本时为 null）；`q` 按模型名模糊搜索（大小写不敏感）；`sort=name|price`（默认 `name`；`price` 按当前输入价升序、同价按模型名、无价格版本排最后，游标含排序键）；`budget=all|non_budget|budget`（`non_budget` = 倍率为 0，`budget` = 倍率 > 0）；不暴露 `router_model_id` |
+| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）+ `pt_multiplier_micro`（pt 倍率，`0` = 不扣预算模型）与折后 pt 单价 `pt_input_price` / `pt_output_price` / `pt_cache_read_price`（当前价格 × 倍率，half-up 整数微单位；源分项为 null 或当前无价格版本时为 null；v1 只对输入/输出/缓存读计价，不暴露缓存写）；`q` 按模型名模糊搜索（大小写不敏感）；`sort=name|price`（默认 `name`；`price` 按当前输入价升序、同价按模型名、无价格版本排最后，游标含排序键）；`budget=all|non_budget|budget`（`non_budget` = 倍率为 0，`budget` = 倍率 > 0）；不暴露 `router_model_id` |
 | GET | `/models/summary` | 模型价格页 KPI：`available_count`（可调用模型数）、`non_budget_count`（倍率为 0 的可调用模型数）、`max_input_price` / `min_input_price`（`{model_name, input_price}`，仅统计有当前生效价格的可调用模型，同价取模型名字典序最小；无则 `null`）；RBAC 读取 |
 | GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
 
