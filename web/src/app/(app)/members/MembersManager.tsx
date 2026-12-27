@@ -17,7 +17,7 @@ import {
   TitledCard,
   showSuccessToast,
 } from "@/components/ui";
-import { RefreshIcon, TrashIcon } from "@/components/icons";
+import { RefreshIcon, TrashIcon, WalletIcon } from "@/components/icons";
 import {
   ConsoleErrorCard,
   OneTimeSecretModal,
@@ -34,6 +34,7 @@ import {
   canManageInvitations,
   canManageOrg,
   canManageOwner,
+  canManagePersonalQuota,
   canSeeLastLogin,
   consoleActionError,
   invitationStatusLabel,
@@ -43,6 +44,7 @@ import {
   validateInviteForm,
   validateOrgName,
 } from "@/lib/consoleModel";
+import { microToPtInput, parsePtInputToMicro, resolvePersonalQuota } from "@/lib/personalModel";
 import type { SessionResponse } from "@/lib/sessionModel";
 import type {
   InvitationCreatedResp,
@@ -113,11 +115,13 @@ export function MembersManager({
   const role = session.role;
   const canManage = canManageInvitations(role);
   const canSeeLogin = canSeeLastLogin(role);
+  const canManageQuota = canManagePersonalQuota(role);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [secret, setSecret] = useState<OneTimeSecret | null>(null);
   const [memberDialog, setMemberDialog] = useState<
     | { member: MemberItem; kind: "remove" }
     | { member: MemberItem; kind: "role"; role: string }
+    | { member: MemberItem; kind: "quota" }
     | null
   >(null);
   const [rowError, setRowError] = useState<{
@@ -225,12 +229,13 @@ export function MembersManager({
       ) : (
         <Table role="group" aria-label="成员列表 table">
           <Table.ScrollContainer role="group" aria-label="成员列表 table scroller">
-            <Table.Content aria-label="成员列表" className="min-w-[820px]">
+            <Table.Content aria-label="成员列表" className="min-w-[980px]">
               <Table.Header>
                 <Table.Column isRowHeader>成员</Table.Column>
                 <Table.Column>角色</Table.Column>
                 <Table.Column>状态</Table.Column>
                 <Table.Column>加入时间</Table.Column>
+                {canManageQuota ? <Table.Column>个人额度</Table.Column> : null}
                 {canSeeLogin ? <Table.Column>最后登录</Table.Column> : null}
                 <Table.Column className="text-end">操作</Table.Column>
               </Table.Header>
@@ -241,6 +246,7 @@ export function MembersManager({
                     member={member}
                     session={session}
                     canSeeLogin={canSeeLogin}
+                    canManageQuota={canManageQuota}
                     canManage={canManage}
                     canManageOwner={canManageOwner(role)}
                     pending={pendingRoleChange !== null}
@@ -253,6 +259,10 @@ export function MembersManager({
                       } else {
                         void changeMemberRole(m, nextRole);
                       }
+                    }}
+                    onSetQuota={(m) => {
+                      setRowError(null);
+                      setMemberDialog({ member: m, kind: "quota" });
                     }}
                     onRemove={(m) => {
                       setRowError(null);
@@ -330,6 +340,20 @@ export function MembersManager({
               body: { password },
             });
             showSuccessToast("成员已移除");
+            setMemberDialog(null);
+            router.refresh();
+          }}
+        />
+      ) : null}
+
+      {memberDialog?.kind === "quota" ? (
+        <SetPersonalQuotaDialog
+          key={`quota:${memberDialog.member.id}`}
+          member={memberDialog.member}
+          onOpenChange={(open) => {
+            if (!open) setMemberDialog(null);
+          }}
+          onSaved={() => {
             setMemberDialog(null);
             router.refresh();
           }}
@@ -547,21 +571,25 @@ function MemberRow({
   member,
   session,
   canSeeLogin,
+  canManageQuota,
   canManage,
   canManageOwner,
   pending,
   error,
   onRoleChange,
+  onSetQuota,
   onRemove,
 }: {
   member: MemberItem;
   session: SessionResponse;
   canSeeLogin: boolean;
+  canManageQuota: boolean;
   canManage: boolean;
   canManageOwner: boolean;
   pending: boolean;
   error: { message: string; requestId: string | null } | null;
   onRoleChange: (member: MemberItem, nextRole: string) => void;
+  onSetQuota: (member: MemberItem) => void;
   onRemove: (member: MemberItem) => void;
 }) {
   const isSelf = member.user_id === session.user.id;
@@ -628,6 +656,15 @@ function MemberRow({
         />
       </Table.Cell>
       <Table.Cell className="text-sm text-muted">{formatTime(member.joined_at)}</Table.Cell>
+      {canManageQuota ? (
+        <Table.Cell className="text-sm">
+          {member.personal_quota ? (
+            <MemberPersonalQuotaCell member={member} />
+          ) : (
+            <span className="text-muted">—</span>
+          )}
+        </Table.Cell>
+      ) : null}
       {canSeeLogin ? (
         <Table.Cell className="text-sm text-muted">
           {member.last_login_at ? formatTime(member.last_login_at) : "从未登录"}
@@ -635,15 +672,28 @@ function MemberRow({
       ) : null}
       <Table.Cell>
         <div className="flex justify-end">
-          {canManage && !isSelf ? (
+          {canManage && (canManageQuota || !isSelf) ? (
             <RowActionButtons
               actions={[
-                {
-                  label: "移除",
-                  icon: <TrashIcon />,
-                  tone: "danger",
-                  onPress: () => onRemove(member),
-                },
+                ...(canManageQuota
+                  ? [
+                      {
+                        label: "设置额度",
+                        icon: <WalletIcon />,
+                        onPress: () => onSetQuota(member),
+                      },
+                    ]
+                  : []),
+                ...(!isSelf
+                  ? [
+                      {
+                        label: "移除",
+                        icon: <TrashIcon />,
+                        tone: "danger" as const,
+                        onPress: () => onRemove(member),
+                      },
+                    ]
+                  : []),
               ]}
             />
           ) : (
@@ -1130,6 +1180,151 @@ function InviteDialog({
           </p>
         ) : null}
         {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+      </div>
+    </Modal>
+  );
+}
+
+
+// ---------------------------------------------------------------------------
+// Personal quota column cell + set-quota dialog (Owner/Admin only)
+// ---------------------------------------------------------------------------
+
+function MemberPersonalQuotaCell({ member }: { member: MemberItem }) {
+  const quota = member.personal_quota;
+  if (!quota) return <span className="text-muted">—</span>;
+  const d = resolvePersonalQuota(quota);
+  return (
+    <span
+      data-testid={`member-personal-quota-${member.user_id}`}
+      className="flex flex-col gap-0.5"
+    >
+      <span className="flex items-center gap-1.5">
+        <span
+          data-testid={`member-personal-quota-limit-${member.user_id}`}
+          className={d.exhausted ? "font-medium text-danger" : "font-medium text-foreground"}
+        >
+          {d.monthlyText}
+        </span>
+        <span
+          data-testid={`member-personal-quota-source-${member.user_id}`}
+          className="rounded bg-default px-1.5 py-0.5 text-[11px] leading-4 text-muted"
+        >
+          {d.sourceLabel}
+        </span>
+      </span>
+      <span
+        data-testid={`member-personal-quota-used-${member.user_id}`}
+        className="text-xs text-muted"
+      >
+        {`本月已用 ${d.usedText}`}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * 设置个人额度 dialog (console-ia §5.6, ADR-0023): input the monthly quota
+ * in pt (decimal up to 6 places, converted to micro-pt), 0 = 禁止调用; shows
+ * the current effective quota and source; submits PATCH
+ * /members/:id/personal-quota → success Toast + router.refresh(). Errors use
+ * useConsoleAction (message + copyable request_id).
+ */
+function SetPersonalQuotaDialog({
+  member,
+  onOpenChange,
+  onSaved,
+}: {
+  member: MemberItem;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => void;
+}) {
+  const { csrfToken } = useSession();
+  const current = member.personal_quota;
+  const [value, setValue] = useState(current ? microToPtInput(current.monthly_pt_micro) : "");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const action = useConsoleAction();
+  const currentDisplay = current ? resolvePersonalQuota(current) : null;
+
+  const submit = async () => {
+    const parsed = parsePtInputToMicro(value);
+    if ("error" in parsed && parsed.error) {
+      setFieldError(parsed.error);
+      return;
+    }
+    if (parsed.micro === undefined) return;
+    await action.run(async () => {
+      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}/personal-quota`, {
+        method: "PATCH",
+        csrfToken,
+        body: { monthly_pt_micro: parsed.micro },
+      });
+      showSuccessToast("个人额度已更新");
+      onSaved();
+    });
+  };
+
+  return (
+    <Modal
+      isOpen
+      onOpenChange={(open) => {
+        if (!action.pending) onOpenChange(open);
+      }}
+      title="设置个人额度"
+      description={`为 ${member.email} 设置月度个人额度（单位 pt，1 pt = 1 USD 的微单位）。`}
+      footer={
+        <>
+          <Button slot="close" variant="tertiary" isDisabled={action.pending}>
+            取消
+          </Button>
+          <Button isDisabled={action.pending} onPress={() => void submit()}>
+            {action.pending ? (
+              <>
+                <Spinner size="sm" label="保存中" />
+                保存中…
+              </>
+            ) : (
+              "保存额度"
+            )}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        {currentDisplay ? (
+          <dl className="flex flex-col gap-1 rounded-xl bg-default/60 p-3 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted">当前生效额度</dt>
+              <dd className="font-medium text-foreground" data-testid="set-quota-current">
+                {`${currentDisplay.monthlyText}（${currentDisplay.sourceLabel}）`}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <dt className="text-muted">本月已用</dt>
+              <dd className="text-foreground" data-testid="set-quota-used">
+                {currentDisplay.usedText}
+              </dd>
+            </div>
+          </dl>
+        ) : null}
+        <FormField
+          label="月额度（pt）"
+          name="monthly-pt"
+          placeholder="200.00"
+          value={value}
+          onValueChange={(next) => {
+            setValue(next);
+            setFieldError(null);
+            action.setError(null);
+          }}
+          error={fieldError}
+          description="设为 0 表示禁止调用；修改即时生效，降低额度不会中断进行中的请求。"
+          isRequired
+          isDisabled={action.pending}
+        />
+        {action.error ? (
+          <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+        ) : null}
       </div>
     </Modal>
   );

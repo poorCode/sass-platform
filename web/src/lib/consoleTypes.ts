@@ -41,6 +41,13 @@ export type APIKeySecretResp = {
   secret: string;
 };
 
+/** Effective personal quota view of a member (`GET /members`, Owner/Admin only). */
+export type PersonalQuotaItem = {
+  monthly_pt_micro: number;
+  used_pt_micro: number;
+  source: "set" | "default" | string;
+};
+
 export type MemberItem = {
   id: string;
   user_id: string;
@@ -49,6 +56,7 @@ export type MemberItem = {
   status: string;
   joined_at: string;
   last_login_at?: string | null;
+  personal_quota?: PersonalQuotaItem | null;
 };
 
 export type MemberListResp = {
@@ -231,4 +239,26 @@ export type PersonalAPIKeyResp = {
 export type PersonalAPIKeySecretResp = {
   key: PersonalAPIKeyItem;
   secret: string;
+};
+
+/** Current UTC Quota Period KPI (`GET /personal/quota`). */
+export type PersonalQuotaPeriodKPI = {
+  requests: number;
+  total_tokens: number;
+  pt_micro: number;
+  covered_models: number;
+};
+
+/** `GET /personal/quota` response (docs/api/console-api.md §2.10). */
+export type PersonalQuotaResp = {
+  monthly_pt_micro: number;
+  used_pt_micro: number;
+  remaining_pt_micro: number;
+  source: "set" | "default" | string;
+  default_monthly_pt_micro: number;
+  period_start: string;
+  period_end: string;
+  reset_at: string;
+  exhausted: boolean;
+  month: PersonalQuotaPeriodKPI;
 };
