@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { loadSeed, login, oneTimeSlot, selectCapsuleOption } from "./helpers";
+import { loadSeed, login, oneTimeSlot, selectCapsuleOption, waitForToastsGone } from "./helpers";
 
 /**
  * T-PQ-09 (quota request & approval part): `/personal` 提额申请 flow (submit →
@@ -17,18 +17,6 @@ async function assertNoPageOverflow(page: Page) {
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow, "horizontal overflow").toBeLessThanOrEqual(0);
-}
-
-/**
- * Waits until success toasts have auto-dismissed: they can overlap the mobile
- * dialog footers / row action buttons for their lifetime. HeroUI pauses a
- * toast's countdown while it is hovered or focused, so park the pointer and
- * blur first (the last click often lands where the bottom-end toast appears).
- */
-async function waitForToastsGone(page: Page) {
-  await page.mouse.move(1, 1);
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
-  await expect(page.locator("[data-slot='toast']")).toHaveCount(0, { timeout: 15_000 });
 }
 
 test.describe.serial("personal quota request flow", () => {

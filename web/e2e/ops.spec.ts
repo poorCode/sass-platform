@@ -1,6 +1,12 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { loadSeed, loginAsOpsAdmin, oneTimeSlot, selectCapsuleOption } from "./helpers";
+import {
+  loadSeed,
+  loginAsOpsAdmin,
+  oneTimeSlot,
+  selectCapsuleOption,
+  waitForToastsGone,
+} from "./helpers";
 
 /** The form's inline Alert (excludes Next.js's route announcer role="alert"). */
 function opsAlert(page: Page) {
@@ -142,6 +148,9 @@ test.describe.serial("ops models", () => {
   test("creates a model, edits it, walks the status machine and adds a price version", async ({
     page,
   }, testInfo) => {
+    // Long mobile flow: several dialogs whose footer buttons sit behind the
+    // bottom-end toast region (waited out between steps).
+    test.slow();
     const tag = runTag(testInfo);
     const modelName = `ops-e2e-${tag}`;
     await loginAsOpsAdmin(page);
@@ -210,6 +219,9 @@ test.describe.serial("ops models", () => {
     await expect(page.getByRole("button", { name: "停用", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "启用", exact: true }).click();
     await expectToast(page, "状态已更新为「可用」");
+    // On mobile the bottom-end toast overlaps the confirmation dialog footer;
+    // let it dismiss (it pauses while hovered) before opening the next dialog.
+    await waitForToastsGone(page);
 
     // active -> deprecated requires confirmation; dialog explains the 30-day rule.
     await page.getByRole("button", { name: "标记弃用" }).click();
@@ -219,6 +231,10 @@ test.describe.serial("ops models", () => {
     await deprecateDialog.getByRole("button", { name: "标记弃用" }).click();
     await expectToast(page, "状态已更新为「已弃用」");
     await expect(page.getByRole("button", { name: "恢复为可用" })).toBeVisible();
+
+    // Let the success toast dismiss first: on mobile its bottom-end region
+    // overlaps the confirmation dialog's footer buttons and intercepts clicks.
+    await waitForToastsGone(page);
 
     // deprecated -> retired is rejected before the 30-day notice (retire_too_early)
     // and surfaces the server message with a copyable request_id.

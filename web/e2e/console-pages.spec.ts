@@ -309,13 +309,16 @@ test.describe("console list pagination", () => {
     await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
 
     // Invitations (39 seeded) paginate with their own cursor (?icursor=) and
-    // do not disturb the member list: page 1 = 20, page 2 = 19.
+    // do not disturb the member list: page 1 = 20, page 2 = 19. The main
+    // Org is shared with tests that accept invitations concurrently, so the
+    // exact page-2 size is not pinned (it is smaller than page 1's 20).
     const invitePager = page.getByRole("navigation", { name: "邀请列表分页" });
     await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
     await invitePager.getByRole("button", { name: "第 2 页" }).click();
     await expect(page).toHaveURL(/icursor=/);
     await expect(page).not.toHaveURL(/mcursor=/);
-    await expect(page.getByRole("heading", { name: "邀请（19）" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^邀请（[1-9]\d*）$/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
     await page.getByRole("navigation", { name: "邀请列表分页" }).getByRole("button", { name: "第 1 页" }).click();
     await expect(page).not.toHaveURL(/icursor=/);
