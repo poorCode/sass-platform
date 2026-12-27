@@ -528,21 +528,22 @@ func (st *streamState) setMetering(status int, errCode *string, usage proxy.Usag
 	}
 	st.tokensUsed = usage.TotalTokens
 	*st.usageEv = &metering.UsageEvent{
-		RequestID:       st.reqID,
-		OrgID:           st.rec.OrgID,
-		ProjectID:       st.rec.ProjectID,
-		APIKeyID:        st.rec.APIKeyID,
-		UserID:          st.rec.UserID,
-		ModelID:         st.model.ID,
-		ModelName:       st.model.ModelName,
-		InputTokens:     int64(usage.PromptTokens),
-		OutputTokens:    int64(usage.CompletionTokens),
-		CacheReadTokens: 0,
-		TotalTokens:     int64(usage.TotalTokens),
-		Estimated:       estimated,
-		Status:          usageStatus,
-		UpstreamUsage:   upstreamUsage,
-		EventTime:       st.rec.RecordedAt,
+		RequestID:         st.reqID,
+		OrgID:             st.rec.OrgID,
+		ProjectID:         st.rec.ProjectID,
+		APIKeyID:          st.rec.APIKeyID,
+		UserID:            st.rec.UserID,
+		ModelID:           st.model.ID,
+		ModelName:         st.model.ModelName,
+		InputTokens:       int64(usage.PromptTokens),
+		OutputTokens:      int64(usage.CompletionTokens),
+		CacheReadTokens:   0,
+		TotalTokens:       int64(usage.TotalTokens),
+		Estimated:         estimated,
+		Status:            usageStatus,
+		UpstreamUsage:     upstreamUsage,
+		PTMultiplierMicro: multiplierSnapshot(st.model),
+		EventTime:         st.rec.RecordedAt,
 	}
 }
 

@@ -3,6 +3,8 @@ package metering_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -367,4 +369,106 @@ func TestPGWriter_LedgerSameTransactionRollsBackEvent(t *testing.T) {
 	assertCount(t, db, `SELECT count(*) FROM usage_aggregates`, 0)
 	assertCount(t, db, `SELECT count(*) FROM usage_event_keys WHERE request_id = 'req_tx_rollback'`, 0)
 	assertCount(t, db, `SELECT count(*) FROM call_record_keys WHERE request_id = 'req_tx_rollback'`, 0)
+}
+
+// T-PQ-04 (M2): usage_costs.multiplier_micro comes from the request-start
+// snapshot carried on the metering event (PTMultiplierMicro), not from the
+// model's multiplier at consumer write time. A delayed/replayed event whose
+// model multiplier changed in between keeps the old multiplier and pt; events
+// produced without the field (older gateways, synthetic tests) fall back to
+// the current models.pt_multiplier_micro.
+func TestPGWriter_LedgerUsesEventMultiplierSnapshot(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	ensureMeteringTables(t, db, at)
+	seedLedgerModel(t, db, "mdl_snap", "gpt-snap", 2_000_000)
+	seedLedgerPrice(t, db, "mpr_snap", "mdl_snap", 1_000_000, 0, nil,
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), nil)
+	w := metering.NewPGWriter()
+
+	// Event captured while the model multiplier was 0.5 (500000), persisted
+	// after ops changed the model to 2.0 (2000000).
+	ev := ledgerEvent(at, "req_snap_old_mult", "mdl_snap", "usr_a", 1_000_000, 0, 0)
+	ev.UsageEvent.PTMultiplierMicro = int64Ptr(500_000)
+	if _, err := w.Write(context.Background(), db, ev); err != nil {
+		t.Fatal(err)
+	}
+	got := readLedgerRow(t, db, "req_snap_old_mult")
+	if got.multiplier != 500_000 || got.ptMicro != 500_000 || got.listCostMicro != 1_000_000 {
+		t.Fatalf("snapshot ledger = %+v, want list 1000000 mult 500000 pt 500000", got)
+	}
+
+	// Explicit 0 snapshot (不扣预算模型 at request start) stays 0 even after the
+	// model becomes budgeted.
+	evZero := ledgerEvent(at, "req_snap_zero_mult", "mdl_snap", "usr_a", 1_000_000, 0, 0)
+	evZero.UsageEvent.PTMultiplierMicro = int64Ptr(0)
+	if _, err := w.Write(context.Background(), db, evZero); err != nil {
+		t.Fatal(err)
+	}
+	if gotZero := readLedgerRow(t, db, "req_snap_zero_mult"); gotZero.multiplier != 0 || gotZero.ptMicro != 0 {
+		t.Fatalf("zero-snapshot ledger = %+v, want mult 0 pt 0", gotZero)
+	}
+
+	// Event without the field (older gateway / synthetic): fall back to the
+	// current DB multiplier (2.0 -> pt 2,000,000).
+	if _, err := w.Write(context.Background(), db, ledgerEvent(at, "req_snap_fallback", "mdl_snap", "usr_a", 1_000_000, 0, 0)); err != nil {
+		t.Fatal(err)
+	}
+	fb := readLedgerRow(t, db, "req_snap_fallback")
+	if fb.multiplier != 2_000_000 || fb.ptMicro != 2_000_000 || fb.listCostMicro != 1_000_000 {
+		t.Fatalf("fallback ledger = %+v, want list 1000000 mult 2000000 pt 2000000", fb)
+	}
+
+	// Missing model row with an explicit snapshot: multiplier comes from the
+	// event (still no price version -> list/pt 0); the fallback path keeps
+	// multiplier 0 for a missing model row.
+	evNoModel := ledgerEvent(at, "req_snap_nomodel", "mdl_missing_snap", "usr_a", 1_000_000, 0, 0)
+	evNoModel.UsageEvent.PTMultiplierMicro = int64Ptr(750_000)
+	if _, err := w.Write(context.Background(), db, evNoModel); err != nil {
+		t.Fatal(err)
+	}
+	nm := readLedgerRow(t, db, "req_snap_nomodel")
+	if nm.multiplier != 750_000 || nm.listCostMicro != 0 || nm.ptMicro != 0 || nm.priceVersionID.Valid {
+		t.Fatalf("missing-model snapshot ledger = %+v, want mult 750000 list 0 pt 0 null version", nm)
+	}
+}
+
+// T-PQ-04 (M2): the optional PTMultiplierMicro field survives the JSON round
+// trip through the metering event encoding used by the Redis Stream, both when
+// set (including explicit 0) and when absent.
+func TestUsageEventMultiplierJSONRoundTrip(t *testing.T) {
+	ev := metering.Event{
+		CallRecord: metering.CallRecord{RequestID: "req_json_snap"},
+		UsageEvent: &metering.UsageEvent{RequestID: "req_json_snap", PTMultiplierMicro: int64Ptr(0)},
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"pt_multiplier_micro":0`) {
+		t.Fatalf("explicit zero multiplier omitted from JSON: %s", raw)
+	}
+	var decoded metering.Event
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.UsageEvent.PTMultiplierMicro == nil || *decoded.UsageEvent.PTMultiplierMicro != 0 {
+		t.Fatalf("decoded multiplier = %v, want explicit 0", decoded.UsageEvent.PTMultiplierMicro)
+	}
+	// Absent field decodes to nil; omitempty keeps it out of the wire form.
+	ev.UsageEvent.PTMultiplierMicro = nil
+	raw, err = json.Marshal(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "pt_multiplier_micro") {
+		t.Fatalf("nil multiplier should be omitted: %s", raw)
+	}
+	decoded = metering.Event{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.UsageEvent.PTMultiplierMicro != nil {
+		t.Fatalf("absent multiplier decoded to %d, want nil", *decoded.UsageEvent.PTMultiplierMicro)
+	}
 }

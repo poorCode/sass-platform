@@ -352,8 +352,11 @@ func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Tim
 //     half-open interval [effective_from, effective_to);
 //   - list_cost_micro is computed with the shared ptcalc rounding rule
 //     (per-component half-up, integer micro-units);
-//   - multiplier_micro is the model's current pt_multiplier_micro at write
-//     time (models row missing -> 0);
+//   - multiplier_micro is the request-start snapshot carried on the event
+//     (UsageEvent.PTMultiplierMicro), so delayed/spooled/replayed events keep
+//     the multiplier the gateway reserved with; for events without it (older
+//     gateways, synthetic tests) it falls back to the model's current
+//     pt_multiplier_micro at write time (models row missing -> 0);
 //   - pt_micro = Discount(list_cost_micro, multiplier_micro) (0 for a
 //     non-budget model, 0 when no price version matches);
 //   - price_version_id is NULL when no price version covers the event time.
@@ -377,16 +380,25 @@ func insertUsageCost(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Time
 	}
 	userID := eventUserID(ev)
 
-	var multiplier int64
+	var dbMultiplier int64
 	var hasModel bool
-	err := tx.QueryRowContext(ctx, `SELECT pt_multiplier_micro FROM models WHERE id = $1`, ue.ModelID).Scan(&multiplier)
+	err := tx.QueryRowContext(ctx, `SELECT pt_multiplier_micro FROM models WHERE id = $1`, ue.ModelID).Scan(&dbMultiplier)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		multiplier = 0
+		dbMultiplier = 0
 	case err != nil:
 		return fmt.Errorf("metering: read model multiplier: %w", err)
 	default:
 		hasModel = true
+	}
+	// Request-start multiplier snapshot wins; fall back to the current model
+	// multiplier only when the event carries none (docs/data/metering-model.md §6).
+	multiplier := dbMultiplier
+	if ue.PTMultiplierMicro != nil {
+		multiplier = *ue.PTMultiplierMicro
+		if multiplier < 0 {
+			multiplier = 0
+		}
 	}
 
 	var priceVersionID sql.NullString

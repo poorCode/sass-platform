@@ -295,21 +295,22 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		Estimated:    fwd.Estimated,
 	}
 	usageEv = &metering.UsageEvent{
-		RequestID:       reqID,
-		OrgID:           p.OrgID,
-		ProjectID:       p.ProjectID,
-		APIKeyID:        p.KeyID,
-		UserID:          rec.UserID,
-		ModelID:         model.ID,
-		ModelName:       model.ModelName,
-		InputTokens:     int64(fwd.Usage.PromptTokens),
-		OutputTokens:    int64(fwd.Usage.CompletionTokens),
-		CacheReadTokens: 0,
-		TotalTokens:     int64(fwd.Usage.TotalTokens),
-		Estimated:       fwd.Estimated,
-		Status:          metering.StatusSuccess,
-		UpstreamUsage:   fwd.UpstreamUsage,
-		EventTime:       rec.RecordedAt,
+		RequestID:         reqID,
+		OrgID:             p.OrgID,
+		ProjectID:         p.ProjectID,
+		APIKeyID:          p.KeyID,
+		UserID:            rec.UserID,
+		ModelID:           model.ID,
+		ModelName:         model.ModelName,
+		InputTokens:       int64(fwd.Usage.PromptTokens),
+		OutputTokens:      int64(fwd.Usage.CompletionTokens),
+		CacheReadTokens:   0,
+		TotalTokens:       int64(fwd.Usage.TotalTokens),
+		Estimated:         fwd.Estimated,
+		Status:            metering.StatusSuccess,
+		UpstreamUsage:     fwd.UpstreamUsage,
+		PTMultiplierMicro: multiplierSnapshot(model),
+		EventTime:         rec.RecordedAt,
 	}
 
 	ct := fwd.Header.Get("Content-Type")
@@ -390,6 +391,15 @@ func (s *service) estimateRequest(kind proxy.RequestKind, modelName string, mode
 	}
 	reservePT = ptcalc.ReservePT(prices, int64(inputTokens), int64(maxCompletion), int64(modelMaxOut), model.PTMultiplierMicro)
 	return reserveTokens, reservePT
+}
+
+// multiplierSnapshot returns the request-start catalog snapshot's pt
+// multiplier for the usage event, so the usage_costs ledger records the same
+// multiplier the gateway reserved/released with (ADR-0023, ADR-0024) even when
+// a delayed event is persisted after an ops multiplier change.
+func multiplierSnapshot(model catalog.Model) *int64 {
+	m := model.PTMultiplierMicro
+	return &m
 }
 
 // actualPTMicro computes the actual pt cost of one metered call with the
