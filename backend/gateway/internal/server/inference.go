@@ -88,6 +88,11 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 	}
 
 	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
+	if p.Personal {
+		// Personal API Key calls belong to the owning user (T-PQ-04); Project
+		// API Key calls leave UserID empty (stored as NULL).
+		rec.UserID = p.UserID
+	}
 
 	// From here on every outcome emits a CallRecord (metered=false on
 	// preflight rejection).
@@ -272,6 +277,7 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		OrgID:           p.OrgID,
 		ProjectID:       p.ProjectID,
 		APIKeyID:        p.KeyID,
+		UserID:          rec.UserID,
 		ModelID:         model.ID,
 		ModelName:       model.ModelName,
 		InputTokens:     int64(fwd.Usage.PromptTokens),

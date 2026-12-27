@@ -110,7 +110,7 @@
 | `users.email` 等用户元数据 | 用户软删 30 天后硬删（ADR-0002） | 清理任务 |
 | `audit_events` / `ops_audit_events` | 24 个月 | 月度分区 `DROP`（§3.1） |
 | `call_records` | 90 天 | 月度分区 `DROP`（#5 §7） |
-| `usage_events` / `usage_aggregates` | 24 个月 | 月度分区 `DROP`（#5 §7） |
+| `usage_events` / `usage_aggregates` / `usage_costs` | 24 个月 | 月度分区 `DROP`（#5 §7） |
 | 应用日志 / OTel trace | 30 天 / 14 天 | 采集与 Tempo 保留策略（#18 §4） |
 
 - 清理任务与 #5 §7 的清理作业同一实现（`usage` 部署单元定时任务）；记录清理结果到运维日志。

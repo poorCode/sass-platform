@@ -103,6 +103,74 @@ func TestDefaultMultiplierMicro(t *testing.T) {
 	}
 }
 
+// T-PQ-10 (pt cost of a usage event): list cost sums per-component half-up
+// micro-units (input/output/cache-read; nil cache read price contributes 0),
+// then pt = round_half_up(list_cost × multiplier / 1e6). Multiplier 0
+// (non-budget) yields 0 pt while the list cost is still recorded.
+func TestEventPT_ListCostAndMultiplier(t *testing.T) {
+	t.Parallel()
+	p := ptcalc.UsagePrices{Input: 1_000_000, Output: 2_000_000, CacheRead: int64Ptr(500_000)}
+	cases := []struct {
+		name       string
+		prices     ptcalc.UsagePrices
+		input      int64
+		output     int64
+		cacheRead  int64
+		multiplier int64
+		wantList   int64
+		wantPT     int64
+	}{
+		// 2 tokens in at $1/1M = 2 micro + 1 token out at $2/1M = 2 micro + 0 cache.
+		{"default multiplier identity", p, 2, 1, 0, 1_000_000, 4, 4},
+		{"half multiplier", p, 2, 1, 0, 500_000, 4, 2},
+		{"one and a half multiplier", p, 1_000_000, 0, 0, 1_500_000, 1_000_000, 1_500_000},
+		{"non-budget multiplier zero keeps list cost", p, 2, 1, 0, 0, 4, 0},
+		// Each component rounds half-up independently before summing:
+		// input 1 token @ 500_001 = 0.500001 -> 1; output 1 token @ 500_001 -> 1;
+		// total 2, not round(1.000002) = 1.
+		{"per-component rounding", ptcalc.UsagePrices{Input: 500_001, Output: 500_001}, 1, 1, 0, 1_000_000, 2, 2},
+		// cache_read nil price contributes 0 even with cache tokens.
+		{"nil cache read price", ptcalc.UsagePrices{Input: 1_000_000}, 10, 0, 5_000, 1_000_000, 10, 10},
+		// cache read priced: 1_000 cache tokens @ $0.50/1M = 500 micro.
+		{"cache read priced", p, 0, 0, 1_000, 1_000_000, 500, 500},
+		// negative inputs treated as zero.
+		{"negative tokens and prices", ptcalc.UsagePrices{Input: -1_000_000}, -5, 0, 0, 1_000_000, 0, 0},
+		{"negative multiplier treated as zero", p, 2, 1, 0, -1, 4, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			list, pt := ptcalc.EventPT(tc.prices, tc.input, tc.output, tc.cacheRead, tc.multiplier)
+			if list != tc.wantList || pt != tc.wantPT {
+				t.Fatalf("EventPT = (list %d, pt %d), want (%d, %d)", list, pt, tc.wantList, tc.wantPT)
+			}
+		})
+	}
+}
+
+// T-PQ-10: overflow-safe list cost and pt (saturating at math.MaxInt64).
+func TestEventPT_OverflowSafe(t *testing.T) {
+	t.Parallel()
+	// Huge token count and price: component saturates instead of wrapping.
+	prices := ptcalc.UsagePrices{Input: math.MaxInt64, Output: math.MaxInt64}
+	list, pt := ptcalc.EventPT(prices, math.MaxInt64, math.MaxInt64, 0, ptcalc.DefaultMultiplierMicro)
+	if list != math.MaxInt64 || pt != math.MaxInt64 {
+		t.Fatalf("overflow EventPT = (%d, %d), want (%d, %d)", list, pt, int64(math.MaxInt64), int64(math.MaxInt64))
+	}
+	// Two components each saturating: the sum saturates, not wraps.
+	prices2 := ptcalc.UsagePrices{Input: 10_000_000, Output: 10_000_000}
+	list, pt = ptcalc.EventPT(prices2, 1_000_000_000_000, 1_000_000_000_000, 0, 1_000_000)
+	if list <= 0 || pt <= 0 {
+		t.Fatalf("large cost wrapped: list=%d pt=%d", list, pt)
+	}
+	// Just below saturation stays exact.
+	exact := ptcalc.UsagePrices{Input: 1_000_000, Output: 2_000_000, CacheRead: int64Ptr(500_000)}
+	list, pt = ptcalc.EventPT(exact, 3_000_000, 1_000_000, 2_000_000, 1_500_000)
+	// list = 3 + 2 + 1 = 6 USD; pt = 9 USD.
+	if list != 6_000_000 || pt != 9_000_000 {
+		t.Fatalf("exact EventPT = (%d, %d), want (6000000, 9000000)", list, pt)
+	}
+}
+
 // T-PQ-10: overflow-safe integer arithmetic (no wraparound to a negative
 // value); results saturate at math.MaxInt64.
 func TestDiscount_OverflowSafe(t *testing.T) {

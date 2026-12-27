@@ -2,9 +2,10 @@
 // cleanup (docs/data/metering-model.md §7, docs/operations/audit-and-privacy.md
 // §5, T-MT-07, T-AUD-12, T-AUD-13):
 //
-//   - metering partitions: call_records 90 days, usage_events and
-//     usage_aggregates 24 months (whole-month partition DROP from the bucket
-//     end via internal/partition; the dedup registries are pruned alongside;
+//   - metering partitions: call_records 90 days, usage_events,
+//     usage_aggregates and usage_costs 24 months (whole-month partition DROP
+//     from the bucket end via internal/partition; the dedup registries are
+//     pruned alongside;
 //     a permission-denied DROP is reported in Report.PartitionDropSkipped and
 //     does not abort the row cleanups — the migration role's `migrate
 //     partition` owns the DROP);
@@ -84,9 +85,10 @@ func Cleanup(ctx context.Context, db *sql.DB, now time.Time) (Report, error) {
 	rep := Report{Now: now}
 
 	// 1. Metering partition DROPs (call_records 90d; usage_events /
-	// usage_aggregates 24 months from bucket end). Audit tables excluded.
+	// usage_aggregates / usage_costs 24 months from bucket end). Audit tables
+	// excluded.
 	dropped, err := partition.DropExpiredTables(ctx, db, now,
-		"usage_events", "call_records", "usage_aggregates")
+		"usage_events", "call_records", "usage_aggregates", "usage_costs")
 	if err != nil {
 		if !partition.IsPermissionDenied(err) {
 			return rep, fmt.Errorf("retention: drop expired metering partitions: %w", err)
@@ -157,7 +159,7 @@ func deleteCount(ctx context.Context, db *sql.DB, query string, args ...any) (in
 }
 
 // EnsureUpcomingMeteringPartitions provisions the current and next month
-// partitions for the three metering tables (not audit tables). The usage
+// partitions for the four metering tables (not audit tables). The usage
 // scheduled job runs this before its daily work so a month rollover never
 // hits a missing partition. A permission-denied CREATE (the application role
 // has no DDL privileges) is skipped rather than returned as an error: the
@@ -170,7 +172,7 @@ func EnsureUpcomingMeteringPartitions(ctx context.Context, db *sql.DB, now time.
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	next := month.AddDate(0, 1, 0)
 	var created []string
-	for _, table := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		for _, m := range []time.Time{month, next} {
 			ok, err := partition.EnsureMonth(ctx, db, table, m)
 			if err != nil {

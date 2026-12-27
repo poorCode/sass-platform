@@ -43,12 +43,16 @@ const (
 )
 
 // UsageEvent is the immutable metered usage record (usage_events table,
-// docs/data/metering-model.md §4.1).
+// docs/data/metering-model.md §4.1). UserID is set only for Personal API Key
+// calls (the owning user); Project API Key calls leave it empty (NULL).
+// EventTime selects the ModelPrice version and the models.pt_multiplier_micro
+// snapshot written to the usage_costs pt ledger.
 type UsageEvent struct {
 	RequestID       string          `json:"request_id"`
 	OrgID           string          `json:"org_id"`
 	ProjectID       string          `json:"project_id"`
 	APIKeyID        string          `json:"api_key_id"`
+	UserID          string          `json:"user_id,omitempty"`
 	ModelID         string          `json:"model_id"`
 	ModelName       string          `json:"model_name"`
 	InputTokens     int64           `json:"input_tokens"`
@@ -72,12 +76,14 @@ type TokenSnapshot struct {
 }
 
 // CallRecord is the per-request call detail record (call_records table,
-// docs/data/metering-model.md §4.2).
+// docs/data/metering-model.md §4.2). UserID is set only for Personal API Key
+// calls (the owning user); Project API Key calls leave it empty (NULL).
 type CallRecord struct {
 	RequestID         string          `json:"request_id"`
 	OrgID             string          `json:"org_id"`
 	ProjectID         string          `json:"project_id"`
 	APIKeyID          string          `json:"api_key_id"`
+	UserID            string          `json:"user_id,omitempty"`
 	ClientRequestID   *string         `json:"client_request_id,omitempty"`
 	UpstreamRequestID *string         `json:"upstream_request_id,omitempty"`
 	Endpoint          string          `json:"endpoint"`

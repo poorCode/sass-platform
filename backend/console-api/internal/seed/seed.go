@@ -1144,7 +1144,7 @@ func seedRecentUsageAggregates(ctx context.Context, tx *sql.Tx, res *Result, now
 		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
 			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, input_tokens, output_tokens, cache_read_tokens, total_tokens, interrupted_requests, estimated_events)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 0, 0)
-			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id) DO NOTHING`,
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
 			a.granularity, a.bucket, res.OrgID, a.projectID, res.APIKey.ID, a.modelID,
 			a.requests, a.input, a.output, a.cache, a.total); err != nil {
 			return fmt.Errorf("seed: insert recent aggregate (%s %s %s): %w", a.granularity, a.modelName, a.projectID, err)
@@ -1246,7 +1246,7 @@ func seedCallAndUsage(ctx context.Context, tx *sql.Tx, res *Result, base time.Ti
 		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
 			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, input_tokens, output_tokens, cache_read_tokens, total_tokens, interrupted_requests, estimated_events)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 0, $10, 0, 0)
-			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id) DO NOTHING`,
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
 			a.granularity, a.bucket, res.OrgID, res.Project.ID, res.APIKey.ID, a.modelID,
 			a.requests, a.input, a.output, a.total); err != nil {
 			return fmt.Errorf("seed: insert usage aggregate: %w", err)

@@ -9,8 +9,9 @@
 // The price version is matched by the event time against the half-open
 // interval [effective_from, effective_to). All amounts are integer micro-units
 // (1 USD = 1,000,000 micro); no floating point is used and half-up rounding
-// applies per component before summing. UsageEvent carries no money column —
-// this helper is used at query/reconciliation time.
+// applies per component before summing (the shared ptcalc.ListCostMicro rule,
+// also used by the usage_costs pt ledger snapshot; T-PQ-10). UsageEvent
+// carries no money column — this helper is used at query/reconciliation time.
 package cost
 
 import (
@@ -19,6 +20,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
 )
 
 // Price is one ModelPrice version (model_prices table).
@@ -44,18 +47,20 @@ type Event struct {
 // Prices may be unsorted; the version whose half-open interval contains
 // ev.EventTime is selected. ok is false when no price version covers the
 // event time (or prices is empty), which callers report as an unpriced event.
+//
+// The per-component half-up rounding is the shared ptcalc.ListCostMicro rule,
+// so the query-time cost and the usage_costs pt ledger snapshot always agree
+// (T-PQ-10).
 func Compute(prices []Price, ev Event) (micro int64, ok bool) {
 	p, ok := Match(prices, ev.EventTime)
 	if !ok {
 		return 0, false
 	}
-	var total int64
-	total += component(ev.InputTokens, p.InputPrice)
-	total += component(ev.OutputTokens, p.OutputPrice)
-	if p.CacheReadPrice != nil {
-		total += component(ev.CacheReadTokens, *p.CacheReadPrice)
-	}
-	return total, true
+	return ptcalc.ListCostMicro(ptcalc.UsagePrices{
+		Input:     p.InputPrice,
+		Output:    p.OutputPrice,
+		CacheRead: p.CacheReadPrice,
+	}, ev.InputTokens, ev.OutputTokens, ev.CacheReadTokens), true
 }
 
 // Match returns the price version whose half-open interval
@@ -81,24 +86,6 @@ func Match(prices []Price, at time.Time) (Price, bool) {
 		found, ok = p, true
 	}
 	return found, ok
-}
-
-// component computes tokens/1e6 × price (price is micro-units per 1M tokens),
-// rounded half up, in integer arithmetic without overflow for realistic
-// token counts: split tokens into whole millions and remainder.
-func component(tokens, price int64) int64 {
-	if tokens <= 0 || price <= 0 {
-		return 0
-	}
-	millions := tokens / 1_000_000
-	rem := tokens % 1_000_000
-	total := millions * price
-	// rem * price / 1_000_000 with half-up rounding. rem < 1e6, so guard the
-	// multiplication against overflow for huge prices by dividing first when
-	// needed (prices are micro-units per 1M tokens; 1e18/1e6 leaves headroom).
-	prod := rem * price
-	total += (prod + 500_000) / 1_000_000
-	return total
 }
 
 // ComputeForEvent loads the price versions of modelID from PG and computes

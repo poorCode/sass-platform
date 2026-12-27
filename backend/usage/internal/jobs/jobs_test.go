@@ -45,7 +45,7 @@ func TestRunDaily_RunsAllScheduledTasks(t *testing.T) {
 	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(ctx, db, tb, now); err != nil {
 			t.Fatal(err)
 		}
@@ -241,7 +241,7 @@ func TestRunDaily_RetentionFailureDoesNotStopLaterSteps(t *testing.T) {
 	rds := dbtest.Redis(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(ctx, db, tb, now); err != nil {
 			t.Fatal(err)
 		}
