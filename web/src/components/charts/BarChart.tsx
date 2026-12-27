@@ -10,7 +10,10 @@ import {
   YAxis,
   type TooltipContentProps,
 } from "recharts";
-import { buildSingleSeriesTooltip } from "@/components/charts/ChartTooltip";
+import {
+  buildSingleSeriesTooltip,
+  type ChartTooltipFooter,
+} from "@/components/charts/ChartTooltip";
 import {
   CHART_BAR_CURSOR_FILL,
   CHART_GRID_STROKE,
@@ -51,6 +54,8 @@ export type VerticalBarChartProps = {
   yTickFormatter?: (value: number) => string;
   /** Optional formatter for hovered/focused values (e.g. pt or tokens). */
   valueFormatter?: (value: number | string) => string;
+  /** Optional tooltip footer row (e.g. the range total `区间合计`). */
+  tooltipFooter?: ChartTooltipFooter;
 };
 
 /**
@@ -74,6 +79,7 @@ export function VerticalBarChart({
   ariaLabel,
   yTickFormatter,
   valueFormatter,
+  tooltipFooter,
 }: VerticalBarChartProps) {
   const domainMin = yTicks.length ? yTicks[0] : 0;
   const domainMax = yTicks.length ? yTicks[yTicks.length - 1] : "auto";
@@ -81,7 +87,14 @@ export function VerticalBarChart({
     yTickFormatter ? yTickFormatter(value) : String(value);
 
   const tooltipContent = (props: TooltipContentProps) =>
-    buildSingleSeriesTooltip(props, { categoryKey, valueKey, name, color, valueFormatter });
+    buildSingleSeriesTooltip(props, {
+      categoryKey,
+      valueKey,
+      name,
+      color,
+      valueFormatter,
+      footer: tooltipFooter,
+    });
 
   return (
     <div

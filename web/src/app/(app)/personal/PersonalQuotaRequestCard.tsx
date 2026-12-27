@@ -27,6 +27,10 @@ import {
   QUOTA_REQUEST_REASON_MAX,
   validateQuotaRequestForm,
 } from "@/lib/quotaRequestModel";
+import {
+  personalQuotaRequestPageHref,
+  type PersonalPageQuery,
+} from "@/lib/personalUsageModel";
 import type { QuotaRequestItem } from "@/lib/consoleTypes";
 
 /**
@@ -40,10 +44,14 @@ export function PersonalQuotaRequestCard({
   requests,
   nextCursor,
   hasPrev,
+  pageQuery,
 }: {
   requests: QuotaRequestItem[];
   nextCursor: string | null;
   hasPrev: boolean;
+  /** The page's current range/granularity/model query state, preserved by
+   * the history pagination links. */
+  pageQuery: PersonalPageQuery;
 }) {
   const router = useRouter();
   const { csrfToken } = useSession();
@@ -188,8 +196,12 @@ export function PersonalQuotaRequestCard({
               <CursorPagination
                 hasPrev={hasPrev}
                 hasNext={nextCursor !== null}
-                prevHref={hasPrev ? "/personal" : undefined}
-                nextHref={nextCursor !== null ? `/personal?rcursor=${encodeURIComponent(nextCursor)}` : undefined}
+                prevHref={hasPrev ? personalQuotaRequestPageHref(pageQuery, "") : undefined}
+                nextHref={
+                  nextCursor !== null
+                    ? personalQuotaRequestPageHref(pageQuery, nextCursor)
+                    : undefined
+                }
                 ariaLabel="提额申请记录分页"
               />
             </div>

@@ -12,6 +12,7 @@ import {
 } from "recharts";
 import {
   buildSeriesTooltip,
+  type ChartTooltipFooter,
   type ChartTooltipSeries,
 } from "@/components/charts/ChartTooltip";
 import {
@@ -61,6 +62,8 @@ export type MultiLineChartProps = {
   ariaLabel?: string;
   /** Optional formatter for hovered values (e.g. pt or tokens). */
   valueFormatter?: (value: number | string) => string;
+  /** Optional tooltip footer row (e.g. the range total `区间合计`). */
+  tooltipFooter?: ChartTooltipFooter;
 };
 
 /**
@@ -86,12 +89,13 @@ export function MultiLineChart({
   height = CHART_HEIGHT,
   ariaLabel,
   valueFormatter,
+  tooltipFooter,
 }: MultiLineChartProps) {
   const formatTick = (value: number) =>
     yTickFormatter ? yTickFormatter(value) : String(value);
 
   const tooltipContent = (props: TooltipContentProps) =>
-    buildSeriesTooltip(props, series, valueFormatter);
+    buildSeriesTooltip(props, series, valueFormatter, tooltipFooter);
 
   return (
     <div

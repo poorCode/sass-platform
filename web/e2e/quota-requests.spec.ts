@@ -241,6 +241,16 @@ test.describe.serial("members quota request review", () => {
     await expect(page.getByTestId("quota-requests-heading")).toHaveText("提额申请（2）");
     await expect(requestsTable).toContainText(org.member.email);
     await expect(requestsTable).toContainText(org.owner.email);
+    // A non-default status filter counts as active: 清除筛选 resets it to the
+    // default pending filter and disappears.
+    const clearRequestFilters = page
+      .getByRole("search", { name: "筛选提额申请" })
+      .getByRole("button", { name: "清除筛选" });
+    await expect(clearRequestFilters).toBeVisible();
+    await clearRequestFilters.click();
+    await expect(page).not.toHaveURL(/rq_status=/);
+    await expect(clearRequestFilters).toHaveCount(0);
+    await expect(page.getByTestId("quota-requests-heading")).toHaveText("提额申请（1）");
 
     // Step 4: as the Viewer again, submit a second request (will be rejected).
     await page.context().clearCookies();

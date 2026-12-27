@@ -128,6 +128,7 @@ export default async function PersonalPage({
           customFrom={parsedRange.range === "custom" ? (parsedRange.from ?? "") : ""}
           customTo={parsedRange.range === "custom" ? (parsedRange.to ?? "") : ""}
           granularity={granularity}
+          granularityExplicit={param(params, "granularity") !== ""}
           modelFilter={modelFilter}
           from={bounds.from}
           to={bounds.to}
@@ -136,6 +137,13 @@ export default async function PersonalPage({
           requests={requestsRes.data.items}
           nextCursor={requestsRes.data.next_cursor}
           hasPrev={requestsCursor !== ""}
+          pageQuery={{
+            range: parsedRange.range,
+            granularity,
+            from: parsedRange.range === "custom" ? (parsedRange.from ?? "") : "",
+            to: parsedRange.range === "custom" ? (parsedRange.to ?? "") : "",
+            model: modelFilter,
+          }}
         />
         <PersonalQuotaRulesCard quota={quotaRes.data} />
         <PersonalKeyCard

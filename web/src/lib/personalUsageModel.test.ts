@@ -7,6 +7,7 @@ import {
   buildPersonalMonthKpis,
   buildPersonalModelRows,
   buildPersonalPageHref,
+  personalQuotaRequestPageHref,
   buildPersonalUsageApiPath,
   buildPersonalUsageApiQuery,
   defaultPersonalGranularity,
@@ -227,6 +228,36 @@ describe("personal usage query builders (T-PQ-10)", () => {
     ).toBe(
       "/personal?range=custom&from=2026-12-01T00%3A00%3A00Z&to=2026-12-10T00%3A00%3A00Z&model=mdl_x",
     );
+  });
+
+  it("builds quota-request history pagination hrefs preserving the range/model query", () => {
+    expect(personalQuotaRequestPageHref({ range: "today" }, "rc_1")).toBe(
+      "/personal?rcursor=rc_1",
+    );
+    expect(
+      personalQuotaRequestPageHref(
+        { range: "7d", granularity: "day", model: "mdl_x" },
+        "rc 2/x",
+      ),
+    ).toBe("/personal?range=7d&model=mdl_x&rcursor=rc+2%2Fx");
+    expect(
+      personalQuotaRequestPageHref(
+        {
+          range: "custom",
+          from: "2026-12-01T00:00:00Z",
+          to: "2026-12-10T00:00:00Z",
+          granularity: "hour",
+        },
+        "rc_custom",
+      ),
+    ).toBe(
+      "/personal?range=custom&from=2026-12-01T00%3A00%3A00Z&to=2026-12-10T00%3A00%3A00Z&granularity=hour&rcursor=rc_custom",
+    );
+    // Empty/null cursor drops rcursor (back to the first page) but keeps filters.
+    expect(
+      personalQuotaRequestPageHref({ range: "7d", granularity: "hour", model: "mdl_x" }, ""),
+    ).toBe("/personal?range=7d&granularity=hour&model=mdl_x");
+    expect(personalQuotaRequestPageHref({ range: "today" }, null)).toBe("/personal");
   });
 });
 

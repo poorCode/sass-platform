@@ -206,12 +206,18 @@ export type PersonalPageHrefInput = {
   model?: string;
 };
 
+export type PersonalPageQuery = PersonalPageHrefInput & {
+  /** Quota-request history cursor (`?rcursor=`). */
+  rcursor?: string;
+};
+
 /**
- * `/personal` URL for a range/granularity/model selection, omitting the
- * defaults (range=today, granularity=hour for today / day otherwise) so clean
- * links stay short and shareable.
+ * `/personal` URL for a range/granularity/model selection plus an optional
+ * quota-request history cursor, omitting the defaults (range=today,
+ * granularity=hour for today / day otherwise) so clean links stay short and
+ * shareable.
  */
-export function buildPersonalPageHref(input: PersonalPageHrefInput): string {
+export function buildPersonalPageHref(input: PersonalPageQuery): string {
   const defaultGranularity = defaultPersonalGranularity(input.range);
   const isCustom = input.range === "custom";
   const granularity =
@@ -222,8 +228,22 @@ export function buildPersonalPageHref(input: PersonalPageHrefInput): string {
     to: isCustom ? (input.to ?? "") : "",
     granularity,
     model: input.model?.trim() ?? "",
+    rcursor: input.rcursor ?? "",
   });
   return query ? `/personal?${query}` : "/personal";
+}
+
+/**
+ * Href for the 「我的申请」 history pagination: sets or clears `rcursor`
+ * while preserving every other `/personal` query parameter (range/from/to/
+ * granularity/model) so turning the page never drops the usage filters.
+ * `current` is the page's query state; `rcursor: ""` returns to page 1.
+ */
+export function personalQuotaRequestPageHref(
+  current: PersonalPageHrefInput,
+  rcursor: string | null | undefined,
+): string {
+  return buildPersonalPageHref({ ...current, rcursor: rcursor ?? "" });
 }
 
 /** Formats micro-pt with the `pt` unit: `200.01 pt`, `0.00 pt` (— when invalid). */

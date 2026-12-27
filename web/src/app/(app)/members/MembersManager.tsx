@@ -325,7 +325,13 @@ export function MembersManager({
           status={quotaRequestStatus}
           cursor={quotaRequestCursor}
           nextCursor={quotaRequestNextCursor}
-          onStatusChange={(next) => navigate({ rq_status: next, rcursor: "" })}
+          onStatusChange={(next) =>
+            navigate({
+              // The default filter is pending and is omitted from the URL.
+              rq_status: next === QUOTA_REQUEST_STATUS_PENDING ? "" : next,
+              rcursor: "",
+            })
+          }
           onNavigate={(next) => navigate({ rcursor: next })}
         />
       ) : null}
@@ -1459,6 +1465,9 @@ function QuotaRequestsCard({
           active={status !== QUOTA_REQUEST_STATUS_PENDING}
           onChange={onStatusChange}
         />
+        {status !== QUOTA_REQUEST_STATUS_PENDING ? (
+          <ClearFiltersButton onClear={() => onStatusChange(QUOTA_REQUEST_STATUS_PENDING)} />
+        ) : null}
       </div>
 
       {requests.length === 0 ? (

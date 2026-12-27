@@ -432,6 +432,45 @@ test.describe.serial("personal usage and spend", () => {
     // The default 总量 mode renders the single-series bar chart.
     await expect(ptChart.locator("[data-slot='vertical-bar-chart']")).toBeVisible();
 
+    // Hovering a chart bar shows the tooltip with the hovered value and the
+    // range total (区间合计) on both the 花费 and Tokens charts (总量 mode).
+    // Scroll the bar into view first, then hover with page.mouse at its
+    // viewport-relative centre (Recharts activates on the chart's tooltip
+    // wrapper); touch viewports use mouse.move too (the chart has no tap
+    // tooltip requirement).
+    const barTooltip = page.getByRole("tooltip");
+    const hoverBar = async (chart: typeof ptChart) => {
+      const bar = chart.locator(".recharts-bar-rectangle").first();
+      await bar.scrollIntoViewIfNeeded();
+      await expect(bar).toBeVisible();
+      const box = await bar.boundingBox();
+      expect(box).not.toBeNull();
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await expect(barTooltip).toBeVisible();
+    };
+    await hoverBar(ptChart);
+    await expect(barTooltip).toContainText("区间合计：");
+    await expect(barTooltip).toContainText("6.00 pt");
+    await page.mouse.move(2, 2);
+    await hoverBar(tokensChart);
+    await expect(barTooltip).toContainText("区间合计：");
+    await expect(barTooltip).toContainText("3,700 tokens");
+    await page.mouse.move(2, 2);
+
+    // 按模型 mode (multi-line) tooltip also carries the 区间合计 footer.
+    await ptChart.getByRole("button", { name: "按模型" }).click();
+    const surface = ptChart.locator(".recharts-surface").first();
+    await surface.scrollIntoViewIfNeeded();
+    const plotBox = await surface.boundingBox();
+    expect(plotBox).not.toBeNull();
+    await page.mouse.move(plotBox!.x + plotBox!.width / 2, plotBox!.y + plotBox!.height / 2);
+    await expect(barTooltip).toBeVisible();
+    await expect(barTooltip).toContainText("区间合计：");
+    await expect(barTooltip).toContainText("6.00 pt");
+    await page.mouse.move(2, 2);
+    await ptChart.getByRole("button", { name: "总量" }).click();
+    await expect(barTooltip).toBeHidden();
+
     // 总量 / 按模型 toggle on the 花费 chart: the legend lists both models and
     // the summary notes the per-model breakdown; the Tokens chart keeps its
     // own independent toggle.
@@ -513,24 +552,39 @@ test.describe.serial("personal usage and spend", () => {
     await expect(page.getByText("最多可查过去 30 天。", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "应用" })).toBeVisible();
 
-    // Granularity capsule switches hour/day explicitly.
+    // Granularity capsule switches hour/day explicitly; a non-default
+    // granularity counts as an active filter and shows 清除筛选, which resets it.
     await page.getByRole("tab", { name: "今天" }).click();
+    await expect(page.getByRole("button", { name: "清除筛选" })).toHaveCount(0);
     await selectCapsuleOption(
       page.locator("[aria-label='用量粒度']"),
       page.getByRole("menuitemradio", { name: "天" }),
     );
     await expect(page).toHaveURL(/granularity=day/);
     await expect(page.getByTestId("personal-pt-chart").getByRole("heading", { name: "今日花费（按天）" })).toBeVisible();
+    const clearUsageFilters = page.getByTestId("personal-usage-section").getByRole("button", { name: "清除筛选" });
+    await expect(clearUsageFilters).toBeVisible();
+    await clearUsageFilters.click();
+    await expect(page).not.toHaveURL(/granularity=/);
+    await expect(clearUsageFilters).toHaveCount(0);
+    await selectCapsuleOption(
+      page.locator("[aria-label='用量粒度']"),
+      page.getByRole("menuitemradio", { name: "天" }),
+    );
+    await expect(page).toHaveURL(/granularity=day/);
     await selectCapsuleOption(
       page.locator("[aria-label='用量粒度']"),
       page.getByRole("menuitemradio", { name: "小时" }),
     );
     await expect(page).not.toHaveURL(/granularity=/);
+    await expect(clearUsageFilters).toHaveCount(0);
 
-    // Clicking the gpt-x model row navigates to the ?model= daily trend deep
-    // link (7d + day granularity for a meaningful trend from 今天).
+    // Clicking the gpt-x model row opens the ?model= single-model trend deep
+    // link without silently changing the user's selected range (今天 stays 今天)
+    // and defaults to day granularity for a model deep link.
     await page.getByRole("grid", { name: "按模型细分" }).getByRole("button", { name: "gpt-x" }).click();
-    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
+    await expect(page).toHaveURL(/\/personal\?model=mdl_/);
+    await expect(page).not.toHaveURL(/range=/);
     const trend = page.getByTestId("personal-model-trend");
     await expect(trend).toBeVisible();
     await expect(trend.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
@@ -544,9 +598,9 @@ test.describe.serial("personal usage and spend", () => {
     await expect(page.getByRole("grid", { name: "按模型细分" })).toHaveCount(0);
     await assertNoPageOverflow(page);
 
-    // 清除模型选择 returns to the aggregate view for the same range.
+    // 清除模型选择 returns to the aggregate view for the same range (今天).
     await trend.getByRole("button", { name: "清除模型选择" }).click();
-    await expect(page).toHaveURL(/\/personal\?range=7d$/);
+    await expect(page).toHaveURL(/\/personal$/);
     await expect(page.getByTestId("personal-model-trend")).toHaveCount(0);
     await expect(page.getByTestId("personal-chart-grid")).toBeVisible();
     await expect(page.getByRole("grid", { name: "按模型细分" })).toBeVisible();
@@ -568,7 +622,8 @@ test.describe.serial("personal usage and spend", () => {
       .getByRole("gridcell")
       .last()
       .click();
-    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
+    await expect(page).toHaveURL(/\/personal\?model=mdl_/);
+    await expect(page).not.toHaveURL(/range=/);
     await expect(page.getByTestId("personal-model-trend-title")).toHaveText("claude-x 趋势（按天）");
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("共 1 次请求");
     await expect(page.getByTestId("personal-model-trend-summary")).toContainText("1,200 tokens");
@@ -593,7 +648,7 @@ test.describe.serial("personal usage and spend", () => {
     // until the navigation writes the deep link.
     await expect(async () => {
       await gptRow.getByRole("button", { name: "gpt-x" }).click({ timeout: 1_000 });
-      await expect(page).toHaveURL(/\/personal\?range=7d&model=/, { timeout: 1_500 });
+      await expect(page).toHaveURL(/\/personal\?model=/, { timeout: 1_500 });
     }).toPass({ timeout: 10_000 });
     const modelId = new URL(page.url()).searchParams.get("model");
     expect(modelId).toBeTruthy();

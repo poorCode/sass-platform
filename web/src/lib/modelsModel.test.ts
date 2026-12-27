@@ -124,7 +124,7 @@ describe("model price badge and rows", () => {
     });
 
     // No cache-write row: v1 never bills cache write, so the card must not show it.
-    expect(plain.some((r) => r.key === "cache_write" || r.label === "缓存写")).toBe(false);
+    expect(plain.some((r) => (r.key as string) === "cache_write" || r.label === "缓存写")).toBe(false);
   });
 
   it("treats a model without a current price version as having no price rows", () => {

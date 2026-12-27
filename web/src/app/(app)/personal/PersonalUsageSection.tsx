@@ -21,6 +21,7 @@ import {
   buildPersonalModelRows,
   buildPersonalMonthKpis,
   buildPersonalPageHref,
+  defaultPersonalGranularity,
   fillPersonalBuckets,
   formatPersonalPt,
   personalBucketAxisLabel,
@@ -136,6 +137,12 @@ function UsageChartCard({
   const summary = isPt
     ? `本区间花费为 ${formatPersonalPt(usage.totals.pt_micro)}`
     : `区间合计 ${formatTokens(usage.totals.total_tokens)} tokens`;
+  const tooltipFooter = {
+    label: "区间合计",
+    value: isPt
+      ? formatPersonalPt(usage.totals.pt_micro)
+      : `${formatTokens(usage.totals.total_tokens)} tokens`,
+  };
 
   return (
     <TitledCard
@@ -169,6 +176,7 @@ function UsageChartCard({
             yTicks={yTicks}
             yTickFormatter={(v) => (isPt ? formatPersonalPt(v) : formatTokens(v))}
             valueFormatter={formatValue}
+            tooltipFooter={tooltipFooter}
             height={220}
             ariaLabel={title}
           />
@@ -181,6 +189,7 @@ function UsageChartCard({
               yTicks={yTicks}
               yTickFormatter={(v) => (isPt ? formatPersonalPt(v) : formatTokens(v))}
               valueFormatter={formatValue}
+              tooltipFooter={tooltipFooter}
               height={220}
               ariaLabel={title}
             />
@@ -408,6 +417,7 @@ export function PersonalUsageSection({
   customFrom,
   customTo,
   granularity,
+  granularityExplicit,
   modelFilter,
   from,
   to,
@@ -419,6 +429,9 @@ export function PersonalUsageSection({
   customFrom: string;
   customTo: string;
   granularity: PersonalGranularity;
+  /** True when `?granularity=` is present in the URL (not only implied by a
+   * `?model=` deep link's day default). */
+  granularityExplicit: boolean;
   modelFilter: string;
   from: string;
   to: string;
@@ -444,6 +457,9 @@ export function PersonalUsageSection({
     [usage, modelFilter],
   );
   const selectedModelName = selectedModelRow?.model_name || modelFilter;
+  // Active filters: a model filter or a non-default granularity (the range
+  // Tabs are a view selector, not a removable filter; mirror /usage).
+  const filtersActive = Boolean(modelFilter) || granularity !== defaultPersonalGranularity(range);
 
   const navigate = (updates: {
     range?: PersonalUsageRange;
@@ -467,6 +483,15 @@ export function PersonalUsageSection({
         model: updates.model ?? modelFilter,
       }),
     );
+  };
+
+  const clearModel = () => {
+    // A ?model= deep link defaults to day granularity; clearing the model
+    // drops that implied granularity unless the user set it explicitly.
+    navigate({
+      model: "",
+      ...(granularityExplicit ? {} : { granularity: defaultPersonalGranularity(range) }),
+    });
   };
 
   const applyCustom = () => {
@@ -528,10 +553,13 @@ export function PersonalUsageSection({
             ariaLabel="用量粒度"
             value={granularity}
             options={GRANULARITY_OPTIONS}
+            active={granularity !== defaultPersonalGranularity(range)}
             onChange={(next) => navigate({ granularity: next === "hour" ? "hour" : "day" })}
           />
-          {modelFilter ? (
-            <ClearFiltersButton onClear={() => navigate({ model: "", granularity: "day" })} />
+          {filtersActive ? (
+            <ClearFiltersButton
+              onClear={() => navigate({ model: "", granularity: defaultPersonalGranularity(range) })}
+            />
           ) : null}
         </div>
 
@@ -569,7 +597,7 @@ export function PersonalUsageSection({
           usage={usage}
           modelName={selectedModelName}
           granularity={granularity}
-          onClear={() => navigate({ model: "", granularity: "day" })}
+          onClear={clearModel}
         />
       ) : null}
 
@@ -604,17 +632,13 @@ export function PersonalUsageSection({
             usage={usage}
             onSelectModel={(modelId) => {
               if (modelFilter === modelId) {
-                navigate({ model: "", granularity: "day" });
+                clearModel();
                 return;
               }
-              // Clicking a model row shows its daily trend through the
-              // ?model=<id> deep link with day granularity. The「今天」range is
-              // a single day, so widen it to「近 7 天」for a meaningful trend.
-              navigate({
-                model: modelId,
-                granularity: "day",
-                ...(range === "today" ? { range: "7d" as PersonalUsageRange } : {}),
-              });
+              // Clicking a model row opens the ?model=<id> single-model trend
+              // deep link while keeping the user's selected range: the page
+              // already defaults a ?model= deep link to day granularity.
+              navigate({ model: modelId });
             }}
           />
         </>
