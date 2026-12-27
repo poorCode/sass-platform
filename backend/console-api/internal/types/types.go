@@ -402,7 +402,6 @@ type PersonalAPIKeyItem struct {
 	Status      string  `json:"status"`
 	CreatedAt   string  `json:"created_at"`
 	LastUsedAt  *string `json:"last_used_at"`
-	ExpiresAt   *string `json:"expires_at"`
 	ProjectID   string  `json:"project_id"`
 	ProjectName string  `json:"project_name"`
 }

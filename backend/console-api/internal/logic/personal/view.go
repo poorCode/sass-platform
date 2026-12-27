@@ -23,10 +23,6 @@ func keyItemFromView(k *personalkeys.Key) types.PersonalAPIKeyItem {
 		s := k.LastUsedAt.UTC().Format(time.RFC3339)
 		item.LastUsedAt = &s
 	}
-	if k.ExpiresAt != nil {
-		s := k.ExpiresAt.UTC().Format(time.RFC3339)
-		item.ExpiresAt = &s
-	}
 	return item
 }
 

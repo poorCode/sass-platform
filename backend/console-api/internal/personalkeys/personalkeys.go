@@ -69,7 +69,6 @@ type Key struct {
 	Status      string
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
-	ExpiresAt   *time.Time
 	ProjectID   string
 	ProjectName string
 }
@@ -161,7 +160,6 @@ type currentKeyRow struct {
 	Hash        string
 	CreatedAt   time.Time
 	LastUsedAt  sql.NullTime
-	ExpiresAt   sql.NullTime
 	ProjectID   string
 	ProjectName string
 }
@@ -175,10 +173,6 @@ func (k currentKeyRow) view() Key {
 	if k.LastUsedAt.Valid {
 		t := k.LastUsedAt.Time
 		v.LastUsedAt = &t
-	}
-	if k.ExpiresAt.Valid {
-		t := k.ExpiresAt.Time
-		v.ExpiresAt = &t
 	}
 	return v
 }
@@ -203,12 +197,12 @@ func (s *Service) Get(ctx context.Context, sess *auth.Session) (*View, error) {
 	scoped := tenant.NewScoped(s.db, scope)
 	var k currentKeyRow
 	err = scoped.QueryRow(ctx, `
-		SELECT k.key_id, k.last4, k.status, k.created_at, k.last_used_at, k.expires_at, k.project_id, p.name
+		SELECT k.key_id, k.last4, k.status, k.created_at, k.last_used_at, k.project_id, p.name
 		FROM personal_api_keys k
 		JOIN projects p ON p.id = k.project_id AND p.org_id = k.org_id
 		WHERE k.org_id = $1 AND k.user_id = $2 AND k.status <> 'revoked'
 		LIMIT 1`, sess.UserID).
-		Scan(&k.KeyID, &k.Last4, &k.Status, &k.CreatedAt, &k.LastUsedAt, &k.ExpiresAt, &k.ProjectID, &k.ProjectName)
+		Scan(&k.KeyID, &k.Last4, &k.Status, &k.CreatedAt, &k.LastUsedAt, &k.ProjectID, &k.ProjectName)
 	found := true
 	if errors.Is(err, sql.ErrNoRows) {
 		found = false
@@ -338,13 +332,13 @@ func (s *Service) Rotate(ctx context.Context, sess *auth.Session, in Input) (*Cr
 	scoped := tenant.NewScoped(tx, scope)
 	var old currentKeyRow
 	err = scoped.QueryRow(ctx, `
-		SELECT k.key_id, k.last4, k.status, k.key_hash, k.created_at, k.last_used_at, k.expires_at, k.project_id, p.name
+		SELECT k.key_id, k.last4, k.status, k.key_hash, k.created_at, k.last_used_at, k.project_id, p.name
 		FROM personal_api_keys k
 		JOIN projects p ON p.id = k.project_id AND p.org_id = k.org_id
 		WHERE k.org_id = $1 AND k.user_id = $2 AND k.status <> 'revoked'
 		LIMIT 1
 		FOR UPDATE OF k`, sess.UserID).
-		Scan(&old.KeyID, &old.Last4, &old.Status, &old.Hash, &old.CreatedAt, &old.LastUsedAt, &old.ExpiresAt, &old.ProjectID, &old.ProjectName)
+		Scan(&old.KeyID, &old.Last4, &old.Status, &old.Hash, &old.CreatedAt, &old.LastUsedAt, &old.ProjectID, &old.ProjectName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, apperror.Conflict("You do not have a personal API key to rotate. Create one first.")
 	}

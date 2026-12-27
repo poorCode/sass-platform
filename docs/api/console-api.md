@@ -106,13 +106,13 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/personal/api-key` | 当前用户未吊销的 Personal API Key 元数据（`key_id`、`last4`、`masked`（`sk-••••••••<last4>`）、`status`、`created_at`、`last_used_at`、`expires_at`、`project_id`、`project_name`；无则 `key: null`）+ `has_active_project`；**永不含明文或哈希**；只返回会话用户自己的 Key |
+| GET | `/personal/api-key` | 当前用户未吊销的 Personal API Key 元数据（`key_id`、`last4`、`masked`（`sk-••••••••<last4>`）、`status`、`created_at`、`last_used_at`、`project_id`、`project_name`；无则 `key: null`）+ `has_active_project`；**永不含明文或哈希**；只返回会话用户自己的 Key |
 | POST | `/personal/api-key` | 创建本人 Personal API Key：绑定组织内按 `(created_at, id)` 最早的 active Project；返回 201 `{key, secret}`，**明文只返回一次**；已有未吊销 Key → 409 `conflict`；无 active Project → 409 `conflict`（提示先创建项目）；接受可选 `Idempotency-Key`；写审计 `personal_api_key.create` |
 | POST | `/personal/api-key/rotate` | 原子创建新 Key（返回 200 `{key, secret}`，明文只返回一次）并吊销旧 Key，重新绑定当前最早的 active Project；无未吊销 Key 或无 active Project → 409 `conflict`（旧 Key 不变）；提交后立即删除旧 Key 的网关鉴权缓存；写审计 `personal_api_key.rotate`；接受可选 `Idempotency-Key` |
 
 - 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无成员 id），任何 active 角色（含 Viewer）可拥有自己的 Personal API Key；任何角色都看不到他人 Key 的明文或元数据。
 
-- 状态机：`active` → `revoked`（终态，`revoked_at` 记录时间）；重置换新即 Key Rotation（旧 Key 立即失效，无宽限期）。Membership 被移除/退出或 User 被停用**不**修改 Key 状态，网关鉴权失败，重新加入/启用后恢复（见 `docs/architecture/data-plane-gateway.md` §2）。
+- 状态机：`active` → `revoked`（终态，`revoked_at` 记录时间）；无 `disabled`、无到期（`expires_at`，如未来加入单列）；重置换新即 Key Rotation（旧 Key 立即失效，无宽限期）。Membership 被移除/退出或 User 被停用**不**修改 Key 状态，网关鉴权失败，重新加入/启用后恢复（见 `docs/architecture/data-plane-gateway.md` §2）。
 
 ### 2.10 个人额度（所有 active 角色，仅本人）
 

@@ -325,8 +325,9 @@ func wantAppErr(t *testing.T, err error, status int, code string) *apperror.Erro
 	return appErr
 }
 
-// Get surfaces last_used_at and expires_at when present.
-func TestGet_ReturnsLastUsedAtAndExpiresAt(t *testing.T) {
+// Get surfaces last_used_at when present; personal keys have no expiry
+// (active -> revoked terminal only).
+func TestGet_ReturnsLastUsedAt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
@@ -336,17 +337,13 @@ func TestGet_ReturnsLastUsedAtAndExpiresAt(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	usedAt := f.now.Add(5 * time.Minute)
-	expiresAt := f.now.Add(24 * time.Hour)
-	f.mustExec(`UPDATE personal_api_keys SET last_used_at = $2, expires_at = $3 WHERE key_id = $1`, out.Key.KeyID, usedAt, expiresAt)
+	f.mustExec(`UPDATE personal_api_keys SET last_used_at = $2 WHERE key_id = $1`, out.Key.KeyID, usedAt)
 	v, err := f.svc.Get(ctx, f.sess(viewerUserID, rbac.RoleViewer))
 	if err != nil || v.Key == nil {
 		t.Fatalf("Get = %+v %v", v, err)
 	}
 	if v.Key.LastUsedAt == nil || !v.Key.LastUsedAt.Equal(usedAt) {
 		t.Fatalf("LastUsedAt = %v, want %v", v.Key.LastUsedAt, usedAt)
-	}
-	if v.Key.ExpiresAt == nil || !v.Key.ExpiresAt.Equal(expiresAt) {
-		t.Fatalf("ExpiresAt = %v, want %v", v.Key.ExpiresAt, expiresAt)
 	}
 }
 

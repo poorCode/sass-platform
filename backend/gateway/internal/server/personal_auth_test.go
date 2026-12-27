@@ -142,8 +142,9 @@ func TestHTTP_PersonalKeyAuth_ActiveKeyUsesBoundProject(t *testing.T) {
 	}
 }
 
-// T-PQ-01: revoked / expired personal keys are 401 with the project-key codes.
-func TestHTTP_PersonalKeyAuth_RevokedAndExpired(t *testing.T) {
+// T-PQ-01: a revoked personal key is 401 api_key_revoked; personal keys are
+// active -> revoked terminal only (no disabled state, no expiry).
+func TestHTTP_PersonalKeyAuth_RevokedOnly(t *testing.T) {
 	e := startFullServer(t)
 
 	revoked := seedPersonalKey(t, e, "")
@@ -151,14 +152,6 @@ func TestHTTP_PersonalKeyAuth_RevokedAndExpired(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectV1Error(t, e.do(http.MethodGet, "/v1/models", nil, authHeader(revoked.key)), http.StatusUnauthorized, "api_key_revoked")
-
-	expired := seedPersonalKey(t, e, "")
-	// expires_at is evaluated against the gateway clock (the harness uses a
-	// fake clock pinned to 2026-06-01 12:00 UTC).
-	if _, err := e.db.Exec(`UPDATE personal_api_keys SET expires_at = $2 WHERE key_id = $1`, expired.keyID, e.clk.Now().Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	expectV1Error(t, e.do(http.MethodGet, "/v1/models", nil, authHeader(expired.key)), http.StatusUnauthorized, "api_key_expired")
 }
 
 // T-PQ-01: a removed membership or disabled user yields 401 invalid_api_key,

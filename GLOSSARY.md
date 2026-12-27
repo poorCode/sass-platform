@@ -136,6 +136,6 @@ _Avoid_: 模型网关, 推理网关
 - **Organization**: `active` → `suspended`（禁止控制台登录与全部 API 调用，可恢复）→ `active`；`deleted`（终态）
 - **Project**: `active` → `archived`（只读；其下 API Key 一律鉴权失败，可恢复）→ `active`；`deleted`（终态）
 - **API Key**: `active` ↔ `disabled`；`revoked`（终态）；`expires_at` 到期后鉴权失败但不改状态字段
-- **Personal API Key**: 同 **API Key** 的 `active` ↔ `disabled` / `revoked` 终态；每个 **Membership** 至多一把未吊销的
+- **Personal API Key**: `active` → `revoked`（终态）（无 `disabled`、无过期）；每个 **Membership** 至多一把未吊销的
 - **Quota Request**: `pending` → `approved`（更新 **Personal Quota**）或 `rejected`；`pending` → `cancelled`
 - 删除均为软删（`deleted_at`），30 天后由清理任务硬删；**UsageEvent** / **UsageAggregate** / **CallRecord** 不随租户删除，只受保留期约束（90 天 / 24 个月）

@@ -27,7 +27,7 @@
 
 **鉴权同时识别 Project API Key 与 Personal API Key**（ADR-0023）：同一 Redis 单次 `GET apikey:auth:<sha256>` 路径（正缓存 60s / 负缓存 5s，未命中或 Redis 出错回源 PG fail-closed）。先查 `api_keys`，未命中再查 `personal_api_keys`（同时加载绑定的 `projects`、归属 `memberships` 与 `users` 状态）。缓存条目带 `key_kind`（`project` | `personal`；旧条目无该字段按 `project` 兼容解码）、`user_id`、`membership_status`、`user_status`。`Principal` 增加 `UserID` 与 `Personal` 标记；个人 Key 调用走与 Project Key 相同的后续管线，以绑定 Project 身份计入用量。
 
-个人 Key 可用条件与错误语义（判定顺序：Key 状态/过期 → Membership/User → Project → Org）：Key `revoked` → 401 `api_key_revoked`；过期（`expires_at`）→ 401 `api_key_expired`；Membership 非 `active`（被移除/退出）或 User 非 `active`（被停用）→ 401 `invalid_api_key`（**不**自动改 Key 状态，重新加入/启用后恢复）；绑定 Project 归档/删除 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；Org 删除 → 401 `invalid_api_key`。鉴权命中后 `last_used_at` 对个人 Key 更新 `personal_api_keys`。
+个人 Key 可用条件与错误语义（判定顺序：Key 状态 → Membership/User → Project → Org）：个人 Key 只有 `active` → `revoked`（终态）两种状态，无 `disabled`、无到期；`active` 可用，`revoked` → 401 `api_key_revoked`，其他状态 → 401 `invalid_api_key`；Membership 非 `active`（被移除/退出）或 User 非 `active`（被停用）→ 401 `invalid_api_key`（**不**自动改 Key 状态，重新加入/启用后恢复）；绑定 Project 归档/删除 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；Org 删除 → 401 `invalid_api_key`。Project API Key 保持 `active ↔ disabled`、`revoked` 与 `expires_at` 到期（`api_key_expired`）语义。鉴权命中后 `last_used_at` 对个人 Key 更新 `personal_api_keys`。
 
 即时性：Personal API Key 创建/重置、Membership 移除/退出/重新接受邀请、User 停用/启用、绑定 Project 归档/恢复/删除、Org 挂起/恢复，均在写路径提交后删除对应 `apikey:auth:<sha256>` 缓存（`apikey.InvalidateAuthCache`）；漏删由 60s 正 TTL 兜底。
 

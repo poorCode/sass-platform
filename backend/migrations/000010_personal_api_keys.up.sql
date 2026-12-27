@@ -1,6 +1,7 @@
 -- Personal API keys: at most one non-revoked key per Membership.
 -- Design: GLOSSARY.md (Personal API Key / Key Rotation), ADR-0023,
 -- docs/api/console-api.md §2.9, docs/architecture/data-plane-gateway.md §2.
+-- Lifecycle: active -> revoked (terminal, no disabled state and no expiry).
 --
 -- A Personal API Key belongs to a Membership (org_id, user_id) and is bound to
 -- a Project of the same Organization at issue/rotate time (the earliest active
@@ -16,7 +17,6 @@ CREATE TABLE personal_api_keys (
     key_hash     text NOT NULL UNIQUE,
     last4        text NOT NULL CHECK (char_length(last4) = 4),
     status       text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked')),
-    expires_at   timestamptz,
     last_used_at timestamptz,
     created_at   timestamptz NOT NULL DEFAULT now(),
     updated_at   timestamptz NOT NULL DEFAULT now(),

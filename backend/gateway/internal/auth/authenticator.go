@@ -8,10 +8,14 @@
 // Both Project API Keys (api_keys) and Personal API Keys (personal_api_keys,
 // ADR-0023) are recognised on the same single-GET path. A personal key's
 // owning Membership and User status are loaded into the cache entry and
-// evaluated on every read: key revoked -> 401 api_key_revoked, expired -> 401
-// api_key_expired, Membership removed / User disabled -> 401 invalid_api_key
-// (recover on re-add / re-enable without changing the key row), bound Project
-// archived -> 403 project_archived, Org suspended -> 403 organization_suspended.
+// evaluated on every read: active is allowed, key revoked -> 401
+// api_key_revoked, any other status -> 401 invalid_api_key (personal keys
+// have no disabled state and no expiry: active -> revoked terminal only),
+// Membership removed / User disabled -> 401 invalid_api_key (recover on
+// re-add / re-enable without changing the key row), bound Project archived ->
+// 403 project_archived, Org suspended -> 403 organization_suspended. Project
+// API Keys keep their full active <-> disabled / revoked + expires_at
+// lifecycle and error codes.
 //
 // The key hash, cache key and cache entry format are the canonical shared
 // convention in internal/apikey (ADR-0003): the positive value is
@@ -19,7 +23,8 @@
 // (60s), the negative value is the AuthCacheNegativeValue sentinel ("!not_found")
 // with TTL AuthCacheNegativeTTL (5s). Decisions (revoked, disabled, expired,
 // membership/user status, archived project, suspended org) are evaluated on
-// every read against the current clock, so a cached entry respects key expiry.
+// every read against the current clock, so a cached project-key entry
+// respects key expiry (personal keys carry no expiry / disabled state).
 // Control-plane/ops writers delete the cache key via
 // apikey.InvalidateAuthCache in the same request that commits a key, project,
 // org, membership or user state change.
@@ -90,7 +95,8 @@ func New(db *sql.DB, rds *redis.Redis, cfg Config, clk clock.Clock) *Authenticat
 // Authenticate validates the Authorization header value ("Bearer sk-...").
 // It returns either the authenticated Principal or a platform /v1 error:
 // 401 missing_api_key / invalid_api_key / api_key_revoked / api_key_disabled /
-// api_key_expired, 403 project_archived / organization_suspended, or
+// api_key_expired (project keys only), 403 project_archived /
+// organization_suspended, or
 // 503 service_unavailable when the cache misses and PG is unreachable
 // (fail-closed).
 func (a *Authenticator) Authenticate(ctx context.Context, authHeader string) (Principal, *apperror.Error) {
@@ -150,17 +156,25 @@ func validCacheEntry(e apikey.AuthCacheEntry) bool {
 	if e.KeyID == "" {
 		return false
 	}
-	switch e.KeyStatus {
-	case "active", "disabled", "revoked":
-	default:
-		return false
-	}
-	if e.KeyKind == apikey.KeyKindPersonal {
+	if e.IsPersonal() {
+		// Personal keys are active -> revoked only; entries carry their
+		// owning user and membership/user statuses needed by the decision.
 		if e.UserID == "" || e.MembershipStatus == "" || e.UserStatus == "" {
 			return false
 		}
+		switch e.KeyStatus {
+		case "active", "revoked":
+			return true
+		default:
+			return false
+		}
 	}
-	return true
+	switch e.KeyStatus {
+	case "active", "disabled", "revoked":
+		return true
+	default:
+		return false
+	}
 }
 
 // readCache performs the single Redis GET on apikey.AuthCacheKey(hash). It
@@ -294,14 +308,14 @@ func (a *Authenticator) loadProjectKeyPG(ctx context.Context, hash string) (apik
 // decision happens in decide (key state -> membership/user -> project -> org).
 func (a *Authenticator) loadPersonalKeyPG(ctx context.Context, hash string) (apikey.AuthCacheEntry, bool, error) {
 	var (
-		keyID, userID, projectID, orgID             string
-		last4                                       string
-		keyStatus, projectStatus, orgStatus         string
-		membershipStatus, userStatus                string
-		expiresAt, projDel, orgDel, memDel, userDel sql.NullTime
+		keyID, userID, projectID, orgID     string
+		last4                               string
+		keyStatus, projectStatus, orgStatus string
+		membershipStatus, userStatus        string
+		projDel, orgDel, memDel, userDel    sql.NullTime
 	)
 	err := a.db.QueryRowContext(ctx, `
-		SELECT k.key_id, k.user_id, k.project_id, k.org_id, k.status, k.expires_at, k.last4,
+		SELECT k.key_id, k.user_id, k.project_id, k.org_id, k.status, k.last4,
 		       p.status, p.deleted_at, o.status, o.deleted_at,
 		       m.status, m.deleted_at, u.status, u.deleted_at
 		FROM personal_api_keys k
@@ -310,7 +324,7 @@ func (a *Authenticator) loadPersonalKeyPG(ctx context.Context, hash string) (api
 		JOIN memberships m ON m.org_id = k.org_id AND m.user_id = k.user_id
 		JOIN users u ON u.user_id = k.user_id
 		WHERE k.key_hash = $1`, hash).
-		Scan(&keyID, &userID, &projectID, &orgID, &keyStatus, &expiresAt, &last4,
+		Scan(&keyID, &userID, &projectID, &orgID, &keyStatus, &last4,
 			&projectStatus, &projDel, &orgStatus, &orgDel,
 			&membershipStatus, &memDel, &userStatus, &userDel)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -332,10 +346,8 @@ func (a *Authenticator) loadPersonalKeyPG(ctx context.Context, hash string) (api
 		UserStatus:       userStatus,
 		Last4:            last4,
 	}
-	if expiresAt.Valid {
-		t := expiresAt.Time.UTC()
-		entry.ExpiresAt = &t
-	}
+	// Personal keys have no expiry (active -> revoked terminal only): never
+	// populate ExpiresAt for a personal entry.
 	if projDel.Valid {
 		entry.ProjectStatus = "deleted"
 	}
@@ -371,29 +383,39 @@ func (a *Authenticator) touchLastUsed(ctx context.Context, entry apikey.AuthCach
 }
 
 // decide applies the auth decision order (docs/api/v1-contract.md §5.2,
-// testing-strategy T-AUTH-02, T-PQ-01): key state, expiry, then for personal
-// keys membership/user state, then project state, org state. (Project keys
-// have no membership/user dimension.)
+// testing-strategy T-AUTH-02, T-PQ-01): key state, expiry (project keys only),
+// then for personal keys membership/user state, then project state, org state.
+// (Project keys have no membership/user dimension.)
 func decide(e apikey.AuthCacheEntry, now time.Time) (Principal, *apperror.Error) {
 	p := Principal{KeyID: e.KeyID, ProjectID: e.ProjectID, OrgID: e.OrgID, UserID: e.UserID, Personal: e.IsPersonal()}
-	switch {
-	case e.KeyID == "":
+	if e.KeyID == "" {
 		return Principal{}, apperror.NewV1("invalid_api_key", "")
-	case e.KeyStatus == "revoked":
-		return Principal{}, apperror.NewV1("api_key_revoked", "")
-	case e.KeyStatus == "disabled":
-		return Principal{}, apperror.NewV1("api_key_disabled", "")
-	case e.KeyStatus != "active":
-		return Principal{}, apperror.NewV1("invalid_api_key", "")
-	case e.ExpiresAt != nil && !e.ExpiresAt.After(now):
-		return Principal{}, apperror.NewV1("api_key_expired", "")
 	}
 	if e.IsPersonal() {
+		// Personal API Keys are active -> revoked (terminal) only: no disabled
+		// state and no expiry (GLOSSARY.md Personal API Key lifecycle).
+		switch e.KeyStatus {
+		case "active":
+		case "revoked":
+			return Principal{}, apperror.NewV1("api_key_revoked", "")
+		default:
+			return Principal{}, apperror.NewV1("invalid_api_key", "")
+		}
 		// Membership removal/leave or user disable fails auth without changing
 		// the key status (ADR-0023): re-joining or re-enabling restores it.
-		switch {
-		case e.MembershipStatus != "active" || e.UserStatus != "active":
+		if e.MembershipStatus != "active" || e.UserStatus != "active" {
 			return Principal{}, apperror.NewV1("invalid_api_key", "")
+		}
+	} else {
+		switch {
+		case e.KeyStatus == "revoked":
+			return Principal{}, apperror.NewV1("api_key_revoked", "")
+		case e.KeyStatus == "disabled":
+			return Principal{}, apperror.NewV1("api_key_disabled", "")
+		case e.KeyStatus != "active":
+			return Principal{}, apperror.NewV1("invalid_api_key", "")
+		case e.ExpiresAt != nil && !e.ExpiresAt.After(now):
+			return Principal{}, apperror.NewV1("api_key_expired", "")
 		}
 	}
 	switch {

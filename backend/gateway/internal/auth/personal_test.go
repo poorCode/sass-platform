@@ -85,12 +85,6 @@ func TestAuthenticate_PersonalKeyDecisionBranches(t *testing.T) {
 			},
 		},
 		{
-			name: "expired", wantStatus: 401, wantCode: "api_key_expired",
-			mutate: func(t *testing.T, f *fixture, keyID, _, _ string) {
-				mustExec(t, f.db, `UPDATE personal_api_keys SET expires_at = $2 WHERE key_id = $1`, keyID, f.clk.Now().Add(-time.Second))
-			},
-		},
-		{
 			name: "membership removed", wantStatus: 401, wantCode: "invalid_api_key",
 			mutate: func(t *testing.T, f *fixture, _, _, memID string) {
 				mustExec(t, f.db, `UPDATE memberships SET status = 'removed' WHERE mem_id = $1`, memID)
@@ -231,5 +225,60 @@ func TestAuthenticate_LegacyProjectCacheEntryStillValid(t *testing.T) {
 	}
 	if p.KeyID != f.keyID || p.Personal || p.UserID != "" {
 		t.Fatalf("principal = %+v, want project key with empty UserID", p)
+	}
+}
+
+// T-PQ-01 (M4): personal keys are active -> revoked terminal only. The schema
+// CHECK forbids any other status, and the gateway decides explicitly: a
+// cached personal entry with a non-active/non-revoked status is
+// invalid_api_key (never api_key_disabled), and a stale ExpiresAt on a
+// personal entry is ignored (no api_key_expired).
+func TestAuthenticate_PersonalKeyLifecycleNoDisabledNoExpiry(t *testing.T) {
+	t.Parallel()
+	f, key, hash, keyID, userID, _ := personalFixture(t)
+	ctx := context.Background()
+	expired := f.clk.Now().Add(-time.Hour)
+	base := apikey.AuthCacheEntry{
+		KeyID: keyID, KeyKind: apikey.KeyKindPersonal, OrgID: f.orgID, ProjectID: f.projID,
+		UserID: userID, KeyStatus: "active", ProjectStatus: "active", OrgStatus: "active",
+		MembershipStatus: "active", UserStatus: "active", ExpiresAt: &expired,
+	}
+	write := func(e apikey.AuthCacheEntry) {
+		t.Helper()
+		if err := f.rds.SetexCtx(ctx, apikey.AuthCacheKey(hash), apikey.EncodeAuthCacheEntry(e), 60); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// active personal key with a stale ExpiresAt still authenticates (cached).
+	write(base)
+	if p, appErr := f.auth.Authenticate(ctx, bearer(key)); appErr != nil || p.KeyID != keyID || !p.Personal {
+		t.Fatalf("personal key with stale expires_at = %+v %v, want allowed", p, appErr)
+	}
+	// The PG load path never populates ExpiresAt for a personal entry.
+	if _, err := f.rds.DelCtx(ctx, apikey.AuthCacheKey(hash)); err != nil {
+		t.Fatal(err)
+	}
+	if _, appErr := f.auth.Authenticate(ctx, bearer(key)); appErr != nil {
+		t.Fatalf("PG-loaded personal key: %v", appErr)
+	}
+	raw, err := f.rds.GetCtx(ctx, apikey.AuthCacheKey(hash))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded, found, err := apikey.DecodeAuthCacheEntry(raw); err != nil || !found || loaded.ExpiresAt != nil {
+		t.Fatalf("PG-loaded personal cache entry = %+v found=%v err=%v, want ExpiresAt=nil", loaded, found, err)
+	}
+
+	// A cached personal entry with status "disabled" (or any status other than
+	// active/revoked) is untrusted: treated as a cache miss and refetched from
+	// PG (never api_key_disabled).
+	for _, status := range []string{"disabled", "weird"} {
+		e := base
+		e.KeyStatus = status
+		write(e)
+		if p, appErr := f.auth.Authenticate(ctx, bearer(key)); appErr != nil || p.KeyID != keyID {
+			t.Fatalf("cached personal status %q = %+v %v, want refetch from PG -> active", status, p, appErr)
+		}
 	}
 }

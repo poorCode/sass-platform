@@ -16,7 +16,6 @@ const key: PersonalAPIKeyItem = {
   status: "active",
   created_at: "2026-06-01T12:00:00Z",
   last_used_at: null,
-  expires_at: null,
   project_id: "prj_1",
   project_name: "默认项目",
 };

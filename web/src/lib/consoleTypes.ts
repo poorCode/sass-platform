@@ -225,7 +225,6 @@ export type PersonalAPIKeyItem = {
   status: string;
   created_at: string;
   last_used_at: string | null;
-  expires_at: string | null;
   project_id: string;
   project_name: string;
 };

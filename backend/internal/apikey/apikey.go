@@ -115,7 +115,9 @@ const (
 // AuthCacheEntry is the positive cache payload read by the gateway. It carries
 // everything the auth decision needs (key, project and org status plus
 // expires_at) so the hot path decides without extra lookups; expires_at is
-// evaluated per request and never changes the stored key status.
+// evaluated per request for Project API Keys and never changes the stored key
+// status. Personal API Keys have no expiry (active -> revoked terminal only),
+// so their entries leave ExpiresAt nil.
 //
 // Personal API Keys (ADR-0023) additionally carry KeyKind="personal", the
 // owning UserID, and the MembershipStatus / UserStatus evaluated on every read
