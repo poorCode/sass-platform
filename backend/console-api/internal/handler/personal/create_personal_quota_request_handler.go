@@ -41,7 +41,7 @@ func CreatePersonalQuotaRequestHandler(svcCtx *svc.ServiceContext) http.HandlerF
 			httpx.WriteJsonCtx(r.Context(), w, http.StatusCreated, resp)
 		}
 	}
-	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/quota-requests", access.SessionOrgID, core)
+	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/quota-requests", access.SessionScopeID, core)
 }
 
 // jsonIntegerRe matches a JSON integer token: optional minus followed by digits.

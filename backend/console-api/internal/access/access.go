@@ -101,6 +101,20 @@ func SessionOrgID(r *http.Request) string {
 	return ""
 }
 
+// SessionScopeID returns a per-member idempotency scope derived from the
+// session's current org and user, or "" when the request has no session.
+// Personal endpoints (personal API key create/rotate, quota request create)
+// use it as the idempotency.Wrap scope callback so an Idempotency-Key used by
+// one member of an org can never replay another member's stored response
+// (which for key create/rotate carries the one-time plaintext secret).
+func SessionScopeID(r *http.Request) string {
+	sess := auth.SessionFromContext(r.Context())
+	if sess == nil || sess.CurrentOrgID == "" || sess.UserID == "" {
+		return ""
+	}
+	return sess.CurrentOrgID + ":" + sess.UserID
+}
+
 // CleanName trims a project/key name and validates it is non-empty and at
 // most MaxNameLength runes. Failures are 400 validation_failed (param name).
 func CleanName(name string) (string, error) {

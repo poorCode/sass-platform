@@ -28,5 +28,5 @@ func RotatePersonalAPIKeyHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			httpx.OkJsonCtx(r.Context(), w, resp)
 		}
 	}
-	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/api-key/rotate", access.SessionOrgID, core)
+	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/api-key/rotate", access.SessionScopeID, core)
 }

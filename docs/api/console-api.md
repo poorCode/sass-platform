@@ -210,6 +210,7 @@
 
 - 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出、创建 Personal API Key、重置 Personal API Key、提交提额申请 `POST /personal/quota-requests`）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
 - Redis 存 `(org_id, 端点, key)` → 请求体哈希 + 响应（含状态码），TTL **24 小时**；同 key 同 body 重放原响应；同 key 不同 body → 409 `idempotency_conflict`。
+- **个人端点**（`POST /personal/api-key`、`POST /personal/api-key/rotate`、`POST /personal/quota-requests`）的幂等作用域为 `(org_id, user_id)`（按成员隔离）：同一 Org 内不同成员使用相同 `Idempotency-Key` 互不影响，绝不会重放他人的响应（包括一次性明文密钥或 `request_id`）；同一成员仍按上述规则重放/冲突。
 - 不带 `Idempotency-Key` 则不去重（前端防重复提交自行处理）。
 - **v1 不做批量端点**。
 

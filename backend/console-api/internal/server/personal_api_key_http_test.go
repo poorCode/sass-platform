@@ -11,13 +11,15 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/idempotency"
+	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 )
 
 // idempotencyKeyForTest computes the Redis key the idempotency wrapper uses for
-// (org, endpoint+path, key) so the test can clean up the shared-Redis record.
-func idempotencyKeyForTest(orgID, endpoint, key string) string {
-	return idempotency.RedisKey(orgID, endpoint+" /console/api/personal/api-key", key)
+// a personal endpoint scoped by (org, user), so the test can clean up the
+// shared-Redis record.
+func idempotencyKeyForTest(orgID, userID, endpoint, key string) string {
+	return idempotency.RedisKey(orgID+":"+userID, endpoint+" /console/api/personal/api-key", key)
 }
 
 // personalKeyItem mirrors the GET/POST /personal/api-key metadata shape.
@@ -216,7 +218,7 @@ func TestHTTP_PersonalAPIKeyLifecycle(t *testing.T) {
 	// owner's key with Idempotency-Key, then replay.
 	idemKey := "pk-idem-" + strings.ToLower(t.Name())
 	t.Cleanup(func() {
-		_, _ = rds.DelCtx(context.Background(), idempotencyKeyForTest(e.orgID, "POST /console/api/personal/api-key", idemKey))
+		_, _ = rds.DelCtx(context.Background(), idempotencyKeyForTest(e.orgID, e.userID, "POST /console/api/personal/api-key", idemKey))
 	})
 	ownerHeaders := map[string]string{"X-CSRF-Token": ownerCSRF, "Idempotency-Key": idemKey}
 	resp1, body1 := e.doHeaders(http.MethodPost, "/console/api/personal/api-key", nil, ownerCookies, ownerHeaders)
@@ -426,5 +428,100 @@ func TestHTTP_PersonalAPIKey_CrossOrgIsolationAndScoping(t *testing.T) {
 	resp, body = e.doJSON(http.MethodGet, "/console/api/personal/api-key", nil, nil, "")
 	if resp.StatusCode != http.StatusUnauthorized || errorCodeFromBody(t, body) != "unauthenticated" {
 		t.Fatalf("GET without session = %d %s, want 401 unauthenticated", resp.StatusCode, body)
+	}
+}
+
+// M1: personal-endpoint Idempotency-Keys are scoped by (org, user), never the
+// org alone. Two members of one org reusing the same key + body each get
+// their own response: member B must never receive member A's one-time secret
+// (create/rotate) or request_id (quota request), while same-user replay still
+// works and a differing body from the same user conflicts.
+func TestHTTP_PersonalAPIKey_IdempotencyScopedPerMember(t *testing.T) {
+	e, _ := startServer(t)
+	rds := dbtest.Redis(t)
+	e.seedUser("usr_member_b", "mem_member_b", "member-b@example.com", rbac.RoleDeveloper)
+	ownerCookies, ownerCSRF := e.login(e.email, e.pw)
+	memberCookies, memberCSRF := e.login("member-b@example.com", e.pw)
+	e.seedActiveProject("prj_idem_pk", "idem-project", time.Now().UTC())
+
+	idemKey := "shared-" + strings.ToLower(ids.Real("idem"))
+	path := "/console/api/personal/api-key"
+	endpoint := "POST " + path
+	t.Cleanup(func() {
+		for _, uid := range []string{e.userID, "usr_member_b"} {
+			_, _ = rds.DelCtx(context.Background(), idempotency.RedisKey(e.orgID+":"+uid, endpoint+" "+path, idemKey))
+		}
+	})
+
+	// Owner creates with Idempotency-Key -> own 201 + secret.
+	respA, bodyA := e.doHeaders(http.MethodPost, path, nil, ownerCookies, map[string]string{"X-CSRF-Token": ownerCSRF, "Idempotency-Key": idemKey})
+	if respA.StatusCode != http.StatusCreated {
+		t.Fatalf("owner create = %d %s", respA.StatusCode, bodyA)
+	}
+	var a personalKeySecretResp
+	if err := json.Unmarshal(bodyA, &a); err != nil {
+		t.Fatal(err)
+	}
+	// Same user + same key/body replays owner's own response.
+	respA2, bodyA2 := e.doHeaders(http.MethodPost, path, nil, ownerCookies, map[string]string{"X-CSRF-Token": ownerCSRF, "Idempotency-Key": idemKey})
+	if respA2.StatusCode != http.StatusCreated || string(bodyA2) != string(bodyA) {
+		t.Fatalf("owner replay = %d %s, want identical %s", respA2.StatusCode, bodyA2, bodyA)
+	}
+	// Member B with the same key + body, same org: must NOT replay owner's
+	// response/secret; B gets their own 201 with a distinct key + secret.
+	respB, bodyB := e.doHeaders(http.MethodPost, path, nil, memberCookies, map[string]string{"X-CSRF-Token": memberCSRF, "Idempotency-Key": idemKey})
+	if respB.StatusCode != http.StatusCreated {
+		t.Fatalf("member B create = %d %s, want own 201", respB.StatusCode, bodyB)
+	}
+	var b personalKeySecretResp
+	if err := json.Unmarshal(bodyB, &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Secret == a.Secret || b.Key.KeyID == a.Key.KeyID || strings.Contains(string(bodyB), a.Secret) {
+		t.Fatalf("member B received owner's secret/key: a=%+v b=%+v", a.Key, b.Key)
+	}
+	// Each member's replay still returns their own response.
+	respB2, bodyB2 := e.doHeaders(http.MethodPost, path, nil, memberCookies, map[string]string{"X-CSRF-Token": memberCSRF, "Idempotency-Key": idemKey})
+	if respB2.StatusCode != http.StatusCreated || string(bodyB2) != string(bodyB) {
+		t.Fatalf("member B replay = %d %s, want identical %s", respB2.StatusCode, bodyB2, bodyB)
+	}
+	// Differing body from the same user -> 409 idempotency_conflict.
+	respC, bodyC := e.doHeaders(http.MethodPost, path, map[string]string{"x": "y"}, memberCookies, map[string]string{"X-CSRF-Token": memberCSRF, "Idempotency-Key": idemKey})
+	if respC.StatusCode != http.StatusConflict || errorCodeFromBody(t, bodyC) != "idempotency_conflict" {
+		t.Fatalf("member B conflict = %d %s, want 409 idempotency_conflict", respC.StatusCode, bodyC)
+	}
+
+	// Rotate uses the same per-member scope: owner reusing the same key with a
+	// different endpoint hashes to a distinct record, and member B's rotate
+	// key never replays owner's rotate secret.
+	rotPath := "/console/api/personal/api-key/rotate"
+	t.Cleanup(func() {
+		for _, uid := range []string{e.userID, "usr_member_b"} {
+			_, _ = rds.DelCtx(context.Background(), idempotency.RedisKey(e.orgID+":"+uid, "POST "+rotPath+" "+rotPath, idemKey))
+		}
+	})
+	respRotA, bodyRotA := e.doHeaders(http.MethodPost, rotPath, nil, ownerCookies, map[string]string{"X-CSRF-Token": ownerCSRF, "Idempotency-Key": idemKey})
+	if respRotA.StatusCode != http.StatusOK {
+		t.Fatalf("owner rotate = %d %s", respRotA.StatusCode, bodyRotA)
+	}
+	var rotA personalKeySecretResp
+	if err := json.Unmarshal(bodyRotA, &rotA); err != nil {
+		t.Fatal(err)
+	}
+	respRotB, bodyRotB := e.doHeaders(http.MethodPost, rotPath, nil, memberCookies, map[string]string{"X-CSRF-Token": memberCSRF, "Idempotency-Key": idemKey})
+	if respRotB.StatusCode != http.StatusOK {
+		t.Fatalf("member B rotate = %d %s", respRotB.StatusCode, bodyRotB)
+	}
+	var rotB personalKeySecretResp
+	if err := json.Unmarshal(bodyRotB, &rotB); err != nil {
+		t.Fatal(err)
+	}
+	if rotB.Secret == rotA.Secret || rotB.Key.KeyID == rotA.Key.KeyID || strings.Contains(string(bodyRotB), rotA.Secret) {
+		t.Fatalf("member B rotate replayed owner's secret: a=%+v b=%+v", rotA.Key, rotB.Key)
+	}
+	// Owner replay of rotate returns owner's own rotated secret.
+	respRotA2, bodyRotA2 := e.doHeaders(http.MethodPost, rotPath, nil, ownerCookies, map[string]string{"X-CSRF-Token": ownerCSRF, "Idempotency-Key": idemKey})
+	if respRotA2.StatusCode != http.StatusOK || string(bodyRotA2) != string(bodyRotA) {
+		t.Fatalf("owner rotate replay = %d %s, want identical %s", respRotA2.StatusCode, bodyRotA2, bodyRotA)
 	}
 }

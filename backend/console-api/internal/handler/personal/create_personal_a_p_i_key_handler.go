@@ -28,5 +28,5 @@ func CreatePersonalAPIKeyHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 			httpx.WriteJsonCtx(r.Context(), w, http.StatusCreated, resp)
 		}
 	}
-	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/api-key", access.SessionOrgID, core)
+	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/api-key", access.SessionScopeID, core)
 }

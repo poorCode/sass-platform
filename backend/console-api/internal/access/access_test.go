@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -133,5 +134,31 @@ func TestCleanName(t *testing.T) {
 	_, err = access.CleanName(strings.Repeat("a", 101))
 	if e := wantAppErr(t, err, 400, "validation_failed"); e.Param == nil || *e.Param != "name" {
 		t.Fatalf("long name err = %v", err)
+	}
+}
+
+func TestSessionScopeID(t *testing.T) {
+	t.Parallel()
+	ctx := auth.WithSession(context.Background(), &auth.Session{CurrentOrgID: testOrg, UserID: "usr_dev"})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := access.SessionScopeID(req); got != testOrg+":usr_dev" {
+		t.Fatalf("SessionScopeID(with session) = %q, want %q", got, testOrg+":usr_dev")
+	}
+	// No session, or a partial session, yields "" so idempotency.Wrap disables
+	// dedupe instead of sharing a scope across members.
+	noSess, _ := http.NewRequest(http.MethodPost, "/", nil)
+	if got := access.SessionScopeID(noSess); got != "" {
+		t.Fatalf("SessionScopeID(no session) = %q, want empty", got)
+	}
+	partial, _ := http.NewRequestWithContext(auth.WithSession(context.Background(), &auth.Session{CurrentOrgID: testOrg}), http.MethodPost, "/", nil)
+	if got := access.SessionScopeID(partial); got != "" {
+		t.Fatalf("SessionScopeID(no user) = %q, want empty", got)
+	}
+	partial, _ = http.NewRequestWithContext(auth.WithSession(context.Background(), &auth.Session{UserID: "usr_dev"}), http.MethodPost, "/", nil)
+	if got := access.SessionScopeID(partial); got != "" {
+		t.Fatalf("SessionScopeID(no org) = %q, want empty", got)
 	}
 }

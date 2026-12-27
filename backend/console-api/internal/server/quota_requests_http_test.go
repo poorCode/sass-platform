@@ -1034,3 +1034,72 @@ func TestHTTP_ListMembers_PendingQuotaRequestOwnerAdminOnly(t *testing.T) {
 		}
 	}
 }
+
+// M1: personal quota-request Idempotency-Keys are scoped by (org, user): two
+// members of the same org reusing the same key + body each create their own
+// request (never replaying the other's request_id), while same-user replay and
+// same-user conflict keep working.
+func TestHTTP_QuotaRequests_IdempotencyScopedPerMember(t *testing.T) {
+	e, _ := startServer(t)
+	rds := dbtest.Redis(t)
+	e.seedUser("usr_qri_dev", "mem_qri_dev", "qri-dev@example.com", rbac.RoleDeveloper)
+	ownerCookies, ownerCSRF := e.login(e.email, e.pw)
+	devCookies, devCSRF := e.login("qri-dev@example.com", e.pw)
+
+	path := "/console/api/personal/quota-requests"
+	endpoint := "POST " + path
+	idemKey := "shared-" + strings.ToLower(ids.Real("qridem"))
+	body := `{"requested_pt_micro":350000000,"reason":"same body"}`
+	post := func(cookies []*http.Cookie, csrf, raw string) (*http.Response, []byte) {
+		return e.postRaw(http.MethodPost, path, raw, cookies,
+			map[string]string{"X-CSRF-Token": csrf, "Idempotency-Key": idemKey})
+	}
+	t.Cleanup(func() {
+		for _, uid := range []string{e.userID, "usr_qri_dev"} {
+			_, _ = rds.DelCtx(context.Background(), idempotency.RedisKey(e.orgID+":"+uid, endpoint+" "+path, idemKey))
+		}
+	})
+
+	// Owner creates -> own request_id.
+	respA, bodyA := post(ownerCookies, ownerCSRF, body)
+	if respA.StatusCode != http.StatusCreated {
+		t.Fatalf("owner create = %d %s", respA.StatusCode, bodyA)
+	}
+	var a quotaRequestItem
+	if err := json.Unmarshal(bodyA, &a); err != nil {
+		t.Fatal(err)
+	}
+	// Same-user replay -> identical response.
+	respA2, bodyA2 := post(ownerCookies, ownerCSRF, body)
+	if respA2.StatusCode != http.StatusCreated || string(bodyA2) != string(bodyA) {
+		t.Fatalf("owner replay = %d %s, want identical %s", respA2.StatusCode, bodyA2, bodyA)
+	}
+	// Developer with same key + same body in the same org: gets their own 201
+	// with their own request_id, never owner's.
+	respB, bodyB := post(devCookies, devCSRF, body)
+	if respB.StatusCode != http.StatusCreated {
+		t.Fatalf("dev create = %d %s, want own 201", respB.StatusCode, bodyB)
+	}
+	var b quotaRequestItem
+	if err := json.Unmarshal(bodyB, &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.RequestID == a.RequestID || b.RequestID == "" || strings.Contains(string(bodyB), a.RequestID) {
+		t.Fatalf("dev received owner's request_id: a=%s b=%s", a.RequestID, b.RequestID)
+	}
+	// Dev replay returns dev's own response.
+	respB2, bodyB2 := post(devCookies, devCSRF, body)
+	if respB2.StatusCode != http.StatusCreated || string(bodyB2) != string(bodyB) {
+		t.Fatalf("dev replay = %d %s, want identical %s", respB2.StatusCode, bodyB2, bodyB)
+	}
+	// Same user, differing body -> 409 idempotency_conflict.
+	respC, bodyC := post(devCookies, devCSRF, `{"requested_pt_micro":999000000,"reason":"different"}`)
+	if respC.StatusCode != http.StatusConflict || errorCodeFromBody(t, bodyC) != "idempotency_conflict" {
+		t.Fatalf("dev conflict = %d %s, want 409 idempotency_conflict", respC.StatusCode, bodyC)
+	}
+	// Two rows, one per member.
+	var n int
+	if err := e.db.QueryRow(`SELECT count(*) FROM quota_requests WHERE org_id = $1 AND user_id IN ($2, 'usr_qri_dev')`, e.orgID, e.userID).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("quota_requests rows = %d (%v), want 2", n, err)
+	}
+}
