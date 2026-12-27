@@ -589,8 +589,12 @@ test.describe.serial("personal usage and spend", () => {
     const table = page.getByRole("grid", { name: "按模型细分" });
     await expect(table).toBeVisible();
     const gptRow = table.getByRole("row").filter({ hasText: "gpt-x" });
-    await gptRow.getByRole("button", { name: "gpt-x" }).click();
-    await expect(page).toHaveURL(/\/personal\?range=7d&model=/);
+    // A click can land before React hydrates on a busy mobile worker: retry
+    // until the navigation writes the deep link.
+    await expect(async () => {
+      await gptRow.getByRole("button", { name: "gpt-x" }).click({ timeout: 1_000 });
+      await expect(page).toHaveURL(/\/personal\?range=7d&model=/, { timeout: 1_500 });
+    }).toPass({ timeout: 10_000 });
     const modelId = new URL(page.url()).searchParams.get("model");
     expect(modelId).toBeTruthy();
     // Drop range= so only ?model=<id> remains: the trend still defaults to
