@@ -5,7 +5,9 @@ import { requireSession } from "@/lib/session";
 import { isForbiddenFailure, pageFetch } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { PersonalKeyCard } from "./PersonalKeyCard";
-import type { PersonalAPIKeyResp } from "@/lib/consoleTypes";
+import { PersonalQuotaCard } from "./PersonalQuotaCard";
+import { PersonalQuotaRulesCard } from "./PersonalQuotaRulesCard";
+import type { PersonalAPIKeyResp, PersonalQuotaResp } from "@/lib/consoleTypes";
 
 export const metadata: Metadata = {
   title: getRouteById("personal")?.title,
@@ -18,36 +20,47 @@ export const instant = false;
 
 /**
  * `/personal` — 个人额度 (console-ia §5.9): the session user's own Personal
- * Quota surface (all active roles, own data only). This ticket renders the
- * 「我的 API Key」card (generate → one-time plaintext → forced confirmation;
- * masked display; rotate with confirm → new plaintext); later tickets compose
- * the quota card, KPI, charts, model breakdown, rules card and quota requests
- * onto the same page.
+ * Quota surface (all active roles, own data only). Composes the 个人额度 card
+ * and 额度规则 card (`GET /personal/quota`) with the 「我的 API Key」card
+ * (generate → one-time plaintext → forced confirmation; masked display;
+ * rotate with confirm → new plaintext); later tickets add the KPI row,
+ * charts, model breakdown and quota requests onto the same page.
  */
 export default async function PersonalPage() {
   await requireSession();
-  const keyRes = await pageFetch<PersonalAPIKeyResp>("/personal/api-key");
-  if (!keyRes.ok) {
-    if (isForbiddenFailure(keyRes)) {
+  const [quotaRes, keyRes] = await Promise.all([
+    pageFetch<PersonalQuotaResp>("/personal/quota"),
+    pageFetch<PersonalAPIKeyResp>("/personal/api-key"),
+  ]);
+  const firstFailure = [quotaRes, keyRes].find((r) => !r.ok);
+  if (firstFailure && !firstFailure.ok) {
+    if (isForbiddenFailure(firstFailure)) {
       return (
         <PageContainer width="wide">
-          <ForbiddenCard message={keyRes.message} requestId={keyRes.requestId} />
+          <ForbiddenCard message={firstFailure.message} requestId={firstFailure.requestId} />
         </PageContainer>
       );
     }
     return (
       <PageContainer width="wide">
-        <ConsoleErrorCard message={keyRes.message} requestId={keyRes.requestId} />
+        <ConsoleErrorCard message={firstFailure.message} requestId={firstFailure.requestId} />
         <div>
           <RetryButton />
         </div>
       </PageContainer>
     );
   }
+  if (!quotaRes.ok || !keyRes.ok) {
+    // Unreachable: the first-failure check above returns for any non-ok
+    // result; this guard only narrows the union for TypeScript.
+    return null;
+  }
 
   return (
     <PageContainer width="wide">
       <div className="flex flex-col gap-4" data-testid="personal-page">
+        <PersonalQuotaCard quota={quotaRes.data} />
+        <PersonalQuotaRulesCard quota={quotaRes.data} />
         <PersonalKeyCard
           initialKey={keyRes.data.key}
           hasActiveProject={keyRes.data.has_active_project}

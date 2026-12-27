@@ -49,6 +49,15 @@ export function canSeeLastLogin(role: string | null | undefined): boolean {
   return isRole(role, ["owner", "admin"]);
 }
 
+/**
+ * Personal quota management (`PATCH /members/:id/personal-quota`, the
+ * `personal_quota` field of `GET /members` and the 个人额度 column / 设置额度
+ * dialog): Owner/Admin only (docs/api/console-api.md §3).
+ */
+export function canManagePersonalQuota(role: string | null | undefined): boolean {
+  return isRole(role, ["owner", "admin"]);
+}
+
 /** Roles a caller may assign to a member in the role Select. */
 export function memberRoleOptions(callerRole: string | null | undefined): OrgRole[] {
   if (callerRole === "owner") return ["owner", "admin", "developer", "viewer"];

@@ -172,6 +172,16 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 			},
 			want: map[string]any{"status": "revoked", "last4": "abcd", "project_id": "prj_1"},
 		},
+		{
+			// Personal quota update: before/after only monthly_pt_micro and
+			// source (set | default).
+			action: "personal_quota.update",
+			in: map[string]any{
+				"monthly_pt_micro": 200000000, "source": "set",
+				"user_id": "usr_1", "email": "alice@example.com", "updated_by": "usr_admin",
+			},
+			want: map[string]any{"monthly_pt_micro": 200000000, "source": "set"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.action, func(t *testing.T) {
@@ -480,7 +490,7 @@ func TestWhitelist_EveryContractActionIsListed(t *testing.T) {
 		"member.role_changed", "member.removed", "member.left",
 		"invitation.created", "invitation.resent", "invitation.accepted", "invitation.revoked",
 		"project.created", "project.renamed", "project.archived", "project.unarchived", "project.deleted",
-		"quota.updated",
+		"quota.updated", "personal_quota.update",
 		"org.created", "org.renamed", "org.suspended", "org.resumed",
 		"user.disabled", "user.enabled", "user.password_reset",
 		"model.created", "model.updated", "model.status_changed", "model.price_added",
@@ -499,6 +509,7 @@ func TestWhitelist_EveryContractActionIsListed(t *testing.T) {
 		"effective_from":      "2026-01-01T00:00:00Z", "effective_to": nil,
 		"input_price": 1000000, "output_price": 2000000, "cache_read_price": 250000,
 		"cache_write_price": nil, "reasoning_price": nil, "user_id": "usr_1",
+		"monthly_pt_micro": 200000000, "source": "set",
 	}
 	for _, action := range actions {
 		in := map[string]any{}

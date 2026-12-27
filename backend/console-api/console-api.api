@@ -154,14 +154,72 @@ type PatchOrgReq {
 	Name string `json:"name" validate:"required"`
 }
 
+// PersonalQuotaItem is a member's effective Personal Quota view
+// (docs/api/console-api.md §2.2, ADR-0023): monthly_pt_micro is the effective
+// quota (personal_quotas row value, else the platform default),
+// used_pt_micro the current UTC calendar month's usage_costs pt total (0 when
+// the ledger is empty), and source "set" (admin-set row) or "default"
+// (inherited platform default; a missing row). An explicit row with 0 forbids
+// calls and still reports source "set".
+type PersonalQuotaItem {
+	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+	UsedPTMicro    int64  `json:"used_pt_micro"`
+	Source         string `json:"source"`
+}
+
+// MemberItem is one active member of the session's current org. last_login_at
+// and personal_quota are returned only to Owner/Admin callers; Developer and
+// Viewer responses omit them entirely (not null), matching ADR-0022.
 type MemberItem {
-	ID          string  `json:"id"`
-	UserID      string  `json:"user_id"`
-	Email       string  `json:"email"`
-	Role        string  `json:"role"`
-	Status      string  `json:"status"`
-	JoinedAt    string  `json:"joined_at"`
-	LastLoginAt *string `json:"last_login_at,omitempty"`
+	ID            string             `json:"id"`
+	UserID        string             `json:"user_id"`
+	Email         string             `json:"email"`
+	Role          string             `json:"role"`
+	Status        string             `json:"status"`
+	JoinedAt      string             `json:"joined_at"`
+	LastLoginAt   *string            `json:"last_login_at,omitempty"`
+	PersonalQuota *PersonalQuotaItem `json:"personal_quota,omitempty"`
+}
+
+// PatchMemberPersonalQuotaReq is PATCH /members/:id/personal-quota: :id is the
+// mem_id (same as PATCH /members/:id). monthly_pt_micro is an integer >= 0 in
+// micro-pt (0 = 禁止调用); a missing, non-integer, negative or non-numeric
+// value is 400 validation_failed param monthly_pt_micro.
+type PatchMemberPersonalQuotaReq {
+	ID             string `path:"id"`
+	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+}
+
+// PersonalQuotaPeriodKPI is the current UTC Quota Period's KPI for the
+// session user: requests / total_tokens from usage_aggregates (user dimension)
+// and pt_micro from the usage_costs ledger, with covered_models the number of
+// distinct models with activity in the period.
+type PersonalQuotaPeriodKPI {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
+// PersonalQuotaResp is GET /personal/quota: the session user's effective
+// Personal Quota for the current UTC calendar month (Quota Period).
+// monthly_pt_micro is the effective quota (row value, else the platform
+// default); used_pt_micro the month's usage_costs pt total; remaining_pt_micro
+// = monthly_pt_micro - used_pt_micro (negative when overspent);
+// exhausted = used_pt_micro >= monthly_pt_micro (true for a 0 quota);
+// period_start / period_end / reset_at are the UTC month boundaries (reset_at
+// == period_end); source is "set" | "default".
+type PersonalQuotaResp {
+	MonthlyPTMicro        int64                  `json:"monthly_pt_micro"`
+	UsedPTMicro           int64                  `json:"used_pt_micro"`
+	RemainingPTMicro      int64                  `json:"remaining_pt_micro"`
+	Source                string                 `json:"source"`
+	DefaultMonthlyPTMicro int64                  `json:"default_monthly_pt_micro"`
+	PeriodStart           string                 `json:"period_start"`
+	PeriodEnd             string                 `json:"period_end"`
+	ResetAt               string                 `json:"reset_at"`
+	Exhausted             bool                   `json:"exhausted"`
+	Month                 PersonalQuotaPeriodKPI `json:"month"`
 }
 
 type MemberListResp {
@@ -667,6 +725,9 @@ service console-api {
 	@handler PatchMember
 	patch /members/:id (PatchMemberReq) returns (MemberItem)
 
+	@handler PatchMemberPersonalQuota
+	patch /members/:id/personal-quota (PatchMemberPersonalQuotaReq) returns (MemberItem)
+
 	@handler RemoveMember
 	delete /members/:id (MemberIDReq) returns (StatusResp)
 
@@ -829,5 +890,8 @@ service console-api {
 
 	@handler RotatePersonalAPIKey
 	post /personal/api-key/rotate returns (PersonalAPIKeySecretResp)
+
+	@handler GetPersonalQuota
+	get /personal/quota returns (PersonalQuotaResp)
 }
 

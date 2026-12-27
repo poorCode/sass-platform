@@ -111,6 +111,8 @@ func TestRBACMiddleware_MatrixPerRole(t *testing.T) {
 		{http.MethodGet, "/console/api/personal/api-key", rbac.Read},
 		{http.MethodPost, "/console/api/personal/api-key", rbac.SelfManage},
 		{http.MethodPost, "/console/api/personal/api-key/rotate", rbac.SelfManage},
+		{http.MethodGet, "/console/api/personal/quota", rbac.Read},
+		{http.MethodPatch, "/console/api/members/mem_1/personal-quota", rbac.MemberManage},
 	}
 	users := map[string]string{
 		"owner": "usr_owner", "admin": "usr_admin", "developer": "usr_dev", "viewer": "usr_viewer",
@@ -317,8 +319,8 @@ func TestRBACMiddleware_EveryProtectedContractRouteIsMapped(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no protected routes found in contract")
 	}
-	// 50 contract endpoints - 7 public auth endpoints = 43 protected routes.
-	if checked != 43 {
-		t.Fatalf("checked %d protected routes, want 43", checked)
+	// 52 contract endpoints - 7 public auth endpoints = 45 protected routes.
+	if checked != 45 {
+		t.Fatalf("checked %d protected routes, want 45", checked)
 	}
 }

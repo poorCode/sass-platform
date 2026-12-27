@@ -37,4 +37,23 @@ func TestLoadConsoleAPIYAML_ObservabilityConfig(t *testing.T) {
 	if c.Verbose {
 		t.Fatal("console-api Verbose must stay off")
 	}
+	// Platform default personal quota: 200 pt = 200_000_000 micro-pt (ADR-0023).
+	if c.PersonalQuota.DefaultMonthlyPTMicro != 200_000_000 {
+		t.Fatalf("PersonalQuota.DefaultMonthlyPTMicro = %d, want 200000000", c.PersonalQuota.DefaultMonthlyPTMicro)
+	}
+}
+
+// The code default for the platform default personal quota is 200 pt when
+// the config omits it (zero or negative falls back to 200_000_000 micro-pt).
+func TestEffectivePersonalQuotaMicro_DefaultsTo200PT(t *testing.T) {
+	for _, cfg := range []config.PersonalQuotaConf{{}, {DefaultMonthlyPTMicro: 0}, {DefaultMonthlyPTMicro: -5}} {
+		if got := config.EffectivePersonalQuotaMicro(cfg); got != 200_000_000 {
+			t.Errorf("EffectivePersonalQuotaMicro(%+v) = %d, want 200000000", cfg, got)
+		}
+	}
+	// An explicit positive configuration is honoured (including 0 pt only via
+	// the DB row — a zero config is indistinguishable from unset).
+	if got := config.EffectivePersonalQuotaMicro(config.PersonalQuotaConf{DefaultMonthlyPTMicro: 500_000_000}); got != 500_000_000 {
+		t.Errorf("effective = %d, want 500000000", got)
+	}
 }

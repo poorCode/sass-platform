@@ -10,15 +10,17 @@
 | TPM | 200,000 | 60 秒滑动窗口 | tokens |
 | 并发数 | 50 | 请求级租约（进行中请求数） | 个 |
 | 月度 token 额度 | 10,000,000 | UTC 自然月（每月 1 日 00:00 UTC 重置） | tokens |
+| 个人额度（Personal Quota） | 200 pt（`200_000_000` 微 pt） | UTC 自然月 = Quota Period（每月 1 日 00:00 UTC 重置） | pt（1 pt = 1 USD 的整数微单位） |
 
 - 默认值写配置（可按环境覆盖）；未设置 `Quota` 的 Project 继承平台默认值。
 - 所有维度**都挂 Project**；v1 不做 Key 级限流/配额（**个人额度例外**：见 ADR-0023，挂在 Membership 上的月度 pt 预算与消费的月度 token 额度、RPM、TPM、并发并列判定，Project 维度仍是全部请求的前提）、不做付费套餐/降级层级。
 - **不扣预算模型**：`models.pt_multiplier_micro = 0` 的模型调用不扣个人预算（后续网关个人额度切片起跳过该模型调用时的个人 pt 维度检查，仍受 Project 配额约束）；默认倍率 `1.000000` 表示按列表价折算计费（`docs/data/model-catalog.md` §1-§2）。
 - Quota 配置落库（Project 1—1 Quota，见 #2）；Redis 只存执行态计数，不是事实源。
+- **个人额度（Personal Quota，ADR-0023）**：挂在 **Membership**（`(org_id, user_id)`）上的月度 pt 预算，表 `personal_quotas`（`monthly_pt_micro bigint NOT NULL CHECK (>= 0)`、`updated_by`、`updated_at`，兼容 FK `(org_id, user_id) → memberships`）。**无行 = 继承平台默认个人额度 200 pt（`200_000_000` 微 pt，gateway 与 console-api 各配置一份 `PersonalQuota.DefaultMonthlyPTMicro`，代码默认 200 pt）；显式 `0` = 禁止调用**。生效额度解析：`SELECT monthly_pt_micro FROM personal_quotas WHERE org_id=$1 AND user_id=$2`，无行取默认。已用 pt 以 pt 账本 `usage_costs` 当月 `SUM(pt_micro) WHERE org_id=$1 AND user_id=$2 AND event_time >= 月初 AND event_time < 下月初` 为准（`usage_costs` 由计量消费者在 `usage_events` 同事务写入，见 `docs/data/metering-model.md`）。硬限制：`已用 + 预占 > 额度` 即拒绝后续新请求；**降额度不中断进行中请求**；不扣预算模型（`pt_multiplier_micro = 0`）跳过个人额度检查。个人额度配置缓存键 `quota:personal:cfg:<org_id>:<user_id>`（短 TTL，PG 回源），Owner/Admin 修改额度后删除该键即时生效（`ratelimit.InvalidatePersonalQuota`）。控制面读写见 `docs/api/console-api.md` §2.2 / §2.10。
 
 ## 2. 判定顺序
 
-`鉴权 →（Project 归档/Org 挂起 403）→ 并发 → RPM → TPM（预占）→ 月度额度 → 转发`
+`鉴权 →（Project 归档/Org 挂起 403）→ 并发 → RPM → TPM（预占）→ Project 月度 token 额度 → 个人 pt 额度（仅个人 Key 且模型 pt 倍率 > 0）→ 转发`
 
 - 任一维度超限立即返回 429（错误码见 §5），不再检查后续维度。
 - 判定与扣减在**单个 Lua 脚本**内完成（检查+扣减原子），多实例共享同一 Redis 状态。

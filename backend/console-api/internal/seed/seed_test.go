@@ -287,6 +287,14 @@ func TestRun_SeedsDeterministicFixturesAndIsIdempotent(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM usage_aggregates WHERE org_id = $1 AND bucket_start >= $2`, res.OrgID, time.Now().UTC().Add(-48*time.Hour)).Scan(&recentAgg); err != nil || recentAgg == 0 {
 		t.Fatalf("recent usage aggregates = %d (%v)", recentAgg, err)
 	}
+	// Console org Owners carry a deterministic 42.5 pt personal usage footprint
+	// (30 + 12.5 pt) in the current UTC month for the /personal quota card and
+	// /members 个人额度 column E2E fixtures.
+	var ownerPT int64
+	if err := db.QueryRow(`SELECT coalesce(sum(pt_micro), 0) FROM usage_costs WHERE org_id = $1 AND user_id = $2`,
+		res.ConsoleOrgs[0].ID, res.ConsoleOrgs[0].Owner.ID).Scan(&ownerPT); err != nil || ownerPT != 42_500_000 {
+		t.Fatalf("console org owner personal pt = %d (%v), want 42500000", ownerPT, err)
+	}
 }
 
 func TestRun_EmptySuffixGeneratesAUniqueSafeSuffix(t *testing.T) {

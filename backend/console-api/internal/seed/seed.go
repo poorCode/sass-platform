@@ -57,9 +57,10 @@ const SlotsPerTest = 6
 
 // ConsoleSlots is the number of isolated console Organizations (indexed like
 // token slots: testIndex*6 + project*3 + retry) covering the write-heavy and
-// RBAC console E2E specs (7 test indices x 6 slots; test index 6 is reserved
-// for the /personal Personal API Key flows).
-const ConsoleSlots = 42
+// RBAC console E2E specs (8 test indices x 6 slots; test index 6 is reserved
+// for the /personal Personal API Key flows, test index 7 for the /personal
+// quota card flows and test index 8 for the /members personal quota flows).
+const ConsoleSlots = 54
 
 // Options configures one seed run.
 type Options struct {
@@ -983,6 +984,9 @@ func seedRows(ctx context.Context, db *sql.DB, res *Result, now time.Time, gptID
 	if err := seedAuditEvents(ctx, tx, res, now); err != nil {
 		return err
 	}
+	if err := seedConsolePersonalUsage(ctx, tx, res, base, now, gptID, claudeID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("seed: commit: %w", err)
 	}
@@ -1148,6 +1152,59 @@ func seedRecentUsageAggregates(ctx context.Context, tx *sql.Tx, res *Result, now
 			a.granularity, a.bucket, res.OrgID, a.projectID, res.APIKey.ID, a.modelID,
 			a.requests, a.input, a.output, a.cache, a.total); err != nil {
 			return fmt.Errorf("seed: insert recent aggregate (%s %s %s): %w", a.granularity, a.modelName, a.projectID, err)
+		}
+	}
+	return nil
+}
+
+// seedConsolePersonalUsage gives every isolated console org's Owner a
+// deterministic current-UTC-month personal usage footprint for the /personal
+// quota card and /members 个人额度 column: 30 pt on gpt-x + 12.5 pt on
+// claude-x = 42.5 pt used (of the 200 pt platform default, 21.3%), plus day
+// aggregates for 5 requests / 2,300 tokens / 2 covered models. All timestamps
+// are fixed inside the current UTC month so re-runs stay idempotent.
+func seedConsolePersonalUsage(ctx context.Context, tx *sql.Tx, res *Result, base, now time.Time, gptID, claudeID string) error {
+	day := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	for i := range res.ConsoleOrgs {
+		org := res.ConsoleOrgs[i]
+		at := base.Add(time.Duration(i%50) * time.Minute)
+		rows := []struct {
+			requestID string
+			modelID   string
+			modelName string
+			ptMicro   int64
+		}{
+			{fmt.Sprintf("req_e2e_%s_console_%d_pq1", res.Suffix, i), gptID, "gpt-x", 30_000_000},
+			{fmt.Sprintf("req_e2e_%s_console_%d_pq2", res.Suffix, i), claudeID, "claude-x", 12_500_000},
+		}
+		for _, r := range rows {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_costs
+				(request_id, event_time, org_id, project_id, api_key_id, user_id, model_id, model_name,
+				 list_cost_micro, multiplier_micro, pt_micro, price_version_id)
+				VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1000000, $9, NULL)
+				ON CONFLICT (request_id, event_time) DO NOTHING`,
+				r.requestID, at, org.ID, org.Project.ID, org.APIKey.ID, org.Owner.ID,
+				r.modelID, r.modelName, r.ptMicro); err != nil {
+				return fmt.Errorf("seed: insert console personal usage_costs: %w", err)
+			}
+		}
+		aggs := []struct {
+			modelID string
+			reqs    int64
+			tokens  int64
+		}{
+			{gptID, 3, 1500},
+			{claudeID, 2, 800},
+		}
+		for _, a := range aggs {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
+				(granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id,
+				 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens)
+				VALUES ('day', $1, $2, $3, $4, $5, $6, $7, $8, 0, 0, $8)
+				ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id) DO NOTHING`,
+				day, org.ID, org.Project.ID, org.APIKey.ID, a.modelID, org.Owner.ID, a.reqs, a.tokens); err != nil {
+				return fmt.Errorf("seed: insert console personal usage_aggregates: %w", err)
+			}
 		}
 	}
 	return nil

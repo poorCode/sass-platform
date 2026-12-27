@@ -18,7 +18,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (50 API endpoints + 2 health probes)
+## Endpoints (52 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -39,6 +39,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
 | org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor, `q` email search) |
 | org | PATCH | `/console/api/members/:id` | `org.PatchMemberHandler` | role change |
+| org | PATCH | `/console/api/members/:id/personal-quota` | `org.PatchMemberPersonalQuotaHandler` | set member personal quota (Owner/Admin; audited; instant) |
 | org | DELETE | `/console/api/members/:id` | `org.RemoveMemberHandler` | remove member (last owner rejected) |
 | org | POST | `/console/api/members/leave` | `org.LeaveOrgHandler` | leave current org |
 | org | GET | `/console/api/invitations` | `org.ListInvitationsHandler` | invitations (cursor, `q` email search) |
@@ -129,7 +130,8 @@ Redis:
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
-Usage:
+PersonalQuota:
+  DefaultMonthlyPTMicro: 200000000   # optional; 200 pt default
 DevServer:
   Port: 6060
   EnableMetrics: true
@@ -238,7 +240,33 @@ events and client-errors (`internal/quota`, `internal/usage`,
   stored (already whitelisted + email-masked at write time) and full `ip` /
   `user_agent`.
 - `GET /members`: `last_login_at` is returned to Owner/Admin and omitted for
-  Developer/Viewer (T-AUD-09).
+  Developer/Viewer (T-AUD-09). Owner/Admin also receive each member's
+  `personal_quota: {monthly_pt_micro, used_pt_micro, source}` (effective quota
+  for the current UTC month, used pt from the `usage_costs` ledger, source
+  `set` | `default`); Developer/Viewer omit it entirely (not null).
+- `PATCH /members/:id/personal-quota` (Owner/Admin; `:id` = `mem_id`): body
+  `{monthly_pt_micro}` integer ≥ 0 in micro-pt (`0` = 禁止调用). Missing /
+  non-numeric / non-integer / null / negative values → 400 `validation_failed`
+  param `monthly_pt_micro`; cross-org, removed or unknown members → 404
+  `not_found`; Developer/Viewer → 403 `forbidden`. Upserts `personal_quotas`
+  (`updated_by` = caller) and writes audit `personal_quota.update`
+  (`before`/`after` whitelisted to `monthly_pt_micro` + `source`) in one
+  transaction; after commit deletes the personal quota config cache key
+  `quota:personal:cfg:<org_id>:<user_id>` (`ratelimit.InvalidatePersonalQuota`)
+  so the change takes effect immediately; lowering the quota does not
+  interrupt in-flight requests. Returns the updated member summary.
+- `GET /personal/quota` (any active role, own quota only): effective quota
+  view for the current UTC calendar month (Quota Period) —
+  `monthly_pt_micro` (row value, else platform default 200 pt =
+  `200_000_000`), `used_pt_micro` (current month `usage_costs` sum),
+  `remaining_pt_micro` (= quota − used, negative when overspent), `source`
+  (`set` | `default`), `default_monthly_pt_micro`, `period_start`,
+  `period_end`, `reset_at` (= `period_end`), `exhausted` (`used >= quota`;
+  explicit 0 quota is exhausted) and `month` KPI
+  `{requests, total_tokens, pt_micro, covered_models}` (from
+  `usage_aggregates` day buckets with the `user_id` dimension and
+  `usage_costs`). Personal quota config: `PersonalQuota.DefaultMonthlyPTMicro`
+  (default `200000000` micro-pt; code fallback 200 pt when omitted).
 - `POST /client-errors`: unauthenticated, no CSRF, JSON only; whitelists
   `{route, message ≤1KB, stack ≤8KB, request_id?, user_agent ≤512}`, ignores
   extra keys, `route` must be a relative path starting with `/` (absolute

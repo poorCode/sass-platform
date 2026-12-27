@@ -29,6 +29,13 @@ func memberItemFromView(m *org.Member) types.MemberItem {
 		s := m.LastLoginAt.UTC().Format(time.RFC3339)
 		item.LastLoginAt = &s
 	}
+	if m.PersonalQuota != nil {
+		item.PersonalQuota = &types.PersonalQuotaItem{
+			MonthlyPTMicro: m.PersonalQuota.MonthlyPTMicro,
+			UsedPTMicro:    m.PersonalQuota.UsedPTMicro,
+			Source:         m.PersonalQuota.Source,
+		}
+	}
 	return item
 }
 

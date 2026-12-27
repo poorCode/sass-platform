@@ -36,8 +36,9 @@
 |---|---|---|
 | GET | `/org` | 当前 Org 信息（id、name、status、created_at） |
 | PATCH | `/org` | 改 Org 名称 |
-| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at）；`q` 按邮箱模糊搜索（大小写不敏感） |
+| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at；Owner/Admin 另含 `personal_quota: {monthly_pt_micro, used_pt_micro, source}`）；`q` 按邮箱模糊搜索（大小写不敏感）；Developer/Viewer 响应中省略 `last_login_at` 与 `personal_quota`（不返回 null） |
 | PATCH | `/members/:id` | 改角色（非 Owner 目标；Owner 只能由 Owner 授予/撤销） |
+| PATCH | `/members/:id/personal-quota` | 设置成员个人额度（Owner/Admin）：`:id` 为 `mem_id`；body `{monthly_pt_micro}` 整数 ≥ 0（微 pt，0 = 禁止调用；缺失/非数字/非整数/负数 → 400 `validation_failed` param `monthly_pt_micro`）；同事务写 `personal_quota.update` 审计（before/after 仅 `monthly_pt_micro` 与 `source`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效（降额不中断进行中请求）；跨 Org / 不存在 / 已移除成员 → 404 `not_found`；返回更新后的成员摘要（含 `personal_quota`） |
 | DELETE | `/members/:id` | 移除成员（最后一名 active Owner 拒绝） |
 | POST | `/members/leave` | 当前用户退出当前 Org（最后一名 Owner 拒绝） |
 | GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by）；`q` 按邮箱模糊搜索（大小写不敏感） |
@@ -110,7 +111,17 @@
 | POST | `/personal/api-key/rotate` | 原子创建新 Key（返回 200 `{key, secret}`，明文只返回一次）并吊销旧 Key，重新绑定当前最早的 active Project；无未吊销 Key 或无 active Project → 409 `conflict`（旧 Key 不变）；提交后立即删除旧 Key 的网关鉴权缓存；写审计 `personal_api_key.rotate`；接受可选 `Idempotency-Key` |
 
 - 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无成员 id），任何 active 角色（含 Viewer）可拥有自己的 Personal API Key；任何角色都看不到他人 Key 的明文或元数据。
+
 - 状态机：`active` → `revoked`（终态，`revoked_at` 记录时间）；重置换新即 Key Rotation（旧 Key 立即失效，无宽限期）。Membership 被移除/退出或 User 被停用**不**修改 Key 状态，网关鉴权失败，重新加入/启用后恢复（见 `docs/architecture/data-plane-gateway.md` §2）。
+
+### 2.10 个人额度（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/quota` | 本人当前 Quota Period（UTC 自然月）的个人额度视图：`monthly_pt_micro`（生效额度：`personal_quotas` 行值，无行则平台默认 200 pt = `200_000_000` 微 pt）、`used_pt_micro`（当月经 `usage_costs` pt 账本合计）、`remaining_pt_micro`（= 额度 − 已用，可超支为负）、`source`（`set` 管理员设置 / `default` 平台默认）、`default_monthly_pt_micro`、`period_start` / `period_end` / `reset_at`（UTC 月初与下月月初，RFC 3339，`reset_at` = `period_end`）、`exhausted`（`used_pt_micro >= monthly_pt_micro`，显式 0 额度为 `true`）、`month` 本月 KPI（`{requests, total_tokens, pt_micro, covered_models}`，来自 `usage_aggregates` 日桶的 `user_id` 维度与 `usage_costs`，`covered_models` 为当月有活动的模型数）；只返回会话用户自己的数据 |
+
+- 显式 `monthly_pt_micro = 0` 的 `personal_quotas` 行表示禁止调用（`source: "set"`），只有缺失行才继承平台默认值。
+- 个人额度配置：console-api 与 gateway 各有 `PersonalQuota.DefaultMonthlyPTMicro`（默认 `200000000` 微 pt，代码在配置省略时回退 200 pt）。
 
 > 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
 
@@ -124,6 +135,8 @@
 | 邀请创建 / 重发 / 撤销；成员移除；改非 Owner 角色 | ✓ | ✓ | — | — |
 | 改 Org 名称 | ✓ | ✓ | — | — |
 | 授予 / 撤销 Owner 角色（含 Owner 转移） | ✓ | — | — | — |
+| 读取本人个人额度（`GET /personal/quota`，仅本人） | ✓ | ✓ | ✓ | ✓ |
+| 设置成员个人额度（`PATCH /members/:id/personal-quota`）；`GET /members` 返回 `personal_quota` | ✓ | ✓ | — | — |
 | 查看审计事件 | ✓ | ✓ | — | — |
 | 管理自己的 Personal API Key（查看 / 生成 / 重置，仅本人） | ✓ | ✓ | ✓ | ✓ |
 | 改自己密码 / 退出 Org / 切换 Org | ✓ | ✓ | ✓ | ✓ |
@@ -192,10 +205,10 @@
 ## 9. 审计事件
 
 - `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。Developer/Viewer 调用返回 403 `forbidden`。
-- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、Personal API Key 创建/轮换（`personal_api_key.create` / `personal_api_key.rotate`，目标 `personal_api_key`）、配额变更、Org 改名。
+- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、Personal API Key 创建/轮换（`personal_api_key.create` / `personal_api_key.rotate`，目标 `personal_api_key`）、个人额度设置（`personal_quota.update`，目标 `member`，before/after 仅 `monthly_pt_micro` 与 `source`）、配额变更、Org 改名。
 - 事件字段：`event_id`、`org_id`、`actor`（`usr_…` | `system` | `ops_admin:<opu_id>`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
 - **查询返回字段**（Owner/Admin）：`event_id`、`actor`、`action`、`target`、`before`/`after`（脱敏后）、`ip`、`user_agent`（入库截断 ≤512 字节）、`created_at`；`ip`/`user_agent` 对 Owner/Admin 完整返回（本 Org 安全溯源）。客户端 IP 取 Higress `X-Forwarded-For` 最左有效项，缺失回退 `RemoteAddr`。
-- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，Personal API Key 的 `last4`/`status`/`project_id`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
+- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，Personal API Key 的 `last4`/`status`/`project_id`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，个人额度的 `monthly_pt_micro`/`source`，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
 - **append-only、不可修改**；保留期 **24 个月**，按 `created_at` 月度分区整分区 `DROP`；append-only 由 DB 权限（应用角色仅 `INSERT`/`SELECT`）+ `BEFORE UPDATE OR DELETE` 触发器双保证。
 - 审计写入与业务变更同事务；写入失败则业务回滚返回 500 `internal_error`（不静默丢审计）。
 

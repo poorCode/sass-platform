@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
@@ -35,6 +36,9 @@ type Config struct {
 	// SiteOrigin is the console web origin used to build invitation links
 	// (e.g. https://console.example.com/invite/<token>).
 	SiteOrigin string
+	// DefaultPersonalQuotaMicro is the platform default personal quota in
+	// micro-pt; non-positive falls back to 200 pt (ADR-0023).
+	DefaultPersonalQuotaMicro int64
 }
 
 // Org is the organization view (GET/PATCH /org).
@@ -54,11 +58,12 @@ type RenameOrgInput struct {
 
 // Service implements the org / member / invitation use cases.
 type Service struct {
-	db    *sql.DB
-	rds   *redis.Redis
-	clk   clock.Clock
-	cfg   Config
-	audit *audit.Writer
+	db            *sql.DB
+	rds           *redis.Redis
+	clk           clock.Clock
+	cfg           Config
+	audit         *audit.Writer
+	personalQuota *personalquota.Service
 }
 
 // NewService creates the org Service. rds may be nil (gateway auth-cache
@@ -68,7 +73,10 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		clk = clock.System{}
 	}
 	cfg.SiteOrigin = strings.TrimRight(cfg.SiteOrigin, "/")
-	return &Service{db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{
+		db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now),
+		personalQuota: personalquota.NewService(db, clk, personalquota.Config{DefaultMonthlyPTMicro: cfg.DefaultPersonalQuotaMicro}),
+	}
 }
 
 // invalidateMemberPersonalKeyAuthCache deletes the gateway auth-cache entries
