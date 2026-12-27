@@ -16,6 +16,7 @@ func TestSchema_AllTablesExist(t *testing.T) {
 	want := []string{
 		"organizations", "users", "memberships", "invitations", "sessions", "user_identities",
 		"projects", "api_keys", "quotas", "personal_api_keys", "personal_quotas",
+		"quota_requests",
 		"models", "model_prices",
 		"usage_events", "call_records", "usage_aggregates", "usage_costs",
 		"audit_events", "ops_audit_events",
@@ -72,7 +73,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 	// Tenant-scoped, org-level: org_id must exist.
 	for _, table := range []string{
 		"memberships", "invitations", "projects", "quotas",
-		"api_keys", "personal_quotas", "audit_events", "ops_audit_events", "usage_exports",
+		"api_keys", "personal_quotas", "quota_requests", "audit_events", "ops_audit_events", "usage_exports",
 	} {
 		if !columns(table)["org_id"] {
 			t.Errorf("tenant table %s is missing org_id", table)

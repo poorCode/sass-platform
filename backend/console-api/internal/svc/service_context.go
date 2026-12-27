@@ -19,6 +19,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/projects"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quota"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/usage"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/httpmw"
@@ -39,6 +40,7 @@ type ServiceContext struct {
 	Keys          *keys.Service
 	PersonalKeys  *personalkeys.Service
 	PersonalQuota *personalquota.Service
+	QuotaRequests *quotarequests.Service
 	Quota         *quota.Service
 	Catalog       *catalog.Service
 	Audit         *audit.Service
@@ -85,6 +87,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 	keysSvc := keys.NewService(db, rds, clock.System{})
 	personalKeysSvc := personalkeys.NewService(db, rds, clock.System{})
 	personalQuotaSvc := personalquota.NewService(db, clock.System{}, personalquota.Config{DefaultMonthlyPTMicro: personalQuotaDefault})
+	quotaRequestsSvc := quotarequests.NewService(db, rds, clock.System{}, quotarequests.Config{DefaultPersonalQuotaMicro: personalQuotaDefault})
 	quotaSvc := quota.NewService(db, clock.System{})
 	catalogSvc := catalog.NewService(db, clock.System{})
 	auditSvc := audit.NewService(db)
@@ -104,6 +107,7 @@ func NewServiceContext(c config.Config, db *sql.DB, rds *redis.Redis) *ServiceCo
 		Keys:          keysSvc,
 		PersonalKeys:  personalKeysSvc,
 		PersonalQuota: personalQuotaSvc,
+		QuotaRequests: quotaRequestsSvc,
 		Quota:         quotaSvc,
 		Catalog:       catalogSvc,
 		Audit:         auditSvc,

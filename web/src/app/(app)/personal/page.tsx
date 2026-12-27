@@ -3,6 +3,8 @@ import { PageContainer } from "@/components/shell/PageContainer";
 import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
 import { requireSession } from "@/lib/session";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
 import {
   buildPersonalUsageApiPath,
@@ -12,12 +14,14 @@ import {
 } from "@/lib/personalUsageModel";
 import { PersonalKeyCard } from "./PersonalKeyCard";
 import { PersonalQuotaCard } from "./PersonalQuotaCard";
+import { PersonalQuotaRequestCard } from "./PersonalQuotaRequestCard";
 import { PersonalQuotaRulesCard } from "./PersonalQuotaRulesCard";
 import { PersonalUsageSection } from "./PersonalUsageSection";
 import type {
   PersonalAPIKeyResp,
   PersonalQuotaResp,
   PersonalUsageResp,
+  QuotaRequestListResp,
 } from "@/lib/consoleTypes";
 
 export const metadata: Metadata = {
@@ -35,9 +39,12 @@ export const instant = false;
  * + 额度规则 card (`GET /personal/quota`), the 本月 KPI + 用量与花费 section
  * (`GET /personal/usage`: range presets 今天/近 7 天/近 14 天/近 30 天/自定义
  * ≤ 30 days, 花费/Tokens charts with 总量/按模型 toggles, 按模型细分 table,
- * `?model=` single-model trend) and the 「我的 API Key」card. Range, granularity
- * and model live in the URL query (`?range=&from=&to=&granularity=&model=`)
- * and drive server fetching.
+ * `?model=` single-model trend), the 提额申请 card (submit → pending → cancel
+ * → 「我的申请」 history; `GET/POST /personal/quota-requests`,
+ * `POST /personal/quota-requests/:id/cancel`) and the 「我的 API Key」card.
+ * Range, granularity, model (`?range=&from=&to=&granularity=&model=`) and the
+ * quota-request cursor (`?rcursor=`) live in the URL query and drive server
+ * fetching.
  */
 export default async function PersonalPage({
   searchParams,
@@ -45,6 +52,7 @@ export default async function PersonalPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
+  const requestsCursor = param(params, "rcursor");
   await requireSession();
 
   const now = new Date();
@@ -70,15 +78,19 @@ export default async function PersonalPage({
     to: bounds.to,
     model: modelFilter,
   });
+  const requestsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, cursor: requestsCursor });
 
-  const [quotaRes, keyRes, usageRes] = await Promise.all([
+  const [quotaRes, keyRes, usageRes, requestsRes] = await Promise.all([
     pageFetch<PersonalQuotaResp>("/personal/quota"),
     pageFetch<PersonalAPIKeyResp>("/personal/api-key"),
     pageFetch<PersonalUsageResp>(usagePath),
+    pageFetch<QuotaRequestListResp>(
+      `/personal/quota-requests${requestsQuery ? `?${requestsQuery}` : ""}`,
+    ),
   ]);
-  // Quota/key failures break the page (the quota card and key card are always
-  // rendered); a usage failure renders inline in the usage section.
-  const firstFailure = [quotaRes, keyRes].find((r) => !r.ok);
+  // Quota/key/quota-request failures break the page; a usage failure renders
+  // inline in the usage section.
+  const firstFailure = [quotaRes, keyRes, requestsRes].find((r) => !r.ok);
   if (firstFailure && !firstFailure.ok) {
     if (isForbiddenFailure(firstFailure)) {
       return (
@@ -96,7 +108,7 @@ export default async function PersonalPage({
       </PageContainer>
     );
   }
-  if (!quotaRes.ok || !keyRes.ok) {
+  if (!quotaRes.ok || !keyRes.ok || !requestsRes.ok) {
     // Unreachable: the first-failure check above returns for any non-ok
     // result; this guard only narrows the union for TypeScript.
     return null;
@@ -119,6 +131,11 @@ export default async function PersonalPage({
           modelFilter={modelFilter}
           from={bounds.from}
           to={bounds.to}
+        />
+        <PersonalQuotaRequestCard
+          requests={requestsRes.data.items}
+          nextCursor={requestsRes.data.next_cursor}
+          hasPrev={requestsCursor !== ""}
         />
         <PersonalQuotaRulesCard quota={quotaRes.data} />
         <PersonalKeyCard

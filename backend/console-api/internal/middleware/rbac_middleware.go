@@ -87,11 +87,18 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/personal/api-key"}:         rbac.Read,
 	{http.MethodPost, "/console/api/personal/api-key"}:        rbac.SelfManage,
 	{http.MethodPost, "/console/api/personal/api-key/rotate"}: rbac.SelfManage,
-	// Personal quota / usage (all active roles; own data only).
+	// Personal quota / usage read (all active roles; own data only).
 	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
 	{http.MethodGet, "/console/api/personal/usage"}: rbac.Read,
-	// Personal quota read (all active roles; own quota only).
-	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
+	// Quota Requests (all active roles; own requests only — SelfManage for
+	// writes, Read for the list).
+	{http.MethodPost, "/console/api/personal/quota-requests"}:            rbac.SelfManage,
+	{http.MethodGet, "/console/api/personal/quota-requests"}:             rbac.Read,
+	{http.MethodPost, "/console/api/personal/quota-requests/:id/cancel"}: rbac.SelfManage,
+	// Owner/Admin Quota Request review.
+	{http.MethodGet, "/console/api/quota-requests"}:              rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/approve"}: rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/reject"}:  rbac.MemberManage,
 }
 
 // routePattern is a compiled path pattern of literal and parameter segments.

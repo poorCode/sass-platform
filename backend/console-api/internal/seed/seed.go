@@ -57,16 +57,19 @@ const SlotsPerTest = 6
 
 // ConsoleSlots is the number of isolated console Organizations (indexed like
 // token slots: testIndex*6 + project*3 + retry) covering the write-heavy and
-// RBAC console E2E specs (9 test indices x 6 slots; test index 6 is reserved
+// RBAC console E2E specs (13 test indices x 6 slots; test index 6 is reserved
 // for the /personal Personal API Key flows, test index 7 for the /personal
-// quota card flows, test index 8 for the /members personal quota flows and
-// test index 9 for the /personal usage & spend flows).
-const ConsoleSlots = 60
+// quota card flows, test index 8 for the /members personal quota flows, test
+// index 9 for the /personal quota request flow, test index 10 for the
+// /members quota request review flow, test index 11 for the /members quota
+// request role visibility checks and test index 12 for the /personal usage &
+// spend flows).
+const ConsoleSlots = 78
 
 // PersonalUsageSlotIndex is the console-org test index whose Viewer member
 // carries a deterministic personal usage fixture for the /personal 用量与花费
 // E2E flows (today's hour buckets + this UTC month's day aggregates/costs).
-const PersonalUsageSlotIndex = 9
+const PersonalUsageSlotIndex = 12
 
 // Options configures one seed run.
 type Options struct {
@@ -1217,7 +1220,7 @@ func seedConsolePersonalUsage(ctx context.Context, tx *sql.Tx, res *Result, base
 }
 
 // seedConsolePersonalUsageViews gives the console-org Viewer member of every
-// slot of test index PersonalUsageSlotIndex (indexes 54..59) a deterministic
+// slot of test index PersonalUsageSlotIndex (indexes 72..77) a deterministic
 // personal usage footprint for the /personal 用量与花费 E2E flows. Rows are
 // anchored to the current hour (and the hour before when that stays inside the
 // viewer's local「今天」window — Asia/Shanghai midnight, and the current UTC

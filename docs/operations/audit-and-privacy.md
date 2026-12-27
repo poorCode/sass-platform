@@ -37,6 +37,8 @@
 | `project.created` / `renamed` / `archived` / `unarchived` / `deleted` | `name`、`status` |
 | `quota.updated` | `rpm`、`tpm`、`concurrency`、`monthly_token_quota` |
 | `personal_quota.update` | `monthly_pt_micro`、`source`（`set` / `default`；不含其他成员信息） |
+| `quota_request.create` / `quota_request.cancel` | `requested_pt_micro`、`status`、`reason`（理由截断为 ≤200 字符摘要 + `…`） |
+| `quota_request.approve` / `quota_request.reject` | `requested_pt_micro`、`monthly_pt_micro`、`source`、`status`、`reason`、`note`（理由与备注截断为 ≤200 字符摘要 + `…`；不含申请人邮箱/ID 等其它字段） |
 | `org.created` / `renamed` / `suspended` / `resumed` | `name`、`status` |
 | `user.disabled` / `enabled` / `password_reset` | `status`（`password_reset` 不含任何密码/令牌） |
 | `model.created` / `updated` / `status_changed` / `price_added` | `model_name`、`provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`status`、`deprecated_at`、`pt_multiplier_micro`、`effective_from`、`effective_to`、各价格分项（**绝不含价格之外的凭据**） |
@@ -56,7 +58,7 @@
 
 ## 2. `last_login_at` 可见性（#9 悬挂点定稿）
 
-- `GET /console/api/members`：**Owner/Admin** 返回 `last_login_at` 与 `personal_quota`（`monthly_pt_micro`、`used_pt_micro`、`source`）；**Developer/Viewer** 响应中这些字段省略（不返回 `null`，字段不存在）。
+- `GET /console/api/members`：**Owner/Admin** 返回 `last_login_at`、`personal_quota`（`monthly_pt_micro`、`used_pt_micro`、`source`）与 `pending_quota_request`（`request_id`、`requested_pt_micro`、`created_at`，仅当该成员有待审批提额申请时出现）；**Developer/Viewer** 响应中这些字段省略（不返回 `null`，字段不存在）。
 - `GET /ops/api/users`（ops 跨 Org 查询）不受此限，返回 `last_login_at`。
 - 前端成员表对无该字段的角色不渲染「最后登录」列。
 

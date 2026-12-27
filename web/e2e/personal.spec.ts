@@ -369,7 +369,7 @@ test.describe.serial("members personal quota column and set-quota dialog", () =>
  * with their independent 总量 / 按模型 toggles (legend per model), the 按模型
  * 细分 table (dot, requests, tokens, cache hit rate, pt, share bar) and the
  * `?model=` single-model daily trend deep link with 清除模型选择. Uses the
- * isolated console-org Viewer of test index 9 whose deterministic fixture is
+ * isolated console-org Viewer of test index 12 whose deterministic fixture is
  * 3 requests / 3,700 tokens / 6.00 pt on gpt-x (2,500 tokens, 25.0% cache
  * hit, 3.50 pt, 58.3%) and claude-x (1,200 tokens, 20.0% cache hit, 2.50 pt,
  * 41.7%), with an owner noise row that must stay invisible.
@@ -380,8 +380,8 @@ test.describe.serial("personal usage and spend", () => {
   }, testInfo) => {
     test.slow();
     const seed = loadSeed();
-    // Slot index 9 is reserved for the /personal usage & spend flows.
-    const org = oneTimeSlot(seed.console_orgs, testInfo, 9);
+    // Slot index 12 is reserved for the /personal usage & spend flows.
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
     await login(page, org.member);
     await page.goto("/personal");
 
@@ -557,7 +557,7 @@ test.describe.serial("personal usage and spend", () => {
     page,
   }, testInfo) => {
     const seed = loadSeed();
-    const org = oneTimeSlot(seed.console_orgs, testInfo, 9);
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
     await login(page, org.member);
     await page.goto("/personal");
     const table = page.getByRole("grid", { name: "按模型细分" });
@@ -580,7 +580,7 @@ test.describe.serial("personal usage and spend", () => {
     page,
   }, testInfo) => {
     const seed = loadSeed();
-    const org = oneTimeSlot(seed.console_orgs, testInfo, 9);
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
     await login(page, org.member);
     await page.goto("/personal?model=mdl_pu_gpt");
     // Unknown ids fall back to the raw filter with an empty trend rather than
@@ -607,7 +607,7 @@ test.describe.serial("personal usage and spend", () => {
     page,
   }, testInfo) => {
     const seed = loadSeed();
-    const fresh = oneTimeSlot(seed.console_orgs, testInfo, 9).fresh_owner;
+    const fresh = oneTimeSlot(seed.console_orgs, testInfo, 12).fresh_owner;
     await login(page, fresh);
     await page.goto("/personal");
 

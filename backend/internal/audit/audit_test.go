@@ -182,6 +182,52 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 			},
 			want: map[string]any{"monthly_pt_micro": 200000000, "source": "set"},
 		},
+		{
+			// Quota Request create: only the requested amount, status and the
+			// (length-capped) reason; no user identifiers.
+			action: "quota_request.create",
+			in: map[string]any{
+				"requested_pt_micro": 400000000, "status": "pending", "reason": "need more budget",
+				"user_id": "usr_1", "email": "alice@example.com", "org_id": "org_a",
+			},
+			want: map[string]any{"requested_pt_micro": 400000000, "status": "pending", "reason": "need more budget"},
+		},
+		{
+			// Quota Request cancel: status change only (with the requested
+			// amount and reason).
+			action: "quota_request.cancel",
+			in: map[string]any{
+				"requested_pt_micro": 400000000, "status": "cancelled", "reason": "changed my mind",
+				"decided_by": "usr_1", "user_id": "usr_1",
+			},
+			want: map[string]any{"requested_pt_micro": 400000000, "status": "cancelled", "reason": "changed my mind"},
+		},
+		{
+			// Quota Request approve: request fields plus the before/after
+			// monthly quota + source of the member's Personal Quota.
+			action: "quota_request.approve",
+			in: map[string]any{
+				"requested_pt_micro": 400000000, "monthly_pt_micro": 400000000, "source": "set",
+				"status": "approved", "reason": "more calls",
+				"user_id": "usr_1", "decided_by": "usr_admin", "email": "alice@example.com",
+			},
+			want: map[string]any{
+				"requested_pt_micro": 400000000, "monthly_pt_micro": 400000000, "source": "set",
+				"status": "approved", "reason": "more calls",
+			},
+		},
+		{
+			// Quota Request reject: no quota change; optional decision note.
+			action: "quota_request.reject",
+			in: map[string]any{
+				"requested_pt_micro": 400000000, "status": "rejected", "reason": "more calls",
+				"note": "use non-budget models", "user_id": "usr_1", "decided_by": "usr_admin",
+			},
+			want: map[string]any{
+				"requested_pt_micro": 400000000, "status": "rejected", "reason": "more calls",
+				"note": "use non-budget models",
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.action, func(t *testing.T) {
@@ -209,6 +255,29 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Quota Request free text (reason / note) is user-supplied: the audit payload
+// keeps only a length-capped summary (200 runes + …), never the full text.
+func TestWhitelist_QuotaRequestTextIsTruncated(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("需", 500)
+	got := audit.Whitelist("quota_request.reject", map[string]any{
+		"requested_pt_micro": 1, "status": "rejected", "reason": long, "note": long,
+	})
+	reason, _ := got["reason"].(string)
+	note, _ := got["note"].(string)
+	if r := []rune(reason); len(r) != 201 || r[200] != '…' {
+		t.Fatalf("reason = %d runes ending %q, want 200 runes + …", len(r), r[len(r)-1])
+	}
+	if n := []rune(note); len(n) != 201 || n[200] != '…' {
+		t.Fatalf("note = %d runes, want 200 runes + …", len(n))
+	}
+	// Short text passes through unchanged.
+	short := audit.Whitelist("quota_request.create", map[string]any{"reason": "短理由"})
+	if short["reason"] != "短理由" {
+		t.Fatalf("short reason = %v, want unchanged", short["reason"])
 	}
 }
 

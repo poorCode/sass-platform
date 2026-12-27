@@ -2,12 +2,20 @@ import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
 import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import {
+  isForbiddenFailure,
+  pageFetch,
+  param,
+  type PageResult,
+  type SearchParams,
+} from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
-import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
+import { CONSOLE_LIST_LIMIT, canManagePersonalQuota } from "@/lib/consoleModel";
+import { quotaRequestStatusFromQuery } from "@/lib/quotaRequestModel";
 import { getRouteById } from "@/lib/routes";
 import { MembersManager } from "./MembersManager";
 import type {
+  AdminQuotaRequestListResp,
   InvitationListResp,
   MemberListResp,
   OrgItem,
@@ -24,11 +32,13 @@ export const instant = false;
 
 /**
  * `/members` — 成员与组织 (console-ia §5.6): members table (role Select,
- * remove with the current password, last_login_at only for Owner/Admin),
- * invitations table (create → one-time invite link + token, resend, revoke),
+ * remove with the current password, last_login_at / personal_quota /
+ * pending_quota_request only for Owner/Admin), invitations table (create →
+ * one-time invite link + token, resend, revoke), 提额申请 section (Owner/Admin
+ * only: status filter `?rq_status=` + cursor `?rcursor=`, approve / reject),
  * Organization rename, org switcher and leave-org (confirm). Member /
- * invitation / org management is Owner/Admin; Owner-role changes are
- * Owner-only (`lib/consoleModel` RBAC helpers).
+ * invitation / org management and quota request review are Owner/Admin;
+ * Owner-role changes are Owner-only (`lib/consoleModel` RBAC helpers).
  */
 export default async function MembersPage({
   searchParams,
@@ -41,15 +51,31 @@ export default async function MembersPage({
   const invitationQ = param(params, "iq");
   const memberCursor = param(params, "mcursor");
   const invitationCursor = param(params, "icursor");
+  const requestStatus = quotaRequestStatusFromQuery(param(params, "rq_status"));
+  const requestCursor = param(params, "rcursor");
   const membersQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: memberQ.trim(), cursor: memberCursor });
   const invitationsQuery = buildQueryString({ limit: CONSOLE_LIST_LIMIT, q: invitationQ.trim(), cursor: invitationCursor });
-  const [orgRes, membersRes, invitationsRes] = await Promise.all([
+  const requestsQuery = buildQueryString({
+    limit: CONSOLE_LIST_LIMIT,
+    status: requestStatus,
+    cursor: requestCursor,
+  });
+
+  // The Owner/Admin quota-request list is only fetched for roles allowed to
+  // see the section; Developer/Viewer never hit the endpoint (no 403 card).
+  const canReviewRequests = canManagePersonalQuota(session.role);
+  const requestsPromise: Promise<PageResult<AdminQuotaRequestListResp>> = canReviewRequests
+    ? pageFetch<AdminQuotaRequestListResp>(`/quota-requests${requestsQuery ? `?${requestsQuery}` : ""}`)
+    : Promise.resolve({ ok: true, data: { items: [], next_cursor: null } });
+
+  const [orgRes, membersRes, invitationsRes, requestsRes] = await Promise.all([
     pageFetch<OrgItem>("/org"),
     pageFetch<MemberListResp>(`/members${membersQuery ? `?${membersQuery}` : ""}`),
     pageFetch<InvitationListResp>(`/invitations${invitationsQuery ? `?${invitationsQuery}` : ""}`),
+    requestsPromise,
   ]);
 
-  const firstFailure = [orgRes, membersRes, invitationsRes].find((r) => !r.ok);
+  const firstFailure = [orgRes, membersRes, invitationsRes, requestsRes].find((r) => !r.ok);
   if (firstFailure && !firstFailure.ok) {
     if (isForbiddenFailure(firstFailure)) {
       return (
@@ -81,6 +107,10 @@ export default async function MembersPage({
         invitationQ={invitationQ}
         invitationCursor={invitationCursor}
         invitationNextCursor={invitationsRes.ok ? invitationsRes.data.next_cursor : null}
+        quotaRequests={requestsRes.ok ? requestsRes.data.items : []}
+        quotaRequestStatus={requestStatus}
+        quotaRequestCursor={requestCursor}
+        quotaRequestNextCursor={requestsRes.ok ? requestsRes.data.next_cursor : null}
       />
     </PageContainer>
   );

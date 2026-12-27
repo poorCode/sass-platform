@@ -18,7 +18,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (53 API endpoints + 2 health probes)
+## Endpoints (59 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -37,7 +37,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | auth | GET | `/console/api/auth/reset-password/:token` | `auth.ValidateResetTokenHandler` | unauthenticated reset token validation `{valid}` (no token-state distinction) |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
-| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor, `q` email search) |
+| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor, `q` email search; Owner/Admin also `personal_quota` + `pending_quota_request`) |
 | org | PATCH | `/console/api/members/:id` | `org.PatchMemberHandler` | role change |
 | org | PATCH | `/console/api/members/:id/personal-quota` | `org.PatchMemberPersonalQuotaHandler` | set member personal quota (Owner/Admin; audited; instant) |
 | org | DELETE | `/console/api/members/:id` | `org.RemoveMemberHandler` | remove member (last owner rejected) |
@@ -73,6 +73,12 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | models | GET | `/console/api/models/summary` | `models.GetModelSummaryHandler` | callable / non-budget counts + max/min current input price |
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
 | personal | GET | `/console/api/personal/usage` | `personal.GetPersonalUsageHandler` | own usage + pt spend (hour/day buckets, totals, by_model; `model`, ≤30 days) |
+| personal | POST | `/console/api/personal/quota-requests` | `personal.CreatePersonalQuotaRequestHandler` | submit own Quota Request (201; 409 if pending; Idempotency-Key) |
+| personal | GET | `/console/api/personal/quota-requests` | `personal.ListPersonalQuotaRequestsHandler` | own Quota Requests (all statuses, cursor) |
+| personal | POST | `/console/api/personal/quota-requests/:id/cancel` | `personal.CancelPersonalQuotaRequestHandler` | cancel own pending request |
+| quotarequests | GET | `/console/api/quota-requests` | `quotarequests.ListQuotaRequestsHandler` | org Quota Requests (Owner/Admin; `status` filter default pending; cursor) |
+| quotarequests | POST | `/console/api/quota-requests/:id/approve` | `quotarequests.ApproveQuotaRequestHandler` | approve (sets member quota; audited; instant; not own request) |
+| quotarequests | POST | `/console/api/quota-requests/:id/reject` | `quotarequests.RejectQuotaRequestHandler` | reject with optional note (quota unchanged; not own request) |
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
 > is implemented in IMP-05..IMP-08 (IMP-05 auth/session, IMP-06 org/members/
@@ -244,7 +250,27 @@ events and client-errors (`internal/quota`, `internal/usage`,
   Developer/Viewer (T-AUD-09). Owner/Admin also receive each member's
   `personal_quota: {monthly_pt_micro, used_pt_micro, source}` (effective quota
   for the current UTC month, used pt from the `usage_costs` ledger, source
-  `set` | `default`); Developer/Viewer omit it entirely (not null).
+  `set` | `default`) and `pending_quota_request: {request_id,
+  requested_pt_micro, created_at}` when the member has a pending Quota
+  Request; Developer/Viewer omit both entirely (not null).
+- Quota Requests (PQ-07; GLOSSARY.md Quota Request, ADR-0023):
+  `POST /personal/quota-requests` `{requested_pt_micro (> 0 integer), reason
+  (trimmed 1..500)}` → 201, 409 `conflict` when the caller already has a
+  pending request (partial unique index), 400 `validation_failed` param
+  `requested_pt_micro` | `reason`, optional `Idempotency-Key`, audit
+  `quota_request.create`; `GET /personal/quota-requests` own rows all statuses
+  created_at DESC cursor; `POST /personal/quota-requests/:id/cancel` own
+  pending only (409 `conflict` otherwise, 404 for others/cross-org), audit
+  `quota_request.cancel`. Owner/Admin: `GET /quota-requests` (`status` =
+  pending (default) | approved | rejected | cancelled | all, invalid 400
+  `validation_failed` param `status`; items include applicant `user_id` +
+  `email`), `POST /quota-requests/:id/approve` (pending only else 409; own
+  request 403; sets `personal_quotas.monthly_pt_micro = requested_pt_micro` +
+  `updated_by` in the same transaction, audit `quota_request.approve` with
+  before/after `monthly_pt_micro`/`source`/`requested_pt_micro`/`status`/
+  `reason`, deletes `quota:personal:cfg:<org_id>:<user_id>` after commit),
+  `POST /quota-requests/:id/reject` `{note? (≤500)}` (pending only else 409;
+  own request 403; quota unchanged, audit `quota_request.reject`)." 
 - `PATCH /members/:id/personal-quota` (Owner/Admin; `:id` = `mem_id`): body
   `{monthly_pt_micro}` integer ≥ 0 in micro-pt (`0` = 禁止调用). Missing /
   non-numeric / non-integer / null / negative values → 400 `validation_failed`
