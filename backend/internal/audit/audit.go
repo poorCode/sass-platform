@@ -61,12 +61,16 @@ var (
 	// personalQuotaKeys: before/after only the effective quota (micro-pt) and
 	// its source (default | set) — never other members' data (audit-and-privacy §1.3).
 	personalQuotaKeys = []string{"monthly_pt_micro", "source"}
-	// quotaRequestKeys: a member's Quota Request — the requested amount, the
-	// status, the reason and the optional decision note, plus (when an
-	// approval changes the quota) the member's monthly_pt_micro + source.
-	// reason/note are user-supplied text capped at 500 chars by the schema and
-	// truncated to quotaRequestTextLimit when written (audit-and-privacy §1.3).
-	quotaRequestKeys = []string{
+	// quotaRequestMemberKeys: a Quota Request create/cancel (by the member) —
+	// only the requested amount, status and reason (audit-and-privacy §1.3:
+	// monthly_pt_micro/source/note are approve/reject-only). reason is
+	// user-supplied text capped at 500 chars by the schema and truncated to
+	// quotaRequestTextLimit when written.
+	quotaRequestMemberKeys = []string{"requested_pt_micro", "status", "reason"}
+	// quotaRequestDecideKeys: Quota Request approve/reject (by an Owner/Admin)
+	// — the member keys plus the before/after effective quota
+	// (monthly_pt_micro + source) and the optional decision note.
+	quotaRequestDecideKeys = []string{
 		"requested_pt_micro", "monthly_pt_micro", "source", "status", "reason", "note",
 	}
 	orgKeys   = []string{"name", "status"}
@@ -118,10 +122,10 @@ var allowedKeys = map[string][]string{
 	// Quota Request lifecycle (GLOSSARY.md Quota Request, ADR-0023): create
 	// and cancel by the member, approve/reject by an Owner/Admin (never their
 	// own request). before/after only amounts, status, source, reason, note.
-	"quota_request.create":  quotaRequestKeys,
-	"quota_request.cancel":  quotaRequestKeys,
-	"quota_request.approve": quotaRequestKeys,
-	"quota_request.reject":  quotaRequestKeys,
+	"quota_request.create":  quotaRequestMemberKeys,
+	"quota_request.cancel":  quotaRequestMemberKeys,
+	"quota_request.approve": quotaRequestDecideKeys,
+	"quota_request.reject":  quotaRequestDecideKeys,
 
 	"org.created":   orgKeys,
 	"org.renamed":   orgKeys,

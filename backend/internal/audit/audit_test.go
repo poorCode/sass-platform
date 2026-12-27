@@ -184,20 +184,23 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 		},
 		{
 			// Quota Request create: only the requested amount, status and the
-			// (length-capped) reason; no user identifiers.
+			// (length-capped) reason; approve/reject-only fields
+			// (monthly_pt_micro/source/note) and user identifiers are dropped.
 			action: "quota_request.create",
 			in: map[string]any{
 				"requested_pt_micro": 400000000, "status": "pending", "reason": "need more budget",
+				"monthly_pt_micro": 400000000, "source": "set", "note": "stray note",
 				"user_id": "usr_1", "email": "alice@example.com", "org_id": "org_a",
 			},
 			want: map[string]any{"requested_pt_micro": 400000000, "status": "pending", "reason": "need more budget"},
 		},
 		{
 			// Quota Request cancel: status change only (with the requested
-			// amount and reason).
+			// amount and reason); approve/reject-only fields are dropped.
 			action: "quota_request.cancel",
 			in: map[string]any{
 				"requested_pt_micro": 400000000, "status": "cancelled", "reason": "changed my mind",
+				"monthly_pt_micro": 400000000, "source": "set", "note": "stray note",
 				"decided_by": "usr_1", "user_id": "usr_1",
 			},
 			want: map[string]any{"requested_pt_micro": 400000000, "status": "cancelled", "reason": "changed my mind"},
