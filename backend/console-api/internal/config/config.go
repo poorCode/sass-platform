@@ -25,8 +25,9 @@ type Config struct {
 	Auth AuthConf
 
 	// PersonalQuota configures the platform default personal quota
-	// (ADR-0023, docs/data/quota-and-rate-limit.md §1).
-	PersonalQuota PersonalQuotaConf
+	// (ADR-0023, docs/data/quota-and-rate-limit.md §1); optional — omitted
+	// sections fall back to 200 pt (DefaultMonthlyPTMicroDefault).
+	PersonalQuota PersonalQuotaConf `json:",optional"`
 }
 
 // DefaultMonthlyPTMicroDefault is the platform default personal quota: 200 pt

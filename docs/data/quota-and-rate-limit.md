@@ -78,7 +78,7 @@
 - 配额由 **Owner/Admin** 权限语义修改，但 **v1 仅平台内部操作**（内部接口/后台任务，不进公开控制面 API）；控制台只展示当前配额与近 30 天峰值用量（页面在 #11）。
 - 配额变更即时生效（更新 DB 为准；Redis 配额配置短 TTL 或变更时删除缓存）；写控制面审计事件（actor、动作、目标 project、前值/后值、时间）。
 - Key 级限流：v1 不做，所有限流维度挂 Project（个人额度的 pt 预算按 Membership 维度判定，见 ADR-0023；不按 Key 维度限流）。
-- **个人额度配置**：gateway 与 console-api 各配置一份 `PersonalQuota.DefaultMonthlyPTMicro`（代码默认 200 pt = `200_000_000` 微 pt；gateway `etc/gateway.yaml` 的 `PersonalQuota` 段同时配置 `CacheTTL: 10s`）。网关通过 `PGPersonalQuotaSource` 读取 `personal_quotas`（Redis 缓存键 `quota:personal:cfg:<org_id>:<user_id>` 短 TTL，PG 回源且为权威；无行取默认，显式 `0` = 禁止调用）；Owner/Admin 修改额度或批准提额后删除该缓存键即时生效。个人额度（Personal Quota）不进 `/ops`，由控制面 `/members` 设置（见 `docs/api/console-api.md` §2.2）。
+- **个人额度配置**：gateway 与 console-api 各配置一份 `PersonalQuota.DefaultMonthlyPTMicro`（代码默认 200 pt = `200_000_000` 微 pt；gateway `etc/gateway.yaml` 与 console-api `etc/console-api.yaml` 均带 `PersonalQuota` 段，配置省略时回退 200 pt；gateway 的 `PersonalQuota` 段另配置 `CacheTTL: 10s`）。网关通过 `PGPersonalQuotaSource` 读取 `personal_quotas`（Redis 缓存键 `quota:personal:cfg:<org_id>:<user_id>` 短 TTL，PG 回源且为权威；无行取默认，显式 `0` = 禁止调用）；Owner/Admin 修改额度或批准提额后删除该缓存键即时生效。个人额度（Personal Quota）不进 `/ops`，由控制面 `/members` 设置（见 `docs/api/console-api.md` §2.2）。
 
 ## 8. 悬挂点
 

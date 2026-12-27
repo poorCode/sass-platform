@@ -44,6 +44,7 @@ console-api/internal/access
 console-api/internal/projects
 console-api/internal/keys
 console-api/internal/personalkeys
+console-api/internal/personalquota
 console-api/internal/quotarequests
 internal/metering
 gateway/internal/auth
