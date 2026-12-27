@@ -48,7 +48,7 @@ func TestTPM_SlicesReserveAndReconcile(t *testing.T) {
 		}
 
 		// Reconcile: actual 120 < reserved 300 → delta -180.
-		rel, err := res.Lease.Release(ctx, 120)
+		rel, err := res.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 120})
 		if err != nil {
 			t.Fatalf("Release: %v", err)
 		}
@@ -81,7 +81,7 @@ func TestTPM_SlicesReserveAndReconcile(t *testing.T) {
 			t.Errorf("res2 RemainingTokens = %d, want 380", res2.RemainingTokens)
 		}
 		// Actual 600 > reserved 500 → positive delta +100.
-		rel2, err := res2.Lease.Release(ctx, 600)
+		rel2, err := res2.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 600})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +192,7 @@ func TestTPM_SlicesReserveAndReconcile(t *testing.T) {
 		if v := redisGet(t, rds, outside); v != "" {
 			t.Errorf("slice outside the window was not cleaned: %q", v)
 		}
-		if _, err := res.Lease.Release(ctx, 10); err != nil {
+		if _, err := res.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -224,7 +224,7 @@ func TestTPM_SlicesReserveAndReconcile(t *testing.T) {
 		if n := redisInt(t, rds, ratelimit.TPMTotalKey(pid)); n != 33 {
 			t.Errorf("tpm total = %d, want 33", n)
 		}
-		if _, err := res.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -255,7 +255,7 @@ func TestTPM_ReleaseInLaterSliceClampsNegativeCounters(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(120 * time.Millisecond)
-	rel, err := res.Lease.Release(ctx, 40) // delta -60 in a fresh slice
+	rel, err := res.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 40}) // delta -60 in a fresh slice
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +273,7 @@ func TestTPM_ReleaseInLaterSliceClampsNegativeCounters(t *testing.T) {
 	if !next.Allowed {
 		t.Fatalf("next rejected: %s", next.Dimension)
 	}
-	if _, err := next.Lease.Release(ctx, 100); err != nil {
+	if _, err := next.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 100}); err != nil {
 		t.Fatal(err)
 	}
 }

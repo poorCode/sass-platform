@@ -39,7 +39,7 @@ func TestAtomicity_ConcurrentGoroutinesNeverOvershoot(t *testing.T) {
 				}
 				if res.Allowed {
 					allowed.Add(1)
-					if _, err := res.Lease.Release(context.Background(), 1); err != nil {
+					if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 1}); err != nil {
 						t.Errorf("Release: %v", err)
 					}
 				} else {
@@ -95,7 +95,7 @@ func TestAtomicity_ConcurrentGoroutinesNeverOvershoot(t *testing.T) {
 				mu.Unlock()
 				time.Sleep(5 * time.Millisecond)
 				held.Add(-1)
-				if _, err := res.Lease.Release(context.Background(), 1); err != nil {
+				if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 1}); err != nil {
 					t.Errorf("Release: %v", err)
 				}
 			}()
@@ -160,7 +160,7 @@ func TestAtomicity_ConcurrentGoroutinesNeverOvershoot(t *testing.T) {
 			t.Errorf("TPM total = %d, want %d", n, limit)
 		}
 		for _, le := range leases {
-			if _, err := le.Release(context.Background(), reserve); err != nil {
+			if _, err := le.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: reserve}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -214,7 +214,7 @@ func TestAtomicity_ConcurrentGoroutinesNeverOvershoot(t *testing.T) {
 			t.Errorf("monthly used = %d, want %d", n, quota)
 		}
 		for _, le := range leases {
-			if _, err := le.Release(context.Background(), reserve); err != nil {
+			if _, err := le.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: reserve}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -246,7 +246,7 @@ func TestAtomicity_ConcurrentGoroutinesNeverOvershoot(t *testing.T) {
 					t.Errorf("unexpected rejection: %s", res.Dimension)
 					return
 				}
-				rel, err := res.Lease.Release(context.Background(), actual)
+				rel, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: actual})
 				if err != nil {
 					t.Errorf("Release: %v", err)
 					return

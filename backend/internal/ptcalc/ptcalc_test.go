@@ -171,6 +171,91 @@ func TestEventPT_OverflowSafe(t *testing.T) {
 	}
 }
 
+// T-PQ-10 (reservation formula, ADR-0023, docs/data/quota-and-rate-limit.md
+// §3): the personal quota reservation is the same pt rule as the ledger
+// applied to input estimate + min(max_completion_tokens, model max output):
+// per-component half-up list cost, then multiplier half-up.
+func TestReservePT_FormulaDefaultsZeroMultiplierAndRounding(t *testing.T) {
+	t.Parallel()
+	prices := ptcalc.UsagePrices{Input: 1_000_000, Output: 2_000_000}
+	cases := []struct {
+		name          string
+		prices        ptcalc.UsagePrices
+		inputEst      int64
+		maxCompletion int64
+		modelMaxOut   int64
+		multiplier    int64
+		want          int64
+	}{
+		// Reserve the explicit max_completion_tokens when below the model cap:
+		// 3 in @ $1/1M = 3 + 64 out @ $2/1M = 128 -> 131 micro-pt.
+		{"explicit max_completion_tokens", prices, 3, 64, 4096, 1_000_000, 131},
+		// Unspecified (0) uses the model default output limit:
+		// 3 + 4096 * 2 = 8195.
+		{"missing max_completion_tokens uses model default", prices, 3, 0, 4096, 1_000_000, 8195},
+		// Negative values are treated as unspecified.
+		{"negative max_completion_tokens uses model default", prices, 3, -5, 4096, 1_000_000, 8195},
+		// Above the model cap: capped at the model max output.
+		{"max_completion_tokens capped at model max output", prices, 3, 100000, 4096, 1_000_000, 8195},
+		// Embeddings-style call (no output limit): input only.
+		{"no output tokens", prices, 3, 0, 0, 1_000_000, 3},
+		// Non-budget model (multiplier 0): always 0 pt.
+		{"non-budget multiplier zero", prices, 1_000_000, 1_000_000, 1_000_000, 0, 0},
+		// No current price version (all zero prices): 0 pt.
+		{"no price", ptcalc.UsagePrices{}, 1_000_000, 1_000_000, 1_000_000, 1_500_000, 0},
+		// Fractional multiplier: list 1,000,000 * 1.5 = 1,500,000.
+		{"fractional multiplier", prices, 1_000_000, 0, 0, 1_500_000, 1_500_000},
+		// Per-component half-up rounding before summing:
+		// 1 token @ 500_001 = 0.500001 -> 1; two components -> 2, not 1.
+		{"per-component half-up rounding", ptcalc.UsagePrices{Input: 500_001, Output: 500_001}, 1, 1, 1, 1_000_000, 2},
+		// Half-up on the multiplier:
+		// 1 micro * 0.5 = 0.5 -> 1; 1 micro * 0.499999 -> 0.
+		{"multiplier rounds half up", ptcalc.UsagePrices{Input: 1_000_000}, 1, 0, 0, 500_000, 1},
+		{"multiplier rounds down below half", ptcalc.UsagePrices{Input: 1_000_000}, 1, 0, 0, 499_999, 0},
+		// Negative input estimate clamps to zero.
+		{"negative input estimate", prices, -5, 0, 0, 1_000_000, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ptcalc.ReservePT(tc.prices, tc.inputEst, tc.maxCompletion, tc.modelMaxOut, tc.multiplier)
+			if got != tc.want {
+				t.Fatalf("ReservePT = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// T-PQ-10: the reservation and the ledger event pt share one rounding rule:
+// ReservePT(prices, in, out, out, multiplier) == EventPT(prices, in, out, 0, multiplier).pt.
+func TestReservePT_MatchesEventPTLedgerRule(t *testing.T) {
+	t.Parallel()
+	prices := ptcalc.UsagePrices{Input: 1_250_000, Output: 3_750_000, CacheRead: int64Ptr(500_000)}
+	for _, tc := range []struct{ in, out, mult int64 }{
+		{3, 64, 1_000_000},
+		{1_000_000, 250_000, 1_500_000},
+		{7, 13, 333_333},
+		{100, 100, 0},
+	} {
+		_, want := ptcalc.EventPT(prices, tc.in, tc.out, 0, tc.mult)
+		got := ptcalc.ReservePT(prices, tc.in, tc.out, tc.out, tc.mult)
+		if got != want {
+			t.Errorf("ReservePT(%d,%d,%d) = %d, EventPT pt = %d", tc.in, tc.out, tc.mult, got, want)
+		}
+	}
+}
+
+// T-PQ-10: reservation arithmetic is overflow-safe (saturates at MaxInt64).
+func TestReservePT_OverflowSafe(t *testing.T) {
+	t.Parallel()
+	got := ptcalc.ReservePT(
+		ptcalc.UsagePrices{Input: math.MaxInt64, Output: math.MaxInt64},
+		math.MaxInt64, math.MaxInt64, math.MaxInt64, ptcalc.DefaultMultiplierMicro,
+	)
+	if got != math.MaxInt64 {
+		t.Fatalf("overflow ReservePT = %d, want MaxInt64", got)
+	}
+}
+
 // T-PQ-10: overflow-safe integer arithmetic (no wraparound to a negative
 // value); results saturate at math.MaxInt64.
 func TestDiscount_OverflowSafe(t *testing.T) {

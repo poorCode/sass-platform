@@ -56,6 +56,12 @@ type Config struct {
 	// in Redis before re-reading (default 10s; PATCH /ops/api/projects/:id/quota
 	// also invalidates the cache explicitly and bumps catalog:version).
 	QuotaCacheTTL time.Duration
+	// DefaultPersonalQuotaMicro is the platform default monthly personal
+	// quota in micro-pt for members without a personal_quotas row, used when
+	// no PersonalQuotaSource is configured or the source returns a negative
+	// value (ADR-0023; default 200 pt = 200_000_000). An explicit 0 from the
+	// source is preserved (forbids calls).
+	DefaultPersonalQuotaMicro int64
 }
 
 func defaultConfig(c Config) Config {
@@ -96,6 +102,9 @@ func defaultConfig(c Config) Config {
 	if c.QuotaCacheTTL <= 0 {
 		c.QuotaCacheTTL = 10 * time.Second
 	}
+	if c.DefaultPersonalQuotaMicro <= 0 {
+		c.DefaultPersonalQuotaMicro = DefaultPersonalQuotaMicro
+	}
 	return c
 }
 
@@ -127,10 +136,11 @@ type Stats struct {
 // Limiter is the quota/rate-limit engine. Create it with New and reuse it
 // across requests; it is safe for concurrent use.
 type Limiter struct {
-	rds    *redis.Redis
-	quotas QuotaSource
-	cfg    Config
-	obs    Observer
+	rds      *redis.Redis
+	quotas   QuotaSource
+	personal PersonalQuotaSource
+	cfg      Config
+	obs      Observer
 
 	failOpenCount atomic.Uint64
 	rejectedCount atomic.Uint64
@@ -144,6 +154,17 @@ func WithObserver(o Observer) Option {
 	return func(l *Limiter) {
 		if o != nil {
 			l.obs = o
+		}
+	}
+}
+
+// WithPersonalQuotaSource installs the Personal Quota resolver (typically
+// PGPersonalQuotaSource). nil is ignored (the limiter then uses
+// Config.DefaultPersonalQuotaMicro).
+func WithPersonalQuotaSource(s PersonalQuotaSource) Option {
+	return func(l *Limiter) {
+		if s != nil {
+			l.personal = s
 		}
 	}
 }

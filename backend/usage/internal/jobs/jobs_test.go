@@ -293,3 +293,87 @@ func TestRunDaily_RetentionFailureDoesNotStopLaterSteps(t *testing.T) {
 		t.Fatalf("retention failure signal = %+v, want SignalRetention with error detail", retSig)
 	}
 }
+
+// T-PQ-05: the daily run also reconciles each member's personal pt counter
+// from the usage_costs pt ledger (usage_costs SUM(pt_micro) for the current
+// UTC month), reports the result in DailyReport.PersonalReconcile, corrects
+// the Redis personal counter and emits a reconcile_diff signal for the diff.
+func TestRunDaily_PersonalQuotaReconciliation(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	rds := dbtest.Redis(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 16, 3, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
+		if _, err := partition.EnsureMonth(ctx, db, tb, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	suffix := strings.ToLower(ids.Real(""))
+	orgID := "org_jobs_pq_" + suffix
+	userID := "usr_jobs_pq_" + suffix
+	pkey := ratelimit.PersonalQuotaKey(orgID, userID, now)
+	t.Cleanup(func() {
+		_, _ = rds.DelCtx(context.Background(), pkey,
+			ratelimit.PersonalQuotaCacheKey(orgID, userID))
+	})
+
+	// Ledger rows for the member this month: 120 + 80 = 200 micro-pt, plus a
+	// Project API Key row (NULL user_id) that must be ignored.
+	if _, err := db.Exec(`INSERT INTO usage_costs (request_id, event_time, org_id, project_id, api_key_id, user_id, model_id, model_name, list_cost_micro, multiplier_micro, pt_micro)
+		VALUES ('req_pq1', $1, $2, 'prj_1', 'key_p', $3, 'm', 'm', 120, 1000000, 120),
+		       ('req_pq2', $1, $2, 'prj_1', 'key_p', $3, 'm', 'm', 80, 1000000, 80),
+		       ('req_pq3', $1, $2, 'prj_1', 'key_proj', NULL, 'm', 'm', 500, 1000000, 500)`,
+		now, orgID, userID); err != nil {
+		t.Fatal(err)
+	}
+	// Drifted Redis counter: 999 vs ledger 200.
+	if _, err := rds.DoCtx(ctx, "SET", pkey, 999); err != nil {
+		t.Fatal(err)
+	}
+
+	o := &obs{}
+	runner := jobs.New(db, rds, jobs.Config{
+		Clock:               clock.NewFake(now),
+		LookbackDays:        1,
+		Observer:            o,
+		LockKey:             0x1234abe0,
+		ReconcileProjectIDs: []string{"prj_none_pq_" + suffix},
+		ReconcilePersonal:   []ratelimit.PersonalMember{{OrgID: orgID, UserID: userID}},
+	})
+	rep, err := runner.RunDaily(ctx)
+	if err != nil {
+		t.Fatalf("RunDaily: %v", err)
+	}
+	if rep.Skipped {
+		t.Fatal("RunDaily skipped unexpectedly")
+	}
+	if rep.PersonalReconcile == nil || rep.PersonalReconcile.Month != "202612" ||
+		rep.PersonalReconcile.FixedCount != 1 || rep.PersonalReconcile.MembersChecked != 1 {
+		t.Fatalf("personal reconcile report = %+v", rep.PersonalReconcile)
+	}
+	if got, err := rds.GetCtx(ctx, pkey); err != nil || got != "200" {
+		t.Fatalf("redis personal counter = %q (err %v), want 200", got, err)
+	}
+	// A reconcile_diff signal is emitted for the personal correction with the
+	// raw pt diff and ratio, and the org/user detail.
+	var personalSig *metering.Signal
+	o.mu.Lock()
+	for i := range o.signals {
+		if o.signals[i].Kind == metering.SignalReconcileDiff && o.signals[i].OrgID == orgID && o.signals[i].UserID == userID {
+			personalSig = &o.signals[i]
+		}
+	}
+	o.mu.Unlock()
+	if personalSig == nil {
+		t.Fatalf("missing personal reconcile_diff signal in %+v", o.signals)
+	}
+	if personalSig.Count != 999-200 {
+		t.Errorf("personal diff Count = %d, want %d", personalSig.Count, 999-200)
+	}
+	if want := float64(999-200) / 200; personalSig.Ratio != want {
+		t.Errorf("personal diff Ratio = %v, want %v", personalSig.Ratio, want)
+	}
+	if !personalSig.Time.Equal(now) {
+		t.Errorf("personal diff Time = %v, want injected clock %v", personalSig.Time, now)
+	}
+}

@@ -119,6 +119,44 @@ func EventPT(p UsagePrices, inputTokens, outputTokens, cacheReadTokens, multipli
 	return listMicro, ptMicro
 }
 
+// ReservePT returns the personal quota reservation in pt micro-units for one
+// request (ADR-0023, docs/data/quota-and-rate-limit.md §3):
+//
+//	reserved_pt_micro = EventPT(prices, inputEstimate, reserveOutput, 0, multiplier).pt
+//
+// where reserveOutput = min(maxCompletionTokens, modelMaxOutputTokens) and an
+// unspecified/non-positive maxCompletionTokens uses the model max output (the
+// same TPM/monthly reservation split, estimator.Reserve). It shares the ledger
+// rounding rule (per-component half-up, then multiplier half-up): a zero
+// multiplier (不扣预算模型), zero prices (no current price version) and
+// non-positive input estimate all yield 0 pt; results saturate at MaxInt64.
+func ReservePT(prices UsagePrices, inputEstimate, maxCompletionTokens, modelMaxOutputTokens, multiplier int64) int64 {
+	input := inputEstimate
+	if input < 0 {
+		input = 0
+	}
+	output := ReserveOutputTokens(maxCompletionTokens, modelMaxOutputTokens)
+	_, pt := EventPT(prices, input, output, 0, multiplier)
+	return pt
+}
+
+// ReserveOutputTokens returns min(maxCompletionTokens, modelMaxOutputTokens):
+// non-positive maxCompletionTokens means unspecified and uses the model
+// output limit; negative limits clamp to zero (embeddings have no output).
+func ReserveOutputTokens(maxCompletionTokens, modelMaxOutputTokens int64) int64 {
+	output := maxCompletionTokens
+	if output <= 0 {
+		output = modelMaxOutputTokens
+	}
+	if modelMaxOutputTokens < output {
+		output = modelMaxOutputTokens
+	}
+	if output < 0 {
+		output = 0
+	}
+	return output
+}
+
 // component computes tokens/1e6 × price, rounded half up, with saturation at
 // math.MaxInt64 (no int64 wraparound for huge token counts or prices).
 func component(tokens, price int64) int64 {

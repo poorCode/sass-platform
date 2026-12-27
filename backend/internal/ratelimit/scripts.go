@@ -9,6 +9,7 @@ package ratelimit
 //	rl:tpm:<project_id>:<slice>                 string counters, one per slice (default 1s), PX = slice TTL (120s)
 //	rl:tpm:total:<project_id>                   string counter mirror of TPM reservations (PX = slice TTL)
 //	quota:month:<project_id>:<yyyymm>           string counter, UTC natural month, PXAT = next month start + 7d
+//	quota:personal:<org_id>:<user_id>:<yyyymm>  string counter (micro-pt), UTC natural month, PXAT = next month start + 7d
 //
 // rl:conc:exp is the lease expiry index used to satisfy the documented
 // crash-release guarantee ("租约 TTL 120s 后自然释放"): expired entries are
@@ -22,9 +23,9 @@ package ratelimit
 
 // acquireScript is the single atomic decision + deduction script
 // (docs/data/quota-and-rate-limit.md §2, §3): concurrency → RPM → TPM → monthly
-// quota, in that order; the first exceeded dimension rejects immediately and
-// all earlier mutations are rolled back so a rejected request consumes nothing
-// in any dimension.
+// quota → personal pt quota, in that order; the first exceeded dimension
+// rejects immediately and all earlier mutations are rolled back so a rejected
+// request consumes nothing in any dimension.
 //
 // KEYS:
 //
@@ -49,14 +50,19 @@ package ratelimit
 //	11 slice_ttl_ms
 //	12 tpm_prefix        (rl:tpm:<pid>:)
 //	13 monthly_prefix    (quota:month:<pid>:)
+//	14 personal_flag     (1 = personal dimension enabled, 0 = skipped)
+//	15 personal_quota    (monthly personal quota, micro-pt)
+//	16 reserve_pt        (pt reservation in micro-pt)
+//	17 personal_prefix   (quota:personal:<org_id>:<user_id>:)
 //
 // Returns (all integers):
 //
 //	{decision, limit_requests, remaining_requests, reset_requests_ms,
 //	 limit_tokens, remaining_tokens, reset_tokens_ms, retry_after_ms,
-//	 monthly_used}
+//	 monthly_used, personal_used}
 //
-// decision: 0 allowed, 1 concurrency, 2 rpm, 3 tpm, 4 monthly quota.
+// decision: 0 allowed, 1 concurrency, 2 rpm, 3 tpm, 4 monthly quota,
+// 5 personal quota.
 const acquireScript = `
 -- civil_from_days / days_from_civil are Howard Hinnant's proleptic Gregorian
 -- calendar algorithms; os.date is not available in Redis Lua.
@@ -101,6 +107,15 @@ local lease_ttl_ms = tonumber(ARGV[10])
 local slice_ttl_ms = tonumber(ARGV[11])
 local tpm_prefix = ARGV[12]
 local monthly_prefix = ARGV[13]
+local personal_flag = tonumber(ARGV[14]) or 0
+local personal_quota = tonumber(ARGV[15]) or 0
+local reserve_pt = tonumber(ARGV[16]) or 0
+if reserve_pt < 0 then reserve_pt = 0 end
+local personal_prefix = ARGV[17]
+if personal_flag ~= 1 then
+  personal_quota = 0
+  reserve_pt = 0
+end
 
 local current_slice = math.floor(now_ms / slice_ms)
 local state_ttl_ms = lease_ttl_ms * 2
@@ -152,14 +167,18 @@ local function tpm_snapshot()
   return sum, reset_ms
 end
 
-local function monthly_key()
+local function month_key(prefix)
   local day = math.floor(now_ms / 1000 / 86400)
   local y, m = civil_from_days(day)
   local ny, nm = y, m + 1
   if nm > 12 then nm = 1; ny = ny + 1 end
   local next_month_start_s = days_from_civil(ny, nm, 1) * 86400
   local expire_ms = (next_month_start_s + 7 * 86400) * 1000
-  return monthly_prefix .. string.format('%04d%02d', y, m), expire_ms
+  return prefix .. string.format('%04d%02d', y, m), expire_ms
+end
+
+local function monthly_key()
+  return month_key(monthly_prefix)
 end
 
 -- rollback_conc undoes this request's concurrency lease (only if it is ours).
@@ -197,7 +216,7 @@ if after_inc > conc_limit then
     retry_ms = tonumber(first[2]) - now_ms
     if retry_ms < 1 then retry_ms = 1 end
   end
-  return {1, rpm_limit, rpm_remaining, rpm_reset, tpm_limit, tpm_remaining, tpm_reset, retry_ms, monthly_used}
+  return {1, rpm_limit, rpm_remaining, rpm_reset, tpm_limit, tpm_remaining, tpm_reset, retry_ms, monthly_used, 0}
 end
 redis.call('SET', KEYS[2], '1', 'PX', lease_ttl_ms)
 redis.call('ZADD', KEYS[3], now_ms + lease_ttl_ms, rid)
@@ -211,7 +230,7 @@ if rpm_count >= rpm_limit then
   local tpm_sum, tpm_reset = tpm_snapshot()
   local tpm_remaining = tpm_limit - tpm_sum
   if tpm_remaining < 0 then tpm_remaining = 0 end
-  return {2, rpm_limit, 0, rpm_reset, tpm_limit, tpm_remaining, tpm_reset, rpm_reset, monthly_used}
+  return {2, rpm_limit, 0, rpm_reset, tpm_limit, tpm_remaining, tpm_reset, rpm_reset, monthly_used, 0}
 end
 redis.call('ZADD', KEYS[4], now_ms, rid)
 redis.call('PEXPIRE', KEYS[4], window_ms + 1000)
@@ -229,7 +248,7 @@ if tpm_sum + reserve > tpm_limit then
   redis.call('ZREM', KEYS[4], rid)
   local retry_ms = tpm_reset_before
   if retry_ms < 1 then retry_ms = 1 end
-  return {3, rpm_limit, rpm_remaining_before, rpm_reset, tpm_limit, tpm_remaining_before, tpm_reset_before, retry_ms, monthly_used}
+  return {3, rpm_limit, rpm_remaining_before, rpm_reset, tpm_limit, tpm_remaining_before, tpm_reset_before, retry_ms, monthly_used, 0}
 end
 local tpm_remaining_after = tpm_limit - (tpm_sum + reserve)
 if tpm_remaining_after < 0 then tpm_remaining_after = 0 end
@@ -257,19 +276,46 @@ if monthly_used + reserve > monthly_quota then
     local tv = redis.call('INCRBY', KEYS[5], -reserve)
     if tv == 0 then redis.call('DEL', KEYS[5]) end
   end
-  return {4, rpm_limit, rpm_remaining_before, rpm_reset, tpm_limit, tpm_remaining_before, tpm_reset_before, 0, monthly_used}
+  return {4, rpm_limit, rpm_remaining_before, rpm_reset, tpm_limit, tpm_remaining_before, tpm_reset_before, 0, monthly_used, 0}
 end
 if reserve > 0 then
   monthly_used = redis.call('INCRBY', mkey, reserve)
   redis.call('PEXPIREAT', mkey, monthly_expire_ms)
 end
-return {0, rpm_limit, rpm_remaining_after, rpm_reset, tpm_limit, tpm_remaining_after, tpm_reset_after, 0, monthly_used}
+
+-- 5) Personal quota (Personal API Keys only; skipped for 不扣预算模型):
+-- reserve pt on entry, TTL to end of month + 7 days. A rejection rolls back
+-- concurrency, RPM, TPM and the project monthly reservation.
+local personal_used = 0
+if personal_flag == 1 then
+  local pkey, personal_expire_ms = month_key(personal_prefix)
+  personal_used = tonumber(redis.call('GET', pkey) or '0')
+  if personal_used + reserve_pt > personal_quota then
+    rollback_conc()
+    redis.call('ZREM', KEYS[4], rid)
+    if reserve > 0 then
+      local slice_key = tpm_prefix .. tostring(current_slice)
+      local sv = redis.call('INCRBY', slice_key, -reserve)
+      if sv == 0 then redis.call('DEL', slice_key) end
+      local tv = redis.call('INCRBY', KEYS[5], -reserve)
+      if tv == 0 then redis.call('DEL', KEYS[5]) end
+      monthly_used = redis.call('INCRBY', mkey, -reserve)
+      if monthly_used == 0 then redis.call('DEL', mkey) end
+    end
+    return {5, rpm_limit, rpm_remaining_before, rpm_reset, tpm_limit, tpm_remaining_before, tpm_reset_before, 0, monthly_used, personal_used}
+  end
+  if reserve_pt > 0 then
+    personal_used = redis.call('INCRBY', pkey, reserve_pt)
+    redis.call('PEXPIREAT', pkey, personal_expire_ms)
+  end
+end
+return {0, rpm_limit, rpm_remaining_after, rpm_reset, tpm_limit, tpm_remaining_after, tpm_reset_after, 0, monthly_used, personal_used}
 `
 
 // releaseScript releases the concurrency lease (only if still held) and
 // applies the reserve-then-reconcile delta (actual - reserved, may be
-// negative) to the current TPM slice, the TPM total mirror and the monthly
-// quota counter.
+// negative) to the current TPM slice, the TPM total mirror, the monthly quota
+// counter and (when enabled) the personal pt counter (delta in micro-pt).
 //
 // KEYS:
 //
@@ -286,8 +332,12 @@ return {0, rpm_limit, rpm_remaining_after, rpm_reset, tpm_limit, tpm_remaining_a
 //	4 slice_ttl_ms
 //	5 tpm_prefix
 //	6 monthly_prefix
+//	7 personal_flag (1 = personal dimension was reserved)
+//	8 personal_prefix (quota:personal:<org_id>:<user_id>:)
+//	9 personal_delta (actual pt - reserved pt, signed, micro-pt)
 //
-// Returns {conc_released, slice_value, total_value, monthly_value}.
+// Returns {conc_released, slice_value, total_value, monthly_value,
+// personal_value}.
 const releaseScript = `
 local function civil_from_days(z)
   z = z + 719468
@@ -320,6 +370,9 @@ local slice_ms = tonumber(ARGV[3])
 local slice_ttl_ms = tonumber(ARGV[4])
 local tpm_prefix = ARGV[5]
 local monthly_prefix = ARGV[6]
+local personal_flag = tonumber(ARGV[7]) or 0
+local personal_prefix = ARGV[8]
+local personal_delta = tonumber(ARGV[9]) or 0
 
 local released = 0
 if redis.call('EXISTS', KEYS[2]) == 1 then
@@ -376,7 +429,24 @@ else
   total_val = tonumber(redis.call('GET', KEYS[4]) or '0')
   monthly_val = tonumber(redis.call('GET', mkey) or '0')
 end
-return {released, slice_val, total_val, monthly_val}
+
+-- Personal pt counter: reconcile by actual pt - reserved pt (signed); a
+-- counter driven below zero clamps at zero (same as the monthly counter).
+local personal_val = 0
+if personal_flag == 1 then
+  local pkey = personal_prefix .. string.format('%04d%02d', y, m)
+  if personal_delta ~= 0 then
+    personal_val = redis.call('INCRBY', pkey, personal_delta)
+    if personal_val < 0 then
+      personal_val = 0
+      redis.call('SET', pkey, '0')
+    end
+    redis.call('PEXPIREAT', pkey, monthly_expire_ms)
+  else
+    personal_val = tonumber(redis.call('GET', pkey) or '0')
+  end
+end
+return {released, slice_val, total_val, monthly_val, personal_val}
 `
 
 // heartbeatScript renews a concurrency lease if it is still alive. A lease
