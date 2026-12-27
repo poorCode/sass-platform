@@ -97,8 +97,17 @@ func TestReconcilePersonalQuota_FixesRedisFromUsageCosts(t *testing.T) {
 		mu.Unlock()
 	})
 
+	// Restrict the run to this test's fixtures: the shared Redis holds other
+	// concurrently running tests' personal counters (gateway HTTP tests), and
+	// an unfiltered pass would both report their diffs and rewrite their keys.
+	members := []ratelimit.PersonalMember{
+		{OrgID: orgID, UserID: userID},
+		{OrgID: orgID, UserID: otherUser},
+		{OrgID: otherOrg, UserID: otherOrgUser},
+	}
 	report, err := ratelimit.ReconcilePersonalQuota(ctx, db, rds, ratelimit.ReconcilePersonalOptions{
 		Now:      now,
+		Members:  members,
 		Observer: rdsObserver,
 	})
 	if err != nil {
@@ -185,7 +194,7 @@ func TestReconcilePersonalQuota_FixesRedisFromUsageCosts(t *testing.T) {
 	mu.Lock()
 	events = nil
 	mu.Unlock()
-	report2, err := ratelimit.ReconcilePersonalQuota(ctx, db, rds, ratelimit.ReconcilePersonalOptions{Now: now, Observer: rdsObserver})
+	report2, err := ratelimit.ReconcilePersonalQuota(ctx, db, rds, ratelimit.ReconcilePersonalOptions{Now: now, Members: members, Observer: rdsObserver})
 	if err != nil {
 		t.Fatalf("second ReconcilePersonalQuota: %v", err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/testutil/fakerouter"
 )
 
@@ -55,7 +56,24 @@ func seedPersonalKey(t *testing.T, e *fullEnv, projectID string) personalKey {
 		}
 	}
 	t.Cleanup(func() {
-		_, _ = e.rds.DelCtx(context.Background(), apikey.AuthCacheKey(pk.hash))
+		ctx := context.Background()
+		keys := []string{apikey.AuthCacheKey(pk.hash), ratelimit.PersonalQuotaCacheKey(e.orgID, pk.userID)}
+		// Remove the member's personal pt counters too: the shared test Redis
+		// must not retain quota:personal:<org>:<user>:<yyyymm> keys for the
+		// daily reconciliation job (or other unfiltered scans) to pick up.
+		var cur uint64
+		for {
+			ks, next, err := e.rds.ScanCtx(ctx, cur, ratelimit.PersonalQuotaPrefix(e.orgID, pk.userID)+"*", 500)
+			if err != nil {
+				break
+			}
+			keys = append(keys, ks...)
+			if next == 0 {
+				break
+			}
+			cur = next
+		}
+		_, _ = e.rds.DelCtx(ctx, keys...)
 	})
 	return pk
 }
