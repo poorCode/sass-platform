@@ -5,8 +5,8 @@ Next.js 16.5 App Router console, copied from `heroui-template@44ca0a1`
 removed (IMP-01 / T-WEB-07).
 
 - Route Config (`src/lib/routes.tsx`) is the single source of navigation: the
-  seven `(app)` routes (概览, API Key 管理, 用量查询, 调用记录, 项目, 成员与组织,
-  个人额度) plus the footer group (接入文档 link + 退出登录 action). The shell
+  eight `(app)` routes (概览, API Key 管理, 用量查询, 调用记录, 项目, 成员与组织,
+  个人额度, 模型价格) plus the footer group (接入文档 link + 退出登录 action). The shell
   (`components/shell`), Primitives (`components/ui`), Chart Primitives
   (`components/charts`) and layout constants (`src/lib/layout.ts`) are retained.
 - UI copy is Chinese only; light theme only (`data-theme="light"`).
