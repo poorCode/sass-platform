@@ -65,18 +65,60 @@ func TestHTTP_ModelPTMultiplier(t *testing.T) {
 		t.Fatalf("negative create code=%q param=%q", code, param)
 	}
 
-	// Create with a non-integer / string type → 400 validation_failed.
-	resp = e.do(http.MethodPost, "/ops/api/models", map[string]any{
-		"model_name": "pt-bad-model", "provider": "p", "router_model_id": "r",
-		"modalities": []string{"text"}, "context_window": 10, "max_output_tokens": 10,
-		"pt_multiplier_micro": "1.5",
-	}, cookies, h)
-	if resp.StatusCode != http.StatusBadRequest {
-		b, _ := io.ReadAll(resp.Body)
-		t.Fatalf("invalid create status = %d %s", resp.StatusCode, b)
+	// Create with a non-integer / wrong type (float, string number, non-numeric
+	// string, bool, overflow) → 400 validation_failed param pt_multiplier_micro.
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{"float", 1.5},
+		{"numeric string", "1"},
+		{"string float", "1.5"},
+		{"non-numeric string", "abc"},
+		{"bool", true},
+		{"overflow int64", json.Number("9223372036854775808")},
+	} {
+		t.Run("create "+tc.name, func(t *testing.T) {
+			resp := e.do(http.MethodPost, "/ops/api/models", map[string]any{
+				"model_name": "pt-bad-model", "provider": "p", "router_model_id": "r",
+				"modalities": []string{"text"}, "context_window": 10, "max_output_tokens": 10,
+				"pt_multiplier_micro": tc.val,
+			}, cookies, h)
+			if resp.StatusCode != http.StatusBadRequest {
+				b, _ := io.ReadAll(resp.Body)
+				t.Fatalf("create %s status = %d %s", tc.name, resp.StatusCode, b)
+			}
+			if code, param := errorFields(t, resp); code != "validation_failed" || param != "pt_multiplier_micro" {
+				t.Fatalf("create %s code=%q param=%q, want validation_failed param pt_multiplier_micro", tc.name, code, param)
+			}
+		})
 	}
-	if code := errorCode(t, resp); code != "validation_failed" && code != "invalid_request" {
-		t.Fatalf("invalid create code = %q, want validation_failed/invalid_request", code)
+
+	// PATCH with non-integer / wrong types → 400 validation_failed param
+	// pt_multiplier_micro (same strict contract as create).
+	for _, tc := range []struct {
+		name string
+		val  any
+	}{
+		{"float", 1.5},
+		{"numeric string", "1"},
+		{"string float", "1.5"},
+		{"non-numeric string", "abc"},
+		{"bool", true},
+		{"overflow int64", json.Number("9223372036854775808")},
+	} {
+		t.Run("patch "+tc.name, func(t *testing.T) {
+			resp := e.do(http.MethodPatch, "/ops/api/models/"+id, map[string]any{
+				"pt_multiplier_micro": tc.val, "version": 1,
+			}, cookies, h)
+			if resp.StatusCode != http.StatusBadRequest {
+				b, _ := io.ReadAll(resp.Body)
+				t.Fatalf("patch %s status = %d %s", tc.name, resp.StatusCode, b)
+			}
+			if code, param := errorFields(t, resp); code != "validation_failed" || param != "pt_multiplier_micro" {
+				t.Fatalf("patch %s code=%q param=%q, want validation_failed param pt_multiplier_micro", tc.name, code, param)
+			}
+		})
 	}
 
 	// PATCH negative → 400 validation_failed param pt_multiplier_micro.

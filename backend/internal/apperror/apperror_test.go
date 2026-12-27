@@ -301,6 +301,18 @@ func TestParseError_MapsFieldNotSetToValidationFailed(t *testing.T) {
 		{errors.New(`type mismatch for field "email", expect "string", actual "number"`), 400, "validation_failed", "email"},
 		{errors.New("string: `{not json`, error: `invalid character`"), 400, "invalid_request", ""},
 		{errors.New("unexpected end of JSON input"), 400, "invalid_request", ""},
+		// encoding/json unmarshal type errors carry the struct field name
+		// before " of type"; map them to validation_failed with that param.
+		{errors.New("json: cannot unmarshal number 1.5 into Go struct field CreateModelReq.pt_multiplier_micro of type int64"), 400, "validation_failed", "pt_multiplier_micro"},
+		{errors.New("json: cannot unmarshal string into Go struct field PatchMemberPersonalQuotaReq.monthly_pt_micro of type int64"), 400, "validation_failed", "monthly_pt_micro"},
+		{errors.New("json: cannot unmarshal bool into Go struct field CreateQuotaRequestReq.requested_pt_micro of type int64"), 400, "validation_failed", "requested_pt_micro"},
+		// Wrapped errors are still recognised.
+		{fmt.Errorf("parse body: %w", errors.New("json: cannot unmarshal number 9223372036854775808 into Go struct field CreateModelReq.pt_multiplier_micro of type int64")), 400, "validation_failed", "pt_multiplier_micro"},
+		// No struct field (Go value target) or non-unmarshal error falls back
+		// to invalid_request without a param.
+		{errors.New("json: cannot unmarshal number 1.5 into Go value of type int64"), 400, "invalid_request", ""},
+		{errors.New("json: cannot unmarshal string into Go struct field of type int64"), 400, "invalid_request", ""},
+		{errors.New(`strconv.ParseInt: parsing "12.5": invalid syntax`), 400, "invalid_request", ""},
 	}
 	for _, tc := range cases {
 		e := apperror.ParseError(tc.err)

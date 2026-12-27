@@ -199,7 +199,7 @@ type MemberItem {
 // value is 400 validation_failed param monthly_pt_micro.
 type PatchMemberPersonalQuotaReq {
 	ID             string `path:"id"`
-	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+	MonthlyPTMicro int64  `json:"monthly_pt_micro" validate:"gte=0"`
 }
 
 // PersonalQuotaPeriodKPI is the current UTC Quota Period's KPI for the
@@ -291,8 +291,8 @@ type AdminQuotaRequestListResp {
 // trimming. Invalid values are 400 validation_failed param
 // requested_pt_micro | reason.
 type CreateQuotaRequestReq {
-	RequestedPTMicro int64  `json:"requested_pt_micro"`
-	Reason           string `json:"reason"`
+	RequestedPTMicro int64  `json:"requested_pt_micro" validate:"gt=0"`
+	Reason           string `json:"reason" validate:"required,max=500"`
 }
 
 // QuotaRequestIDReq addresses one Quota Request by request_id (qtr_ + ULID).
@@ -320,7 +320,7 @@ type QuotaRequestsQuery {
 // (at most 500 characters after trimming; empty or omitted means no note).
 type RejectQuotaRequestReq {
 	ID   string `path:"id"`
-	Note string `json:"note,optional"`
+	Note string `json:"note,optional" validate:"max=500"`
 }
 
 type PatchMemberReq {

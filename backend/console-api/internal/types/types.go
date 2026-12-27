@@ -162,8 +162,8 @@ type CreateProjectReq struct {
 }
 
 type CreateQuotaRequestReq struct {
-	RequestedPTMicro int64  `json:"requested_pt_micro"`
-	Reason           string `json:"reason"`
+	RequestedPTMicro int64  `json:"requested_pt_micro" validate:"gt=0"`
+	Reason           string `json:"reason" validate:"required,max=500"`
 }
 
 type DeleteProjectReq struct {
@@ -371,7 +371,7 @@ type PatchKeyReq struct {
 
 type PatchMemberPersonalQuotaReq struct {
 	ID             string `path:"id"`
-	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+	MonthlyPTMicro int64  `json:"monthly_pt_micro" validate:"gte=0"`
 }
 
 type PatchMemberReq struct {
@@ -558,7 +558,7 @@ type QuotaResp struct {
 
 type RejectQuotaRequestReq struct {
 	ID   string `path:"id"`
-	Note string `json:"note,optional"`
+	Note string `json:"note,optional" validate:"max=500"`
 }
 
 type ResetPasswordReq struct {

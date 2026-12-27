@@ -38,7 +38,7 @@
 | PATCH | `/org` | 改 Org 名称 |
 | GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at；Owner/Admin 另含 `personal_quota: {monthly_pt_micro, used_pt_micro, source}` 与 `pending_quota_request: {request_id, requested_pt_micro, created_at}`（仅当该成员有待审批提额申请时出现））；`q` 按邮箱模糊搜索（大小写不敏感）；Developer/Viewer 响应中省略 `last_login_at`、`personal_quota` 与 `pending_quota_request`（不返回 null） |
 | PATCH | `/members/:id` | 改角色（非 Owner 目标；Owner 只能由 Owner 授予/撤销） |
-| PATCH | `/members/:id/personal-quota` | 设置成员个人额度（Owner/Admin）：`:id` 为 `mem_id`；body `{monthly_pt_micro}` 整数 ≥ 0（微 pt，0 = 禁止调用；缺失/非数字/非整数/负数 → 400 `validation_failed` param `monthly_pt_micro`）；同事务写 `personal_quota.update` 审计（before/after 仅 `monthly_pt_micro` 与 `source`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效（降额不中断进行中请求）；跨 Org / 不存在 / 已移除成员 → 404 `not_found`；返回更新后的成员摘要（含 `personal_quota`） |
+| PATCH | `/members/:id/personal-quota` | 设置成员个人额度（Owner/Admin）：`:id` 为 `mem_id`；body `{monthly_pt_micro}` 整数 ≥ 0（微 pt，0 = 禁止调用；经 `.api` `validate:"gte=0"` + 共享 `validate.Parse` 校验：缺失/null/非数字/非整数（含小数、字符串、布尔、越界）/负数 → 400 `validation_failed` param `monthly_pt_micro`，格式非法 JSON → 400 `invalid_request`）；同事务写 `personal_quota.update` 审计（before/after 仅 `monthly_pt_micro` 与 `source`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效（降额不中断进行中请求）；跨 Org / 不存在 / 已移除成员 → 404 `not_found`；返回更新后的成员摘要（含 `personal_quota`） |
 | DELETE | `/members/:id` | 移除成员（最后一名 active Owner 拒绝） |
 | POST | `/members/leave` | 当前用户退出当前 Org（最后一名 Owner 拒绝） |
 | GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by）；`q` 按邮箱模糊搜索（大小写不敏感） |
@@ -127,7 +127,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/personal/quota-requests` | 提交本人提额申请：body `{requested_pt_micro, reason}`（`requested_pt_micro` 为 > 0 的整数微 pt、`reason` 去除首尾空白后 1..500 字符；非法 → 400 `validation_failed` param `requested_pt_micro` / `reason`）；已有 `pending` 申请 → 409 `conflict`（部分唯一索引 `(org_id, user_id) WHERE status = 'pending'` 兜底，唯一冲突同样映射 409）；创建 `qtr_` + ULID 记录，成功返回 201 `{request_id, requested_pt_micro, reason, status: "pending", decision_note: null, decided_at: null, created_at, updated_at}`；同事务写审计 `quota_request.create`（after 仅 `requested_pt_micro`、`status`、`reason`）；接受可选 `Idempotency-Key` |
+| POST | `/personal/quota-requests` | 提交本人提额申请：body `{requested_pt_micro, reason}`（`.api` `validate:"gt=0"` / `validate:"required,max=500"` + 共享 `validate.Parse`：`requested_pt_micro` 为 > 0 的整数微 pt、`reason` 非空且 ≤ 500 字符，去除首尾空白后 1..500 字符由服务层复核；缺失/类型错误/越界/超长/纯空白 → 400 `validation_failed` param `requested_pt_micro` / `reason`）；已有 `pending` 申请 → 409 `conflict`（部分唯一索引 `(org_id, user_id) WHERE status = 'pending'` 兜底，唯一冲突同样映射 409）；创建 `qtr_` + ULID 记录，成功返回 201 `{request_id, requested_pt_micro, reason, status: "pending", decision_note: null, decided_at: null, created_at, updated_at}`；同事务写审计 `quota_request.create`（after 仅 `requested_pt_micro`、`status`、`reason`）；接受可选 `Idempotency-Key` |
 | GET | `/personal/quota-requests` | 本人全部申请（所有状态），按 `created_at DESC` 游标分页（`limit` 默认 50 最大 100，`cursor`）；响应 `{items, next_cursor}`，item 同上 |
 | POST | `/personal/quota-requests/:id/cancel` | 仅本人 `pending` 申请可取消：→ `cancelled`（`decided_by` = 本人、`decided_at` / `updated_at` = 当前时间），写审计 `quota_request.cancel`；非 `pending` → 409 `conflict`；他人或跨 Org 的 id、不存在 → 404 `not_found`；返回更新后的申请 |
 
@@ -137,7 +137,7 @@
 |---|---|---|
 | GET | `/quota-requests` | 本组织提额申请列表（Owner/Admin；其余角色 403 `forbidden`）：查询 `status=pending\|approved\|rejected\|cancelled\|all`（默认 `pending`；非法 → 400 `validation_failed` param `status`）；按 `created_at DESC` 游标分页（`limit` 默认 50 最大 100）；item 含申请人 `user_id`、`email`（Owner/Admin 可见完整邮箱，同 `/members`）、`requested_pt_micro`、`reason`、`status`、`decision_note`、`decided_by`、`decided_at`、`created_at`、`updated_at` |
 | POST | `/quota-requests/:id/approve` | 批准（仅 Owner/Admin；仅 `pending`，否则 409 `conflict`；**不能审批自己的申请** → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：同一事务把该成员 `personal_quotas.monthly_pt_micro` 设为 `requested_pt_micro`（`updated_by` = 审批人）、申请置 `approved`（`decided_by` / `decided_at` / `updated_at`）、写审计 `quota_request.approve`（before 含该成员原生效额度 `monthly_pt_micro` / `source` 与申请 `requested_pt_micro` / `status` / `reason`，after 含新 `monthly_pt_micro` / `source: "set"` 与 `requested_pt_micro` / `status: "approved"` / `reason`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效；返回更新后的申请（含申请人 `user_id` / `email`） |
-| POST | `/quota-requests/:id/reject` | 拒绝（仅 Owner/Admin；仅 `pending` 否则 409 `conflict`；不能拒绝自己的申请 → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：body `{note?}`（可选，去除首尾空白后 ≤ 500 字符，超长 → 400 `validation_failed` param `note`；空/省略不写备注）；置 `rejected` + `decision_note` + `decided_by` / `decided_at`，写审计 `quota_request.reject`（after 含 `status`、`requested_pt_micro`、`reason` 与可选 `note`）；**不改额度**；返回更新后的申请 |
+| POST | `/quota-requests/:id/reject` | 拒绝（仅 Owner/Admin；仅 `pending` 否则 409 `conflict`；不能拒绝自己的申请 → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：body `{note?}`（可选字符串；`.api` `validate:"max=500"` + 共享 `validate.Parse`：非字符串或超过 500 字符 → 400 `validation_failed` param `note`，去除首尾空白后为空/省略/`null` 不写备注）；置 `rejected` + `decision_note` + `decided_by` / `decided_at`，写审计 `quota_request.reject`（after 含 `status`、`requested_pt_micro`、`reason` 与可选 `note`）；**不改额度**；返回更新后的申请 |
 
 ### 2.11 个人用量与花费（所有 active 角色，仅本人）
 

@@ -83,9 +83,9 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/models` | 全状态模型列表（过滤 `status`、`q` 按 `model_name` 模糊；游标分页）；含当前生效价格摘要与 `pt_multiplier_micro` |
-| POST | `/models` | 新建模型：`model_name`、`provider`、`router_model_id`、`modalities[]`、`context_window`、`max_output_tokens`（必填正整数）；可选 `pt_multiplier_micro`（非负整数微单位，默认 `1000000` = `1.000000`，`0` = 不扣预算模型）；`status` 固定 `active` |
+| POST | `/models` | 新建模型：`model_name`、`provider`、`router_model_id`、`modalities[]`、`context_window`、`max_output_tokens`（必填正整数）；可选 `pt_multiplier_micro`（非负整数微单位，默认 `1000000` = `1.000000`，`0` = 不扣预算模型；非整数/字符串/布尔/越界等类型错误 → 400 `validation_failed` param `pt_multiplier_micro`）；`status` 固定 `active` |
 | GET | `/models/:id` | 详情（含全部价格版本与 `pt_multiplier_micro`） |
-| PATCH | `/models/:id` | 编辑 `provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`pt_multiplier_micro`（可选非负整数；负数 → 400 `validation_failed` param `pt_multiplier_micro`）；带 `version` 乐观锁；带 `model_name` → 400 `validation_failed`（`param: model_name`） |
+| PATCH | `/models/:id` | 编辑 `provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`pt_multiplier_micro`（可选非负整数；负数或非整数/字符串/布尔/越界 → 400 `validation_failed` param `pt_multiplier_micro`）；带 `version` 乐观锁；带 `model_name` → 400 `validation_failed`（`param: model_name`） |
 | POST | `/models/:id/status` | `{status, version}`：按 #6 状态机校验；非法转移 409 `invalid_state_transition`；`→retired` 距 `deprecated_at` < `retire_notice_days`（默认 30）→ 409 `retire_too_early`（无 bypass，紧急下架用 `disabled`） |
 | GET | `/models/:id/prices` | 价格版本列表（按 `effective_from` 升序） |
 | POST | `/models/:id/prices` | 新增价格版本：`effective_from`、`input_price`、`output_price`、`cache_read_price?`、`cache_write_price?`、`reasoning_price?`（每 1M token 整数微单位、非负）；`effective_from` 与已有版本重复 → 409 `conflict` |
@@ -135,7 +135,7 @@
 
 ### 4.5 写入规则（模型/价格/配额）
 
-- **模型**：`model_name` 创建后不可变（PATCH 带它为 400 `validation_failed`, `param: model_name`）、创建时全局唯一（409 `conflict`）。`PATCH /models/:id` 与状态切换带 `version` 乐观锁，陈旧写入 409 `conflict`。**pt 倍率** `pt_multiplier_micro`：非负整数微单位（`1_000_000` = `1.000000` = 原价，`0` = 不扣预算模型）；新建省略时默认 `1.000000`，负数 → 400 `validation_failed`（`param: pt_multiplier_micro`）；修改写入 `model.updated` 的 ops 审计 `before`/`after`（含 `pt_multiplier_micro`），提交后 `INCR catalog:version`，网关 1 秒内刷新目录快照中的倍率与当前生效价格。
+- **模型**：`model_name` 创建后不可变（PATCH 带它为 400 `validation_failed`, `param: model_name`）、创建时全局唯一（409 `conflict`）。`PATCH /models/:id` 与状态切换带 `version` 乐观锁，陈旧写入 409 `conflict`。**pt 倍率** `pt_multiplier_micro`：非负整数微单位（`1_000_000` = `1.000000` = 原价，`0` = 不扣预算模型）；新建省略时默认 `1.000000`，负数或非整数类型（如 `1.5`、`"1"`、`"abc"`、布尔、越界整数）→ 400 `validation_failed`（`param: pt_multiplier_micro`）；修改写入 `model.updated` 的 ops 审计 `before`/`after`（含 `pt_multiplier_micro`），提交后 `INCR catalog:version`，网关 1 秒内刷新目录快照中的倍率与当前生效价格。
 - **状态机**（#6）：`active ↔ disabled`、`active → deprecated`、`deprecated → active|retired`、`retired` 终态。非法转移 409 `invalid_state_transition`。记录 `deprecated_at`；`→retired` 须 `now - deprecated_at ≥ retire_notice_days`（配置，默认 30 天），否则 409 `retire_too_early`；无 bypass。
 - **价格版本**：只新增、不可改/删；`effective_from` 与已有版本重复 → 409 `conflict`；同一事务按 `effective_from` 重算相邻行：新行 `effective_to` = 下一版本 `effective_from` 或 `null`，前一行 `effective_to` = 新行 `effective_from`；`effective_from` 可在过去（回填）或未来；金额每 1M token 整数微单位、非负；`cache_write_price`/`reasoning_price` v1 可空。
 - **配额**：`PATCH` 四维度取值校验（正整数、月度额度非负）；带 `project_version` 乐观锁；更新 DB 后删除/失效对应缓存并 `INCR catalog:version`；即时生效。
