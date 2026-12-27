@@ -88,7 +88,7 @@ func TestRejectionResponses_CarryRateLimitHeadersAndEnvelope(t *testing.T) {
 				if !pre.Allowed {
 					t.Fatalf("hold-lease acquire rejected: %s", pre.Dimension)
 				}
-				t.Cleanup(func() { _, _ = pre.Lease.Release(context.Background(), 0) })
+				t.Cleanup(func() { _, _ = pre.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 0}) })
 			} else if prefill > 0 {
 				pre, err := l.Acquire(ctx, ratelimit.AcquireInput{
 					ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: prefill,
@@ -99,7 +99,7 @@ func TestRejectionResponses_CarryRateLimitHeadersAndEnvelope(t *testing.T) {
 				if !pre.Allowed {
 					t.Fatalf("prefill rejected: %s", pre.Dimension)
 				}
-				t.Cleanup(func() { _, _ = pre.Lease.Release(context.Background(), prefill) })
+				t.Cleanup(func() { _, _ = pre.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: prefill}) })
 			}
 			res := mustAcquire(t, l, ratelimit.AcquireInput{
 				ProjectID: pid, RequestID: newRequestID(t), ReserveTokens: tc.reserve,
@@ -202,7 +202,7 @@ func TestRejectionResponses_CarryRateLimitHeadersAndEnvelope(t *testing.T) {
 		if !res.Allowed {
 			t.Fatalf("rejected: %s", res.Dimension)
 		}
-		defer func() { _, _ = res.Lease.Release(context.Background(), 10) }()
+		defer func() { _, _ = res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}) }()
 		if res.Error() != nil {
 			t.Error("Error() != nil for allowed result")
 		}

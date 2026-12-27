@@ -257,3 +257,262 @@ func setMonthlyCounter(ctx context.Context, rds *redis.Redis, key string, value 
 	_, err := rds.DoCtx(ctx, "PEXPIREAT", key, expiry.UnixMilli())
 	return err
 }
+
+// PersonalMember identifies one (org_id, user_id) member for the personal
+// quota reconciliation filter.
+type PersonalMember struct {
+	OrgID  string
+	UserID string
+}
+
+// ReconcilePersonalOptions configures one personal-quota reconciliation run
+// (docs/data/quota-and-rate-limit.md §6; T-PQ-05).
+type ReconcilePersonalOptions struct {
+	// Clock decides the UTC month (nil = clock.System{}).
+	Clock clock.Clock
+	// Now overrides the month timestamp when Clock is nil; zero = time.Now().
+	Now time.Time
+	// Members restricts the run to these members (nil/empty = every member
+	// present in usage_costs or with a personal counter key for the month).
+	Members []PersonalMember
+	// Observer receives an EventReconcileDiff event (OrgID/UserID set) for
+	// every corrected member.
+	Observer Observer
+}
+
+// PersonalReconcile is the per-member outcome of a personal-quota
+// reconciliation run.
+type PersonalReconcile struct {
+	OrgID  string
+	UserID string
+	// UsageCostsPTMicro is the authoritative monthly pt total from the
+	// usage_costs ledger (SUM(pt_micro) for the member's events in the month).
+	UsageCostsPTMicro int64
+	RedisBefore       int64
+	// Diff is RedisBefore - UsageCostsPTMicro (positive = Redis over-counted).
+	Diff int64
+	// Ratio is |Diff| / max(UsageCostsPTMicro, 1) (the alerting unit,
+	// > 0.001 = 0.1%).
+	Ratio float64
+	Fixed bool
+}
+
+// PersonalReconcileReport is the outcome of one personal reconciliation run.
+type PersonalReconcileReport struct {
+	// Month is the reconciled UTC month as yyyymm.
+	Month          string
+	MembersChecked int
+	FixedCount     int
+	DiffCount      int
+	Members        []PersonalReconcile
+	Differences    []PersonalReconcile
+}
+
+// ReconcilePersonalQuota recomputes each member's monthly personal pt usage
+// for the UTC calendar month of opts.Clock/opts.Now from the pt ledger
+// usage_costs.pt_micro (user_id IS NOT NULL; the ledger is written in the
+// same transaction as usage_events, docs/data/metering-model.md §4.4, §6) and
+// corrects the Redis counter quota:personal:<org_id>:<user_id>:<yyyymm>
+// (end-of-month + 7d TTL) when it differs. Every correction emits an
+// EventReconcileDiff event with OrgID/UserID and logs the difference.
+//
+// db and rds must be non-nil; a missing Redis counter counts as 0.
+func ReconcilePersonalQuota(ctx context.Context, db *sql.DB, rds *redis.Redis, opts ReconcilePersonalOptions) (*PersonalReconcileReport, error) {
+	if db == nil {
+		return nil, errors.New("ratelimit: reconcile requires a database")
+	}
+	if rds == nil {
+		return nil, errors.New("ratelimit: reconcile requires redis")
+	}
+	now := reconcileNow(ReconcileOptions{Clock: opts.Clock, Now: opts.Now})
+	monthKey := now.UTC().Format("200601")
+	start, end := MonthBounds(now)
+	expiry := QuotaMonthExpiry(now)
+	obs := opts.Observer
+	if obs == nil {
+		obs = NoopObserver{}
+	}
+
+	filter := map[string]struct{}{}
+	if len(opts.Members) > 0 {
+		for _, m := range opts.Members {
+			filter[m.OrgID+"\x00"+m.UserID] = struct{}{}
+		}
+	}
+
+	ledger, err := sumUsageCostsPT(ctx, db, start, end, opts.Members)
+	if err != nil {
+		return nil, err
+	}
+	redisCounts, err := scanPersonalCounters(ctx, rds, now, monthKey, opts.Members)
+	if err != nil {
+		return nil, err
+	}
+
+	ids := map[personalKeyPair]struct{}{}
+	for k := range ledger {
+		ids[k] = struct{}{}
+	}
+	for k := range redisCounts {
+		ids[k] = struct{}{}
+	}
+	ordered := make([]personalKeyPair, 0, len(ids))
+	for k := range ids {
+		ordered = append(ordered, k)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].orgID != ordered[j].orgID {
+			return ordered[i].orgID < ordered[j].orgID
+		}
+		return ordered[i].userID < ordered[j].userID
+	})
+
+	report := &PersonalReconcileReport{Month: monthKey}
+	for _, k := range ordered {
+		if len(filter) > 0 {
+			if _, ok := filter[k.orgID+"\x00"+k.userID]; !ok {
+				continue
+			}
+		}
+		want := ledger[k]
+		before := redisCounts[k]
+		entry := PersonalReconcile{
+			OrgID:             k.orgID,
+			UserID:            k.userID,
+			UsageCostsPTMicro: want,
+			RedisBefore:       before,
+			Diff:              before - want,
+		}
+		entry.Ratio = ReconcileRatio(entry.Diff, want)
+		report.MembersChecked++
+		if entry.Diff != 0 {
+			report.DiffCount++
+			if err := setMonthlyCounter(ctx, rds, PersonalQuotaKey(k.orgID, k.userID, now), want, expiry); err != nil {
+				return report, fmt.Errorf("ratelimit: fix personal counter for %s/%s: %w", k.orgID, k.userID, err)
+			}
+			entry.Fixed = true
+			report.FixedCount++
+			report.Differences = append(report.Differences, entry)
+			obs.Observe(Event{Kind: EventReconcileDiff, OrgID: k.orgID, UserID: k.userID, Diff: entry.Diff, Ratio: entry.Ratio})
+			logc.Errorw(ctx, "personal quota reconciliation difference",
+				logc.Field("org_id", k.orgID),
+				logc.Field("user_id", k.userID),
+				logc.Field("month", monthKey),
+				logc.Field("redis", before),
+				logc.Field("usage_costs_pt", want),
+				logc.Field("diff", entry.Diff))
+		}
+		report.Members = append(report.Members, entry)
+	}
+	return report, nil
+}
+
+type personalKeyPair struct{ orgID, userID string }
+
+// sumUsageCostsPT aggregates usage_costs.pt_micro per (org_id, user_id) for
+// the half-open [start, end) UTC month, ignoring project-key rows
+// (user_id IS NULL / ”).
+func sumUsageCostsPT(ctx context.Context, db *sql.DB, start, end time.Time, members []PersonalMember) (map[personalKeyPair]int64, error) {
+	query := `SELECT org_id, user_id, COALESCE(SUM(pt_micro), 0)::bigint FROM usage_costs
+		WHERE event_time >= $1 AND event_time < $2 AND user_id IS NOT NULL AND user_id <> ''
+		GROUP BY org_id, user_id`
+	args := []any{start, end}
+	if len(members) > 0 {
+		orgs := make([]string, 0, len(members))
+		users := make([]string, 0, len(members))
+		for _, m := range members {
+			orgs = append(orgs, m.OrgID)
+			users = append(users, m.UserID)
+		}
+		query = `SELECT org_id, user_id, COALESCE(SUM(pt_micro), 0)::bigint FROM usage_costs
+			WHERE event_time >= $1 AND event_time < $2 AND user_id IS NOT NULL AND user_id <> ''
+			  AND (org_id, user_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+			GROUP BY org_id, user_id`
+		args = append(args, orgs, users)
+	}
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("ratelimit: sum usage_costs: %w", err)
+	}
+	defer rows.Close()
+	out := map[personalKeyPair]int64{}
+	for rows.Next() {
+		var k personalKeyPair
+		var total int64
+		if err := rows.Scan(&k.orgID, &k.userID, &total); err != nil {
+			return nil, fmt.Errorf("ratelimit: scan usage_costs sum: %w", err)
+		}
+		out[k] = total
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ratelimit: iterate usage_costs sum: %w", err)
+	}
+	return out, nil
+}
+
+// scanPersonalCounters finds the members with a Redis quota:personal counter
+// for the given yyyymm and reads their values.
+func scanPersonalCounters(ctx context.Context, rds *redis.Redis, now time.Time, monthKey string, members []PersonalMember) (map[personalKeyPair]int64, error) {
+	out := map[personalKeyPair]int64{}
+	pattern := "quota:personal:*:*:" + monthKey
+	suffix := ":" + monthKey
+	prefix := "quota:personal:"
+	var cursor uint64
+	for {
+		keys, next, err := rds.ScanCtx(ctx, cursor, pattern, 500)
+		if err != nil {
+			return nil, fmt.Errorf("ratelimit: scan personal quota keys: %w", err)
+		}
+		for _, k := range keys {
+			// quota:personal:cfg:<org>:<user> never ends in :<yyyymm> after
+			// trim; guard against the cfg key prefix anyway.
+			if strings.HasPrefix(k, PersonalQuotaCachePrefix) {
+				continue
+			}
+			rest := strings.TrimPrefix(k, prefix)
+			rest = strings.TrimSuffix(rest, suffix)
+			if rest == k || rest == "" {
+				continue
+			}
+			idx := strings.LastIndex(rest, ":")
+			if idx <= 0 || idx == len(rest)-1 {
+				continue
+			}
+			pair := personalKeyPair{orgID: rest[:idx], userID: rest[idx+1:]}
+			if pair.orgID == "" || pair.userID == "" {
+				continue
+			}
+			out[pair] = 0
+		}
+		if next == 0 {
+			break
+		}
+		cursor = next
+	}
+	if len(members) > 0 {
+		want := map[personalKeyPair]struct{}{}
+		for _, m := range members {
+			want[personalKeyPair{orgID: m.OrgID, userID: m.UserID}] = struct{}{}
+		}
+		for k := range out {
+			if _, ok := want[k]; !ok {
+				delete(out, k)
+			}
+		}
+	}
+	for k := range out {
+		v, err := rds.GetCtx(ctx, PersonalQuotaKey(k.orgID, k.userID, now))
+		if err != nil {
+			return nil, fmt.Errorf("ratelimit: read personal counter for %s/%s: %w", k.orgID, k.userID, err)
+		}
+		if v == "" {
+			continue
+		}
+		n, ok := toInt64(v)
+		if !ok {
+			n = 0
+		}
+		out[k] = n
+	}
+	return out, nil
+}

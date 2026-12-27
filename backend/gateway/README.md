@@ -107,7 +107,7 @@ gateway/
                      shared internal/apikey cache key/entry convention)
     catalog/         catalog/quota snapshot (atomic.Value; Resolve/List/Get/Quota;
                      30s poll + catalog:version watch; hot reload)
-    config/          config.Config (rest.RestConf + DatabaseURL/Redis/Auth/Router/Metering/Catalog/DefaultQuota/Graceful)
+    config/          config.Config (rest.RestConf + DatabaseURL/Redis/Auth/Router/Metering/Catalog/DefaultQuota/PersonalQuota/Graceful)
     httpmw/          RequestID middleware + X-Client-Request-Id validation
     proxy/           Router Forwarder: body model rewrite, streaming body
                      rewrite (forced include_usage), headers, per-instance
@@ -152,6 +152,7 @@ and `internal/testutil/fakerouter` in tests.
 | `Metering.ReplayInterval` | `30s` | spool compensation replay cadence |
 | `Catalog.RefreshInterval` / `VersionPollInterval` | `30s` / `1s` | full snapshot poll / `catalog:version` watch |
 | `DefaultQuota.*` | `600` / `200000` / `50` / `10000000` | platform default RPM / TPM / concurrency / monthly tokens (snapshot) |
+| `PersonalQuota.DefaultMonthlyPTMicro` / `CacheTTL` | `200000000` (200 pt) / `10s` | platform default Personal Quota (micro-pt) for members without a `personal_quotas` row / TTL of the `quota:personal:cfg:<org_id>:<user_id>` cache |
 | `Graceful.DrainTimeout` | `60s` | in-flight drain window before streams are force-cancelled |
 | `Shutdown.WaitTime` | `70s` | go-zero force-kill wait (must exceed wrap-up 1s + drain 60s; keep < pod `terminationGracePeriodSeconds: 75`) |
 

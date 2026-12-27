@@ -112,6 +112,8 @@
 
 401 的五个 `code` 与 #3 的决议一致。429 的三种原因靠 `code` 区分（`quota_exceeded` 不应盲目重试）。`model_not_allowed` 为 #4/#6 可能的 per-project 模型允许列表预留，v1 不主动产生。
 
+> 说明：**个人额度（Personal Quota）超限同样返回 429 `quota_exceeded`**（`x-should-retry: false`、无 `Retry-After`，`x-ratelimit-*` 仍为 Project 值），不新增错误码、不引入 402；`error.message` 区分个人额度（`Personal quota exceeded: monthly personal quota limit is <N> pt`）与 Project 月度额度（`Monthly token quota exceeded: monthly token quota limit is <N>`），见 `docs/data/quota-and-rate-limit.md` §4。
+
 ## 6. 限流响应头与重试约定
 
 每个可计量的响应（成功与 429）带 OpenAI 风格请求/令牌配额头：

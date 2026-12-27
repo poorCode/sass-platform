@@ -117,6 +117,7 @@
 
 - `UsageEvent` **不落金额**，也没有 `price_version_id`（ADR-0006）；查询/对账时按**事件时间**匹配 `ModelPrice` 生效区间计算列表成本：`列表成本 = input_tokens/1e6 × input_price + output_tokens/1e6 × output_price + cache_read_tokens/1e6 × cache_price`（分项 half-up 整数微单位，无 `cache_read_price` 时缓存读贡献 0）。
 - **pt 花费在事件发生时快照进 `usage_costs`（ADR-0023）**：写入 `usage_events` 的同一事务按事件时间匹配价格版本并读取当时 `models.pt_multiplier_micro`，用共享纯函数 `internal/ptcalc` 计算 `list_cost_micro` 与 `pt_micro = round_half_up(list_cost_micro × multiplier_micro / 1e6)`（分项 half-up 与 `cost.Compute` 同一规则；倍率 0 → pt 0；无匹配价格版本 → pt 0 且 `price_version_id = NULL`；溢出饱和 `MaxInt64`）。倍率调整只影响之后的事件，历史 `usage_costs` 行不变。
+- **pt 快照与网关个人额度一致**：网关预占使用请求开始时目录快照的当前价格/倍率（`ptcalc.ReservePT`），请求结束的实际 pt 使用同一快照与 `ptcalc.EventPT`（由上游 usage 或中断/估算 usage 计算）并按 `实际 pt − 预占 pt` 校正 Redis 个人计数；计量消费者写入 `usage_costs` 时按事件时间匹配价格版本并读取当时的倍率，二者使用同一 `internal/ptcalc` 舍入规则，因此正常路径下 Redis 个人计数与 `usage_costs.pt_micro` 一致，每日对账（T-PQ-05）以账本为准修正残余差异。
 - `ModelPrice` 不可变：改价 = 新增版本（生效时间可以是未来）；定价错误更正是新增一个回填生效时间的版本并记审计。
 - 为后续计费预留的字段已足够：`model_id`、`model_name`、token 分项、`event_time`、`org_id`/`project_id`/`api_key_id`/`user_id`、`estimated`、`status`。**不预留空的金额列**；接入计费时由计费票另建 billing 表并以 UsageEvent 为事实源（pt 账本即该方向上的 append-only 账本）。
 

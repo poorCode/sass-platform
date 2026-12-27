@@ -41,6 +41,11 @@ DefaultQuota:
   TPM: 200000
   Concurrency: 50
   MonthlyTokenQuota: 10000000
+# Platform default Personal Quota for members without a personal_quotas row
+# (ADR-0023; 200 pt = 200_000_000 micro-pt; 1 pt = 1 USD).
+PersonalQuota:
+  DefaultMonthlyPTMicro: 200000000
+  CacheTTL: 10s
 # SIGTERM: stop taking new traffic, drain up to 60s, then force-cancel streams.
 Graceful:
   DrainTimeout: 60s

@@ -24,6 +24,10 @@ const (
 	DimensionRPM          Dimension = "rpm"
 	DimensionTPM          Dimension = "tpm"
 	DimensionMonthlyQuota Dimension = "monthly_quota"
+	// DimensionPersonalQuota is the fifth dimension: a Personal API Key's
+	// monthly pt budget (Personal Quota, ADR-0023), decided after the
+	// project's concurrency → RPM → TPM → monthly token quota.
+	DimensionPersonalQuota Dimension = "personal_quota"
 )
 
 // Error is returned for invalid Acquire input or when the quota source (PG)
@@ -54,8 +58,13 @@ const (
 type Event struct {
 	Kind      EventKind
 	ProjectID string
+	// OrgID / UserID identify the member of an EventReconcileDiff event for
+	// the personal quota reconciliation (empty for project events).
+	OrgID     string
+	UserID    string
 	Dimension Dimension
-	// Diff is the reconciliation difference (RedisBefore - UsageEventsTokens)
+	// Diff is the reconciliation difference (RedisBefore - UsageEventsTokens
+	// for project events; RedisBefore - UsageCostsPTMicro for personal events)
 	// for EventReconcileDiff events.
 	Diff int64
 	// Ratio is |Diff| / max(UsageEventsTokens, 1) for EventReconcileDiff
@@ -82,6 +91,20 @@ type NoopObserver struct{}
 // Observe implements Observer.
 func (NoopObserver) Observe(Event) {}
 
+// PersonalLimit is the personal quota context of an AcquireInput. A nil
+// Personal on AcquireInput means no personal dimension (Project API Key, or a
+// 不扣预算模型 / pt 倍率 = 0 call which skips the personal check entirely).
+type PersonalLimit struct {
+	// OrgID and UserID identify the owning Membership (the dimension is per
+	// (org_id, user_id)).
+	OrgID  string
+	UserID string
+	// ReservePTMicro is the reservation in pt micro-units computed from the
+	// request estimates, the request-time model price and pt multiplier
+	// (ptcalc.ReservePT). Must be >= 0.
+	ReservePTMicro int64
+}
+
 // AcquireInput is the input of one rate-limit decision.
 type AcquireInput struct {
 	// ProjectID is the project owning the quota (all dimensions are per project).
@@ -93,6 +116,20 @@ type AcquireInput struct {
 	// quota: input estimate + min(max_completion_tokens, model default output
 	// limit), see ReserveTokens.
 	ReserveTokens int
+	// Personal enables the fifth dimension (Personal Quota) when non-nil.
+	Personal *PersonalLimit
+}
+
+// ReleaseUsage is the actual usage reported when a Lease is released. The TPM
+// window and project monthly quota reconcile by Tokens - reserved tokens; the
+// personal quota reconciles by PTMicro - reserved pt (may be negative).
+type ReleaseUsage struct {
+	// Tokens is the actual total token count of the request.
+	Tokens int
+	// PTMicro is the actual pt cost from the shared pt rule (ptcalc) using
+	// the request-start price/multiplier snapshot and the actual usage; 0
+	// when the personal dimension was not used.
+	PTMicro int64
 }
 
 // Result is the outcome of Acquire.
@@ -104,6 +141,9 @@ type Result struct {
 	Dimension Dimension
 	// Quota is the effective quota used for the decision.
 	Quota Quota
+	// PersonalQuotaMicro is the effective monthly personal quota used for the
+	// decision (0 when the personal dimension was not evaluated).
+	PersonalQuotaMicro int64
 	// Lease tracks the concurrency lease and is non-nil whenever Allowed is
 	// true. The caller must Release it when the request finishes.
 	Lease *Lease
@@ -131,6 +171,12 @@ type Lease struct {
 	reserved  int
 	failOpen  bool
 	released  atomic.Bool
+
+	// Personal quota reservation state (personalEnabled is false when the
+	// request did not use the personal dimension).
+	personalEnabled  bool
+	personalPrefix   string
+	personalReserved int64
 }
 
 // ReleaseResult is the outcome of Lease.Release.
@@ -142,6 +188,9 @@ type ReleaseResult struct {
 	SliceTokens   int64
 	TotalTokens   int64
 	MonthlyTokens int64
+	// PersonalPTMicro is the personal quota counter after the release
+	// (0 when the personal dimension was not used).
+	PersonalPTMicro int64
 }
 
 // Acquire runs the single atomic Lua decision + deduction
@@ -161,12 +210,32 @@ func (l *Limiter) Acquire(ctx context.Context, in AcquireInput) (*Result, error)
 	if reserve < 0 {
 		reserve = 0
 	}
+	var personalEnabled bool
+	var personalPrefix string
+	var reservePT int64
+	var personalQuota int64
+	if in.Personal != nil {
+		if in.Personal.OrgID == "" || in.Personal.UserID == "" {
+			return nil, ErrInvalidInput
+		}
+		reservePT = in.Personal.ReservePTMicro
+		if reservePT < 0 {
+			reservePT = 0
+		}
+		q, err := l.personalQuotaFor(ctx, in.Personal.OrgID, in.Personal.UserID)
+		if err != nil {
+			return nil, fmt.Errorf("ratelimit: resolve personal quota for %s/%s: %w", in.Personal.OrgID, in.Personal.UserID, err)
+		}
+		personalEnabled = true
+		personalPrefix = PersonalQuotaPrefix(in.Personal.OrgID, in.Personal.UserID)
+		personalQuota = q
+	}
 	quota, err := l.quotaFor(ctx, in.ProjectID)
 	if err != nil {
 		return nil, fmt.Errorf("ratelimit: resolve quota for project %s: %w", in.ProjectID, err)
 	}
 	if l.rds == nil {
-		return l.allowFailOpen(ctx, in, quota, errors.New("no redis store configured")), nil
+		return l.allowFailOpen(ctx, in, quota, personalQuota, errors.New("no redis store configured")), nil
 	}
 
 	keys := []string{
@@ -178,6 +247,10 @@ func (l *Limiter) Acquire(ctx context.Context, in AcquireInput) (*Result, error)
 	}
 	windowMs := l.cfg.Window.Milliseconds()
 	sliceMs := l.cfg.SliceDuration.Milliseconds()
+	personalFlag := int64(0)
+	if personalEnabled {
+		personalFlag = 1
+	}
 	args := []any{
 		in.RequestID,
 		int64(quota.RPM),
@@ -192,34 +265,42 @@ func (l *Limiter) Acquire(ctx context.Context, in AcquireInput) (*Result, error)
 		l.cfg.SliceTTL.Milliseconds(),
 		TPMSlicePrefix(in.ProjectID),
 		MonthlyQuotaPrefix(in.ProjectID),
+		personalFlag,
+		personalQuota,
+		reservePT,
+		personalPrefix,
 	}
 	v, err := l.rds.ScriptRunCtx(ctx, acquireScriptObj, keys, args...)
 	if err != nil {
-		return l.allowFailOpen(ctx, in, quota, err), nil
+		return l.allowFailOpen(ctx, in, quota, personalQuota, err), nil
 	}
 	vals, ok := toInt64s(v)
-	if !ok || len(vals) != 9 {
-		return l.allowFailOpen(ctx, in, quota, fmt.Errorf("unexpected acquire script reply: %v", v)), nil
+	if !ok || len(vals) != 10 {
+		return l.allowFailOpen(ctx, in, quota, personalQuota, fmt.Errorf("unexpected acquire script reply: %v", v)), nil
 	}
 
 	res := &Result{
-		Quota:             quota,
-		LimitRequests:     int(vals[1]),
-		RemainingRequests: int(vals[2]),
-		ResetRequestsMs:   vals[3],
-		LimitTokens:       vals[4],
-		RemainingTokens:   vals[5],
-		ResetTokensMs:     vals[6],
-		RetryAfterMs:      vals[7],
+		Quota:              quota,
+		PersonalQuotaMicro: personalQuota,
+		LimitRequests:      int(vals[1]),
+		RemainingRequests:  int(vals[2]),
+		ResetRequestsMs:    vals[3],
+		LimitTokens:        vals[4],
+		RemainingTokens:    vals[5],
+		ResetTokensMs:      vals[6],
+		RetryAfterMs:       vals[7],
 	}
 	switch vals[0] {
 	case 0:
 		res.Allowed = true
 		res.Lease = &Lease{
-			limiter:   l,
-			projectID: in.ProjectID,
-			requestID: in.RequestID,
-			reserved:  reserve,
+			limiter:          l,
+			projectID:        in.ProjectID,
+			requestID:        in.RequestID,
+			reserved:         reserve,
+			personalEnabled:  personalEnabled,
+			personalPrefix:   personalPrefix,
+			personalReserved: reservePT,
 		}
 	case 1:
 		res.Dimension = DimensionConcurrency
@@ -232,8 +313,13 @@ func (l *Limiter) Acquire(ctx context.Context, in AcquireInput) (*Result, error)
 		// Monthly quota resets only at the next UTC month; retrying is
 		// meaningless, so no Retry-After is returned (v1-contract §5.2, §6).
 		res.RetryAfterMs = 0
+	case 5:
+		res.Dimension = DimensionPersonalQuota
+		// The personal quota resets at the next UTC month; like the project
+		// monthly quota, retrying is meaningless (no Retry-After).
+		res.RetryAfterMs = 0
 	default:
-		return l.allowFailOpen(ctx, in, quota, fmt.Errorf("unknown acquire decision %d", vals[0])), nil
+		return l.allowFailOpen(ctx, in, quota, personalQuota, fmt.Errorf("unknown acquire decision %d", vals[0])), nil
 	}
 	if !res.Allowed {
 		l.rejectedCount.Add(1)
@@ -268,30 +354,61 @@ func (l *Limiter) quotaFor(ctx context.Context, projectID string) (Quota, error)
 	return q, nil
 }
 
-func (l *Limiter) allowFailOpen(ctx context.Context, in AcquireInput, quota Quota, err error) *Result {
+func (l *Limiter) personalQuotaFor(ctx context.Context, orgID, userID string) (int64, error) {
+	if l.personal == nil {
+		return l.cfg.DefaultPersonalQuotaMicro, nil
+	}
+	q, err := l.personal.PersonalQuota(ctx, orgID, userID)
+	if err != nil {
+		return 0, err
+	}
+	// Defensive normalisation: a negative value falls back to the configured
+	// platform default. Zero is preserved (an explicit 0 row forbids calls).
+	if q < 0 {
+		q = l.cfg.DefaultPersonalQuotaMicro
+	}
+	return q, nil
+}
+
+func (l *Limiter) allowFailOpen(ctx context.Context, in AcquireInput, quota Quota, personalQuota int64, err error) *Result {
 	l.failOpenCount.Add(1)
 	l.obs.Observe(Event{Kind: EventFailOpen, ProjectID: in.ProjectID, Err: err})
 	logc.Errorw(ctx, "rate limiter fail-open: allowing request",
 		logc.Field("project_id", in.ProjectID),
 		logc.Field("error", err))
 	windowMs := l.cfg.Window.Milliseconds()
+	reserve := in.ReserveTokens
+	if reserve < 0 {
+		reserve = 0
+	}
+	lease := &Lease{
+		limiter:   l,
+		projectID: in.ProjectID,
+		requestID: in.RequestID,
+		reserved:  reserve,
+		failOpen:  true,
+	}
+	if in.Personal != nil {
+		reservePT := in.Personal.ReservePTMicro
+		if reservePT < 0 {
+			reservePT = 0
+		}
+		lease.personalEnabled = true
+		lease.personalPrefix = PersonalQuotaPrefix(in.Personal.OrgID, in.Personal.UserID)
+		lease.personalReserved = reservePT
+	}
 	return &Result{
-		Allowed:           true,
-		FailOpen:          true,
-		Quota:             quota,
-		LimitRequests:     quota.RPM,
-		RemainingRequests: quota.RPM,
-		ResetRequestsMs:   windowMs,
-		LimitTokens:       quota.TPM,
-		RemainingTokens:   quota.TPM,
-		ResetTokensMs:     windowMs,
-		Lease: &Lease{
-			limiter:   l,
-			projectID: in.ProjectID,
-			requestID: in.RequestID,
-			reserved:  in.ReserveTokens,
-			failOpen:  true,
-		},
+		Allowed:            true,
+		FailOpen:           true,
+		Quota:              quota,
+		PersonalQuotaMicro: personalQuota,
+		LimitRequests:      quota.RPM,
+		RemainingRequests:  quota.RPM,
+		ResetRequestsMs:    windowMs,
+		LimitTokens:        quota.TPM,
+		RemainingTokens:    quota.TPM,
+		ResetTokensMs:      windowMs,
+		Lease:              lease,
 	}
 }
 
@@ -377,24 +494,36 @@ func (le *Lease) HeartbeatInterval() time.Duration {
 }
 
 // Release ends the request: it releases the concurrency lease (DECR + delete
-// lease key) and reconciles the TPM window and monthly quota by the delta
-// actualTokens - reservedTokens (may be negative). Calling Release more than
-// once returns ErrLeaseReleased.
-func (le *Lease) Release(ctx context.Context, actualTokens int) (ReleaseResult, error) {
+// lease key) and reconciles the TPM window and project monthly quota by the
+// delta actual.Tokens - reservedTokens (may be negative) and the personal
+// quota by the delta actual.PTMicro - reservedPTMicro (may be negative).
+// Calling Release more than once returns ErrLeaseReleased.
+func (le *Lease) Release(ctx context.Context, actual ReleaseUsage) (ReleaseResult, error) {
 	if le == nil {
 		return ReleaseResult{}, nil
 	}
 	if !le.released.CompareAndSwap(false, true) {
 		return ReleaseResult{}, ErrLeaseReleased
 	}
-	if actualTokens < 0 {
-		actualTokens = 0
+	if actual.Tokens < 0 {
+		actual.Tokens = 0
 	}
-	delta := int64(actualTokens - le.reserved)
+	if actual.PTMicro < 0 {
+		actual.PTMicro = 0
+	}
+	delta := int64(actual.Tokens - le.reserved)
+	personalDelta := int64(0)
+	if le.personalEnabled {
+		personalDelta = actual.PTMicro - le.personalReserved
+	}
 	if le.failOpen || le.limiter.rds == nil {
 		// Nothing was reserved in Redis (fail-open); the daily reconciliation
-		// fixes the monthly counter from usage_events.
+		// fixes the monthly and personal counters from usage_events/usage_costs.
 		return ReleaseResult{Delta: delta}, nil
+	}
+	personalFlag := int64(0)
+	if le.personalEnabled {
+		personalFlag = 1
 	}
 	keys := []string{
 		ConcurrencyKey(le.projectID),
@@ -409,6 +538,9 @@ func (le *Lease) Release(ctx context.Context, actualTokens int) (ReleaseResult, 
 		le.limiter.cfg.SliceTTL.Milliseconds(),
 		TPMSlicePrefix(le.projectID),
 		MonthlyQuotaPrefix(le.projectID),
+		personalFlag,
+		le.personalPrefix,
+		personalDelta,
 	)
 	if err != nil {
 		le.limiter.failOpenCount.Add(1)
@@ -419,15 +551,16 @@ func (le *Lease) Release(ctx context.Context, actualTokens int) (ReleaseResult, 
 		return ReleaseResult{Delta: delta}, nil
 	}
 	vals, ok := toInt64s(v)
-	if !ok || len(vals) != 4 {
+	if !ok || len(vals) != 5 {
 		return ReleaseResult{Delta: delta}, nil
 	}
 	return ReleaseResult{
-		Released:      vals[0] == 1,
-		Delta:         delta,
-		SliceTokens:   vals[1],
-		TotalTokens:   vals[2],
-		MonthlyTokens: vals[3],
+		Released:        vals[0] == 1,
+		Delta:           delta,
+		SliceTokens:     vals[1],
+		TotalTokens:     vals[2],
+		MonthlyTokens:   vals[3],
+		PersonalPTMicro: vals[4],
 	}, nil
 }
 
@@ -462,7 +595,7 @@ func (r *Result) Headers() map[string]string {
 		return h
 	}
 	switch r.Dimension {
-	case DimensionMonthlyQuota:
+	case DimensionMonthlyQuota, DimensionPersonalQuota:
 		h["x-should-retry"] = "false"
 	default:
 		h["x-should-retry"] = "true"
@@ -499,16 +632,39 @@ func (r *Result) Error() *apperror.Error {
 	case DimensionMonthlyQuota:
 		code = "quota_exceeded"
 		msg = fmt.Sprintf("Monthly token quota exceeded: monthly token quota limit is %d", r.Quota.MonthlyTokenQuota)
+	case DimensionPersonalQuota:
+		code = "quota_exceeded"
+		msg = fmt.Sprintf("Personal quota exceeded: monthly personal quota limit is %s", FormatPT(r.PersonalQuotaMicro))
 	default:
 		return nil
 	}
 	e := apperror.NewV1(code, msg)
 	h := r.Headers()
-	if r.Dimension != DimensionMonthlyQuota {
+	if r.Dimension != DimensionMonthlyQuota && r.Dimension != DimensionPersonalQuota {
 		e.RetryAfter = RetryAfterSeconds(r.RetryAfterMs)
 	}
 	e.Headers = h
 	return e
+}
+
+// FormatPT formats a pt amount in micro-pt (1 pt = 1_000_000 micro-pt) for
+// human-readable error messages: whole pt values render without decimals
+// ("200 pt", "0 pt") and fractional values keep up to 6 trimmed decimals
+// ("0.5 pt", "0.0005 pt").
+func FormatPT(micro int64) string {
+	if micro < 0 {
+		micro = 0
+	}
+	whole := micro / 1_000_000
+	frac := micro % 1_000_000
+	if frac == 0 {
+		return strconv.FormatInt(whole, 10) + " pt"
+	}
+	s := fmt.Sprintf("%06d", frac)
+	for len(s) > 0 && s[len(s)-1] == '0' {
+		s = s[:len(s)-1]
+	}
+	return strconv.FormatInt(whole, 10) + "." + s + " pt"
 }
 
 // RetryAfterSeconds converts a millisecond retry delay to the Retry-After
