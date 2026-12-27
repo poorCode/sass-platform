@@ -8,6 +8,7 @@ import {
   ClearFiltersButton,
   CursorPagination,
   EmptyState,
+  FilterCapsule,
   FormField,
   InitialsAvatar,
   Modal,
@@ -17,7 +18,7 @@ import {
   TitledCard,
   showSuccessToast,
 } from "@/components/ui";
-import { RefreshIcon, TrashIcon, WalletIcon } from "@/components/icons";
+import { CheckIcon, CloseIcon, RefreshIcon, TrashIcon, WalletIcon } from "@/components/icons";
 import {
   ConsoleErrorCard,
   OneTimeSecretModal,
@@ -28,7 +29,14 @@ import {
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
-import { formatRole, formatTime } from "@/lib/format";
+import { formatPt, formatRole, formatTime } from "@/lib/format";
+import {
+  canApproveQuotaRequest,
+  quotaRequestFilterOptions,
+  quotaRequestStatusLabel,
+  QUOTA_REQUEST_STATUS_PENDING,
+  type MembersQueryState,
+} from "@/lib/quotaRequestModel";
 import {
   avatarToneForEmail,
   canManageInvitations,
@@ -47,6 +55,7 @@ import {
 import { microToPtInput, parsePtInputToMicro, resolvePersonalQuota } from "@/lib/personalModel";
 import type { SessionResponse } from "@/lib/sessionModel";
 import type {
+  AdminQuotaRequestItem,
   InvitationCreatedResp,
   InvitationItem,
   MemberItem,
@@ -63,17 +72,10 @@ const ROLE_OPTIONS: { value: ConsoleRole; label: string }[] = [
 ];
 
 /**
- * URL state of the two /members lists (each list has its own search keyword
- * and cursor so paging/filtering one never resets the other).
+ * Builds a /members URL from the merged query state ("" drops the key); the
+ * members, invitations and quota-request lists each keep their own search /
+ * cursor / filter keys so acting on one never resets another.
  */
-type MembersQueryState = {
-  mq: string;
-  iq: string;
-  mcursor: string;
-  icursor: string;
-};
-
-/** Builds a /members URL from the merged query state ("" drops the key). */
 function buildMembersHref(state: MembersQueryState): string {
   const query = buildQueryString(state);
   return query ? `/members?${query}` : "/members";
@@ -100,6 +102,10 @@ export function MembersManager({
   invitationQ,
   invitationCursor,
   invitationNextCursor,
+  quotaRequests,
+  quotaRequestStatus,
+  quotaRequestCursor,
+  quotaRequestNextCursor,
 }: {
   session: SessionResponse;
   org: OrgItem | null;
@@ -111,6 +117,10 @@ export function MembersManager({
   invitationQ: string;
   invitationCursor: string;
   invitationNextCursor: string | null;
+  quotaRequests: AdminQuotaRequestItem[];
+  quotaRequestStatus: string;
+  quotaRequestCursor: string;
+  quotaRequestNextCursor: string | null;
 }) {
   const role = session.role;
   const canManage = canManageInvitations(role);
@@ -138,6 +148,8 @@ export function MembersManager({
     iq: invitationQ,
     mcursor: memberCursor,
     icursor: invitationCursor,
+    rq_status: quotaRequestStatus,
+    rcursor: quotaRequestCursor,
   };
   const navigate = (updates: Partial<MembersQueryState>, opts: { replace?: boolean } = {}) => {
     const href = buildMembersHref({ ...currentQuery, ...updates });
@@ -305,6 +317,18 @@ export function MembersManager({
           showSuccessToast("邀请已重新生成");
         }}
       />
+
+      {canManageQuota ? (
+        <QuotaRequestsCard
+          callerUserID={session.user.id}
+          requests={quotaRequests}
+          status={quotaRequestStatus}
+          cursor={quotaRequestCursor}
+          nextCursor={quotaRequestNextCursor}
+          onStatusChange={(next) => navigate({ rq_status: next, rcursor: "" })}
+          onNavigate={(next) => navigate({ rcursor: next })}
+        />
+      ) : null}
 
       {inviteOpen ? (
         <InviteDialog
@@ -1192,33 +1216,46 @@ function InviteDialog({
 
 function MemberPersonalQuotaCell({ member }: { member: MemberItem }) {
   const quota = member.personal_quota;
-  if (!quota) return <span className="text-muted">—</span>;
-  const d = resolvePersonalQuota(quota);
+  const pendingRequest = member.pending_quota_request ?? null;
+  if (!quota && !pendingRequest) return <span className="text-muted">—</span>;
+  const d = quota ? resolvePersonalQuota(quota) : null;
   return (
     <span
       data-testid={`member-personal-quota-${member.user_id}`}
       className="flex flex-col gap-0.5"
     >
-      <span className="flex items-center gap-1.5">
+      {d ? (
+        <>
+          <span className="flex items-center gap-1.5">
+            <span
+              data-testid={`member-personal-quota-limit-${member.user_id}`}
+              className={d.exhausted ? "font-medium text-danger" : "font-medium text-foreground"}
+            >
+              {d.monthlyText}
+            </span>
+            <span
+              data-testid={`member-personal-quota-source-${member.user_id}`}
+              className="rounded bg-default px-1.5 py-0.5 text-[11px] leading-4 text-muted"
+            >
+              {d.sourceLabel}
+            </span>
+          </span>
+          <span
+            data-testid={`member-personal-quota-used-${member.user_id}`}
+            className="text-xs text-muted"
+          >
+            {`本月已用 ${d.usedText}`}
+          </span>
+        </>
+      ) : null}
+      {pendingRequest ? (
         <span
-          data-testid={`member-personal-quota-limit-${member.user_id}`}
-          className={d.exhausted ? "font-medium text-danger" : "font-medium text-foreground"}
+          data-testid={`member-pending-quota-request-${member.user_id}`}
+          className="text-xs font-medium text-accent"
         >
-          {d.monthlyText}
+          {`申请升至 ${formatPt(pendingRequest.requested_pt_micro)} pt`}
         </span>
-        <span
-          data-testid={`member-personal-quota-source-${member.user_id}`}
-          className="rounded bg-default px-1.5 py-0.5 text-[11px] leading-4 text-muted"
-        >
-          {d.sourceLabel}
-        </span>
-      </span>
-      <span
-        data-testid={`member-personal-quota-used-${member.user_id}`}
-        className="text-xs text-muted"
-      >
-        {`本月已用 ${d.usedText}`}
-      </span>
+      ) : null}
     </span>
   );
 }
@@ -1324,6 +1361,373 @@ function SetPersonalQuotaDialog({
         />
         {action.error ? (
           <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+        ) : null}
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 提额申请 section (Owner/Admin only): status filter + approve / reject
+// ---------------------------------------------------------------------------
+
+/**
+ * 「提额申请」 section on `/members` (console-ia §5.6, GLOSSARY.md Quota
+ * Request): plain block heading (「提额申请（N）」) + status filter capsule
+ * (`?rq_status=`, default pending; all = 全部) + table (申请人、期望额度 pt、
+ * 理由、提交时间、操作「批准 / 拒绝」 icon buttons with Tooltip) + cursor
+ * pagination (`?rcursor=`). The caller's own pending request disables both
+ * actions with a「不能审批自己的申请」hint.
+ */
+function QuotaRequestsCard({
+  callerUserID,
+  requests,
+  status,
+  cursor,
+  nextCursor,
+  onStatusChange,
+  onNavigate,
+}: {
+  callerUserID: string;
+  requests: AdminQuotaRequestItem[];
+  status: string;
+  cursor: string;
+  nextCursor: string | null;
+  onStatusChange: (next: string) => void;
+  onNavigate: (nextCursor: string) => void;
+}) {
+  const { csrfToken } = useSession();
+  const router = useRouter();
+  const [approveTarget, setApproveTarget] = useState<AdminQuotaRequestItem | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<AdminQuotaRequestItem | null>(null);
+  const [rowError, setRowError] = useState<{
+    requestId: string;
+    message: string;
+    requestIdText: string | null;
+  } | null>(null);
+  const [pendingApprove, setPendingApprove] = useState(false);
+
+  const approve = async () => {
+    if (!approveTarget || pendingApprove) return;
+    setPendingApprove(true);
+    setRowError(null);
+    try {
+      await requestJson<AdminQuotaRequestItem>(
+        `/quota-requests/${encodeURIComponent(approveTarget.request_id)}/approve`,
+        { method: "POST", csrfToken },
+      );
+      showSuccessToast("提额申请已批准");
+      setApproveTarget(null);
+      router.refresh();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        setApproveTarget(null);
+        router.replace("/login");
+        router.refresh();
+        return;
+      }
+      const info = consoleActionError(err);
+      setRowError({ requestId: approveTarget.request_id, message: info.message, requestIdText: info.requestId });
+      throw new Error("approve failed");
+    } finally {
+      setPendingApprove(false);
+    }
+  };
+
+  return (
+    <>
+      <h2
+        data-testid="quota-requests-heading"
+        className="text-base font-semibold leading-6 text-foreground"
+      >
+        {`提额申请${requests.length > 0 ? `（${requests.length}）` : ""}`}
+      </h2>
+      <div role="search" aria-label="筛选提额申请" className="flex flex-wrap items-center gap-2">
+        <FilterCapsule
+          name="状态"
+          ariaLabel="提额申请状态筛选"
+          value={status}
+          options={quotaRequestFilterOptions()}
+          active={status !== QUOTA_REQUEST_STATUS_PENDING}
+          onChange={onStatusChange}
+        />
+      </div>
+
+      {requests.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="没有符合条件的提额申请"
+            description={
+              status === QUOTA_REQUEST_STATUS_PENDING
+                ? "当前没有待审批的提额申请；成员在「个人额度」页提交后会显示在这里。"
+                : "当前状态筛选下没有记录，请切换状态查看。"
+            }
+          />
+        </div>
+      ) : (
+        <Table role="group" aria-label="提额申请列表 table">
+          <Table.ScrollContainer role="group" aria-label="提额申请列表 table scroller">
+            <Table.Content aria-label="提额申请列表" className="min-w-[860px]">
+              <Table.Header>
+                <Table.Column isRowHeader>申请人</Table.Column>
+                <Table.Column>期望额度</Table.Column>
+                <Table.Column>理由</Table.Column>
+                <Table.Column>提交时间</Table.Column>
+                <Table.Column className="text-end">操作</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {requests.map((item) => (
+                  <QuotaRequestRow
+                    key={item.request_id}
+                    item={item}
+                    callerUserID={callerUserID}
+                    error={rowError?.requestId === item.request_id ? rowError : null}
+                    onApprove={() => {
+                      setRowError(null);
+                      setApproveTarget(item);
+                    }}
+                    onReject={() => {
+                      setRowError(null);
+                      setRejectTarget(item);
+                    }}
+                  />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
+      <CursorPagination
+        hasPrev={cursor !== ""}
+        hasNext={nextCursor !== null}
+        onFirst={() => onNavigate("")}
+        onNext={() => onNavigate(nextCursor ?? "")}
+        ariaLabel="提额申请列表分页"
+      />
+
+      {approveTarget ? (
+        <AlertDialog
+          isOpen
+          onOpenChange={(open) => {
+            if (!open && !pendingApprove) setApproveTarget(null);
+          }}
+          title={`批准 ${approveTarget.email} 的提额申请？`}
+          confirmLabel="确认批准"
+          confirmVariant="primary"
+          status="accent"
+          isDismissDisabled={pendingApprove}
+          onConfirm={approve}
+        >
+          <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
+            <p>
+              {`将该成员的个人额度设为 ${formatPt(approveTarget.requested_pt_micro)} pt，即时生效。`}
+            </p>
+            <p>批准后不能修改审批金额；如需不同额度，可拒绝后直接设置成员额度。</p>
+            {pendingApprove ? <Spinner size="sm" label="提交中" /> : null}
+            {rowError ? (
+              <ConsoleErrorCard message={rowError.message} requestId={rowError.requestIdText} />
+            ) : null}
+          </div>
+        </AlertDialog>
+      ) : null}
+
+      {rejectTarget ? (
+        <RejectQuotaRequestDialog
+          item={rejectTarget}
+          onOpenChange={(open) => {
+            if (!open) setRejectTarget(null);
+          }}
+          onRejected={() => {
+            setRejectTarget(null);
+            showSuccessToast("提额申请已拒绝");
+            router.refresh();
+          }}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function QuotaRequestRow({
+  item,
+  callerUserID,
+  error,
+  onApprove,
+  onReject,
+}: {
+  item: AdminQuotaRequestItem;
+  callerUserID: string;
+  error: { message: string; requestIdText: string | null } | null;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  const actionable = canApproveQuotaRequest(item, callerUserID);
+  const isOwn = item.user_id === callerUserID;
+  const note = item.decision_note?.trim() ? item.decision_note : null;
+  return (
+    <Table.Row id={item.request_id} data-testid={`quota-request-row-${item.request_id}`}>
+      <Table.Cell className="text-sm">
+        <span className="flex flex-col gap-0.5">
+          <span className="font-medium text-foreground">
+            {item.email}
+            {isOwn ? <span className="ml-1 text-xs text-muted">（我）</span> : null}
+          </span>
+          <StatusChip
+            label={quotaRequestStatusLabel(item.status)}
+            tone={item.status === "pending" ? "warning" : item.status === "approved" ? "success" : item.status === "rejected" ? "danger" : "default"}
+          />
+        </span>
+      </Table.Cell>
+      <Table.Cell className="text-sm font-medium">
+        {`${formatPt(item.requested_pt_micro)} pt`}
+      </Table.Cell>
+      <Table.Cell className="max-w-[320px] text-sm">
+        <span className="flex flex-col gap-0.5">
+          <span className="break-words text-foreground">{item.reason}</span>
+          {note ? (
+            <span className="break-words text-xs text-muted">{`审批备注：${note}`}</span>
+          ) : null}
+        </span>
+      </Table.Cell>
+      <Table.Cell className="text-sm text-muted">{formatTime(item.created_at)}</Table.Cell>
+      <Table.Cell>
+        <div className="flex items-center justify-end gap-3">
+          {isOwn && item.status === "pending" ? (
+            <span
+              data-testid={`quota-request-self-hint-${item.request_id}`}
+              className="text-xs text-muted"
+            >
+              不能审批自己的申请
+            </span>
+          ) : null}
+          <RowActionButtons
+            actions={[
+              {
+                label: "批准",
+                icon: <CheckIcon />,
+                isDisabled: !actionable,
+                onPress: actionable ? onApprove : undefined,
+              },
+              {
+                label: "拒绝",
+                icon: <CloseIcon />,
+                tone: "danger",
+                isDisabled: !actionable,
+                onPress: actionable ? onReject : undefined,
+              },
+            ]}
+          />
+        </div>
+        {error ? (
+          <div className="mt-2">
+            <ConsoleErrorCard message={error.message} requestId={error.requestIdText} />
+          </div>
+        ) : null}
+      </Table.Cell>
+    </Table.Row>
+  );
+}
+
+/**
+ * 拒绝提额申请 dialog: optional 备注 (≤ 500 characters with counter) →
+ * POST /quota-requests/:id/reject → Toast + refresh; the member's quota is
+ * unchanged.
+ */
+function RejectQuotaRequestDialog({
+  item,
+  onOpenChange,
+  onRejected,
+}: {
+  item: AdminQuotaRequestItem;
+  onOpenChange: (open: boolean) => void;
+  onRejected: () => void;
+}) {
+  const { csrfToken } = useSession();
+  const [note, setNote] = useState("");
+  const [fieldError, setFieldError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const noteLength = [...note].length;
+
+  const submit = async () => {
+    if (submitting) return;
+    const trimmed = note.trim();
+    if ([...trimmed].length > 500) {
+      setFieldError("备注不能超过 500 个字符");
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await requestJson<AdminQuotaRequestItem>(
+        `/quota-requests/${encodeURIComponent(item.request_id)}/reject`,
+        { method: "POST", csrfToken, body: trimmed ? { note: trimmed } : {} },
+      );
+      onRejected();
+    } catch (err) {
+      if (isUnauthorized(err)) {
+        onOpenChange(false);
+        return;
+      }
+      const info = consoleActionError(err);
+      setError(info);
+      if ((err as { param?: string | null }).param === "note") setFieldError(info.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Modal
+      isOpen
+      onOpenChange={(open) => {
+        if (!submitting) onOpenChange(open);
+      }}
+      title="拒绝提额申请"
+      description={`拒绝 ${item.email} 期望额度 ${formatPt(item.requested_pt_micro)} pt 的申请；成员的原个人额度保持不变。`}
+      footer={
+        <>
+          <Button slot="close" variant="tertiary" isDisabled={submitting}>
+            取消
+          </Button>
+          <Button variant="danger" isDisabled={submitting} onPress={() => void submit()}>
+            {submitting ? (
+              <>
+                <Spinner size="sm" label="提交中" />
+                提交中…
+              </>
+            ) : (
+              "确认拒绝"
+            )}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1">
+          <FormField
+            label="备注（可选）"
+            name="quota-request-reject-note"
+            multiline
+            placeholder="说明拒绝原因，例如：可先使用不扣预算模型"
+            value={note}
+            onValueChange={(next) => {
+              setNote(next);
+              setFieldError(null);
+              setError(null);
+            }}
+            error={fieldError}
+            isDisabled={submitting}
+          />
+          <p
+            data-testid="reject-note-count"
+            className={noteLength > 500 ? "text-xs text-danger" : "text-xs text-muted"}
+          >
+            {`${noteLength} / 500`}
+          </p>
+        </div>
+        {error && !fieldError ? (
+          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>

@@ -57,6 +57,7 @@ export type MemberItem = {
   joined_at: string;
   last_login_at?: string | null;
   personal_quota?: PersonalQuotaItem | null;
+  pending_quota_request?: PendingQuotaRequestItem | null;
 };
 
 export type MemberListResp = {
@@ -261,4 +262,40 @@ export type PersonalQuotaResp = {
   reset_at: string;
   exhausted: boolean;
   month: PersonalQuotaPeriodKPI;
+};
+
+/** Quota Request of the session user (`GET/POST /personal/quota-requests`, `POST .../cancel`). */
+export type QuotaRequestItem = {
+  request_id: string;
+  requested_pt_micro: number;
+  reason: string;
+  status: string;
+  decision_note: string | null;
+  decided_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type QuotaRequestListResp = {
+  items: QuotaRequestItem[];
+  next_cursor: string | null;
+};
+
+/** Quota Request in the Owner/Admin list and decide responses (`GET /quota-requests`). */
+export type AdminQuotaRequestItem = QuotaRequestItem & {
+  user_id: string;
+  email: string;
+  decided_by: string | null;
+};
+
+export type AdminQuotaRequestListResp = {
+  items: AdminQuotaRequestItem[];
+  next_cursor: string | null;
+};
+
+/** Pending Quota Request summary embedded in `GET /members` (Owner/Admin only). */
+export type PendingQuotaRequestItem = {
+  request_id: string;
+  requested_pt_micro: number;
+  created_at: string;
 };
