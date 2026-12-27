@@ -10,10 +10,10 @@ import { opsRequestJson } from "@/lib/opsApi";
 import {
   EMPTY_MODEL_FORM,
   buildModelPayload,
+  opsUserFacingError,
   validateModelForm,
   type ModelFormValues,
   type OpsModelItem,
- opsUserFacingError,
 } from "@/lib/opsModel";
 
 /**
@@ -67,8 +67,11 @@ export function NewModelForm() {
         return;
       }
       const info = opsUserFacingError(err);
-      if (isApiError(err) && err.param && err.param !== "modalities") {
-        setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
+      if (isApiError(err) && err.param) {
+        const fieldParam = err.param === "pt_multiplier_micro" ? "pt_multiplier" : err.param;
+        if (fieldParam !== "modalities") {
+          setFieldErrors((prev) => ({ ...prev, [fieldParam]: err.message }));
+        }
       }
       setError({ message: info.message, requestId: info.requestId });
     } finally {
@@ -142,6 +145,16 @@ export function NewModelForm() {
             isDisabled={submitting}
           />
         </div>
+        <FormField
+          label="pt 倍率（pt_multiplier_micro）"
+          name="pt_multiplier"
+          placeholder="如 1.000000"
+          description="1.000000 = 原价；0 = 不扣预算（费用由公司承担，不计入个人预算）；最多 6 位小数，非负。"
+          value={values.pt_multiplier}
+          onValueChange={(value) => setField("pt_multiplier", value)}
+          error={fieldErrors.pt_multiplier}
+          isDisabled={submitting}
+        />
         {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
         <div className="flex items-center gap-2">
           <Button type="submit" isPending={submitting} isDisabled={submitting}>

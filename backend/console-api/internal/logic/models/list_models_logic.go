@@ -28,10 +28,11 @@ func NewListModelsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListMo
 	}
 }
 
-// ListModels returns callable models (active + deprecated) with current prices.
-func (l *ListModelsLogic) ListModels(req *types.ListQuery) (resp *types.ModelListResp, err error) {
+// ListModels returns callable models (active + deprecated) with current
+// prices, pt multiplier and discounted pt unit prices.
+func (l *ListModelsLogic) ListModels(req *types.ModelsQuery) (resp *types.ModelListResp, err error) {
 	page, err := l.svcCtx.Catalog.ListModels(l.ctx, sessionauth.SessionFromContext(l.ctx), catalog.ListInput{
-		Limit: req.Limit, Cursor: req.Cursor,
+		Q: req.Q, Limit: req.Limit, Cursor: req.Cursor, Sort: req.Sort, Budget: req.Budget,
 	})
 	if err != nil {
 		return nil, err

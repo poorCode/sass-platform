@@ -7,6 +7,7 @@ package config
 import (
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 	"github.com/zeromicro/go-zero/rest"
 )
@@ -41,6 +42,12 @@ type Config struct {
 	// (docs/data/quota-and-rate-limit.md §1, ADR-0012).
 	DefaultQuota QuotaConf `json:",optional"`
 
+	// PersonalQuota configures the platform default Personal Quota for
+	// members without a personal_quotas row (ADR-0023,
+	// docs/data/quota-and-rate-limit.md §1, §7). Console-api carries its own
+	// copy with the same default (200 pt).
+	PersonalQuota PersonalQuotaConf `json:",optional"`
+
 	// Graceful configures the graceful-shutdown drain window
 	// (data-plane-gateway §8).
 	Graceful GracefulConf `json:",optional"`
@@ -74,6 +81,29 @@ type QuotaConf struct {
 	TPM               int64 `json:",default=200000"`
 	Concurrency       int   `json:",default=50"`
 	MonthlyTokenQuota int64 `json:",default=10000000"`
+}
+
+// PersonalQuotaConf configures the platform default monthly personal quota
+// in micro-pt (1 pt = 1_000_000 micro-pt). An explicit personal_quotas row
+// (including 0, which forbids calls) always wins.
+type PersonalQuotaConf struct {
+	// DefaultMonthlyPTMicro is the default monthly personal quota in
+	// micro-pt; defaults to 200 pt (200_000_000) when omitted.
+	DefaultMonthlyPTMicro int64 `json:",default=200000000"`
+	// CacheTTL is how long the effective quota read from PG is cached in
+	// redis (quota:personal:cfg:<org_id>:<user_id>) before re-reading
+	// (default 10s; console-api deletes the key after a quota write).
+	CacheTTL time.Duration `json:",default=10s"`
+}
+
+// EffectivePersonalQuotaMicro returns the configured default personal quota
+// in micro-pt, falling back to 200 pt when the config is omitted or
+// non-positive (matches console-api's config.EffectivePersonalQuotaMicro).
+func EffectivePersonalQuotaMicro(cfg PersonalQuotaConf) int64 {
+	if cfg.DefaultMonthlyPTMicro <= 0 {
+		return ratelimit.DefaultPersonalQuotaMicro
+	}
+	return cfg.DefaultMonthlyPTMicro
 }
 
 // GracefulConf configures graceful shutdown (data-plane-gateway §8).

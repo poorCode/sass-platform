@@ -12,9 +12,11 @@ import (
 	"github.com/poorCode/sass-platform/backend/gateway/internal/proxy"
 	"github.com/poorCode/sass-platform/backend/gateway/internal/tracing"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/estimator"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
 	"github.com/poorCode/sass-platform/backend/internal/obslog"
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
+	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/reqid"
 	"github.com/zeromicro/go-zero/core/logc"
@@ -88,6 +90,11 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 	}
 
 	rec.OrgID, rec.ProjectID, rec.APIKeyID = p.OrgID, p.ProjectID, p.KeyID
+	if p.Personal {
+		// Personal API Key calls belong to the owning user (T-PQ-04); Project
+		// API Key calls leave UserID empty (stored as NULL).
+		rec.UserID = p.UserID
+	}
 
 	// From here on every outcome emits a CallRecord (metered=false on
 	// preflight rejection).
@@ -156,15 +163,27 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		return
 	}
 
-	// 6. Rate limit/quota decision (concurrency → RPM → TPM → monthly quota;
-	// span: quota).
-	reserve := s.reserveTokens(kind, modelName, model, body, fields)
+	// 6. Rate limit/quota decision (concurrency → RPM → TPM → monthly quota
+	// → personal pt quota for Personal API Keys on budget models; span:
+	// quota).
+	reserve, reservePT := s.estimateRequest(kind, modelName, model, body, fields)
+	// Personal Quota (ADR-0023): enabled only for Personal API Keys and models
+	// with pt 倍率 > 0; 不扣预算模型 (multiplier 0) skips the dimension entirely.
+	var personal *ratelimit.PersonalLimit
+	if p.Personal && p.UserID != "" && model.PTMultiplierMicro > 0 {
+		personal = &ratelimit.PersonalLimit{
+			OrgID:          p.OrgID,
+			UserID:         p.UserID,
+			ReservePTMicro: reservePT,
+		}
+	}
 	reqID := reqid.FromContext(r.Context())
 	quotaCtx, quotaSpan := otelx.StartSpan(r.Context(), "quota", trace.SpanKindInternal)
 	res, err := s.limiter.Acquire(quotaCtx, ratelimit.AcquireInput{
 		ProjectID:     p.ProjectID,
 		RequestID:     reqID,
 		ReserveTokens: reserve,
+		Personal:      personal,
 	})
 	quotaSpan.End()
 	if err != nil {
@@ -187,7 +206,15 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		stopHeartbeat()
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Second)
 		defer cancel()
-		if _, err := lease.Release(rctx, actualTokens); err != nil && !errors.Is(err, ratelimit.ErrLeaseReleased) {
+		// Actual pt uses the request-start catalog snapshot price/multiplier
+		// and the metered usage (same ptcalc rule as the usage_costs ledger);
+		// an unmetered request (no UsageEvent) has 0 actual pt, releasing the
+		// whole reservation.
+		actualPT := int64(0)
+		if personal != nil && usageEv != nil {
+			actualPT = actualPTMicro(model, usageEv.InputTokens, usageEv.OutputTokens, usageEv.CacheReadTokens)
+		}
+		if _, err := lease.Release(rctx, ratelimit.ReleaseUsage{Tokens: actualTokens, PTMicro: actualPT}); err != nil && !errors.Is(err, ratelimit.ErrLeaseReleased) {
 			logc.Errorw(rctx, "gateway: release rate limit lease failed", logc.Field("error", err))
 		}
 	}()
@@ -268,20 +295,22 @@ func (s *service) handleInference(w http.ResponseWriter, r *http.Request, kind p
 		Estimated:    fwd.Estimated,
 	}
 	usageEv = &metering.UsageEvent{
-		RequestID:       reqID,
-		OrgID:           p.OrgID,
-		ProjectID:       p.ProjectID,
-		APIKeyID:        p.KeyID,
-		ModelID:         model.ID,
-		ModelName:       model.ModelName,
-		InputTokens:     int64(fwd.Usage.PromptTokens),
-		OutputTokens:    int64(fwd.Usage.CompletionTokens),
-		CacheReadTokens: 0,
-		TotalTokens:     int64(fwd.Usage.TotalTokens),
-		Estimated:       fwd.Estimated,
-		Status:          metering.StatusSuccess,
-		UpstreamUsage:   fwd.UpstreamUsage,
-		EventTime:       rec.RecordedAt,
+		RequestID:         reqID,
+		OrgID:             p.OrgID,
+		ProjectID:         p.ProjectID,
+		APIKeyID:          p.KeyID,
+		UserID:            rec.UserID,
+		ModelID:           model.ID,
+		ModelName:         model.ModelName,
+		InputTokens:       int64(fwd.Usage.PromptTokens),
+		OutputTokens:      int64(fwd.Usage.CompletionTokens),
+		CacheReadTokens:   0,
+		TotalTokens:       int64(fwd.Usage.TotalTokens),
+		Estimated:         fwd.Estimated,
+		Status:            metering.StatusSuccess,
+		UpstreamUsage:     fwd.UpstreamUsage,
+		PTMultiplierMicro: multiplierSnapshot(model),
+		EventTime:         rec.RecordedAt,
 	}
 
 	ct := fwd.Header.Get("Content-Type")
@@ -326,20 +355,67 @@ func parseModelField(fields map[string]json.RawMessage) (string, *apperror.Error
 	return m, nil
 }
 
-// reserveTokens computes the TPM/monthly-quota reservation for the request
-// (docs/data/quota-and-rate-limit.md §3):
+// estimateRequest computes the token and personal pt reservations for the
+// request using the request-start catalog snapshot's current price and pt
+// multiplier (docs/data/quota-and-rate-limit.md §1, §3; ADR-0023):
 //   - chat: input estimate + min(max_completion_tokens, model max_output_tokens)
-//   - embeddings: input estimate only
-func (s *service) reserveTokens(kind proxy.RequestKind, modelName string, model catalog.Model, body []byte, fields map[string]json.RawMessage) int {
+//   - embeddings: input estimate only (no output tokens)
+//
+// reservePT is ptcalc.ReservePT with the same input estimate/output split; it
+// is 0 for a 不扣预算模型 (multiplier 0), a model without a current price, or
+// a model without a current price version.
+func (s *service) estimateRequest(kind proxy.RequestKind, modelName string, model catalog.Model, body []byte, fields map[string]json.RawMessage) (reserveTokens int, reservePT int64) {
 	input := proxy.InputText(kind, body)
-	if kind == proxy.KindEmbeddings {
-		return s.est.EstimateInput(modelName, input).Tokens
-	}
+	inputTokens := s.est.EstimateInput(modelName, input).Tokens
 	maxCompletion := 0
-	if raw, ok := fields["max_completion_tokens"]; ok {
-		_ = json.Unmarshal(raw, &maxCompletion) // invalid values fall back to the model default
+	modelMaxOut := model.MaxOutputTokens
+	if kind == proxy.KindEmbeddings {
+		// Embeddings have no completion tokens: reserve the input estimate
+		// only, for both the token and the pt reservation.
+		modelMaxOut = 0
+		maxCompletion = 0
+		reserveTokens = inputTokens
+	} else {
+		if raw, ok := fields["max_completion_tokens"]; ok {
+			_ = json.Unmarshal(raw, &maxCompletion) // invalid values fall back to the model default
+		}
+		reserveTokens = estimator.Reserve(inputTokens, maxCompletion, model.MaxOutputTokens)
 	}
-	return ratelimit.ReserveTokens(s.est, modelName, input, maxCompletion, model.MaxOutputTokens)
+	var prices ptcalc.UsagePrices
+	if model.Price != nil {
+		prices = ptcalc.UsagePrices{
+			Input:     model.Price.InputPrice,
+			Output:    model.Price.OutputPrice,
+			CacheRead: model.Price.CacheReadPrice,
+		}
+	}
+	reservePT = ptcalc.ReservePT(prices, int64(inputTokens), int64(maxCompletion), int64(modelMaxOut), model.PTMultiplierMicro)
+	return reserveTokens, reservePT
+}
+
+// multiplierSnapshot returns the request-start catalog snapshot's pt
+// multiplier for the usage event, so the usage_costs ledger records the same
+// multiplier the gateway reserved/released with (ADR-0023, ADR-0024) even when
+// a delayed event is persisted after an ops multiplier change.
+func multiplierSnapshot(model catalog.Model) *int64 {
+	m := model.PTMultiplierMicro
+	return &m
+}
+
+// actualPTMicro computes the actual pt cost of one metered call with the
+// request-start snapshot's price and pt multiplier, using the shared
+// ptcalc.EventPT rule (identical to the usage_costs ledger snapshot, T-PQ-10).
+func actualPTMicro(model catalog.Model, inputTokens, outputTokens, cacheReadTokens int64) int64 {
+	if model.PTMultiplierMicro <= 0 || model.Price == nil {
+		return 0
+	}
+	prices := ptcalc.UsagePrices{
+		Input:     model.Price.InputPrice,
+		Output:    model.Price.OutputPrice,
+		CacheRead: model.Price.CacheReadPrice,
+	}
+	_, pt := ptcalc.EventPT(prices, inputTokens, outputTokens, cacheReadTokens, model.PTMultiplierMicro)
+	return pt
 }
 
 // enqueueMetering emits the CallRecord/UsageEvent to the metering stream.

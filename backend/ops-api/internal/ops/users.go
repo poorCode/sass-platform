@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -159,6 +160,11 @@ func (s *Service) setUserStatus(ctx context.Context, actor Actor, userID, target
 	// immediate even with the Redis hot path (console auth falls back to PG on
 	// a miss and sees revoked_at).
 	s.dropTenantSessionCache(ctx, revokedHashes)
+	// Personal API Key auth depends on User status (disabled -> 401
+	// invalid_api_key, ADR-0023): evict all of the user's personal key cache
+	// entries across every org so both disable and re-enable take effect
+	// immediately.
+	s.invalidateUserPersonalKeyAuthCache(ctx, userID)
 	return s.SearchUser(ctx, email)
 }
 
@@ -272,6 +278,13 @@ func userAuditOrg(ctx context.Context, tx *sql.Tx, userID string) (string, bool,
 		return "", false, fmt.Errorf("ops user audit org: %w", err)
 	}
 	return orgID, true, nil
+}
+
+// invalidateUserPersonalKeyAuthCache deletes the gateway auth-cache entries for
+// every Personal API Key of the user across all Organizations (including
+// revoked rows, so neither a stale positive nor negative entry survives).
+func (s *Service) invalidateUserPersonalKeyAuthCache(ctx context.Context, userID string) {
+	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, "", userID)
 }
 
 func (s *Service) dropTenantSessionCache(ctx context.Context, hashes []string) {

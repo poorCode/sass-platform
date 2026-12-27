@@ -1,7 +1,8 @@
-import Link from "next/link";
-import { Card, Table } from "@heroui/react";
-import { EmptyState } from "@/components/ui";
+import { Card, Link, Table } from "@heroui/react";
+import { EmptyState, Pagination, Tooltip } from "@/components/ui";
+import { serializeCursorTrail } from "@/lib/cursorPagination";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
+import { PencilIcon } from "@/components/icons";
 import { formatTime } from "@/lib/format";
 import {
   projectStatusLabel,
@@ -27,15 +28,31 @@ export function OrgProjectsCard({
   orgId,
   projects,
   selectedProjectId,
-  nextCursor,
+  page,
+  totalPages,
+  pageTrails,
 }: {
   orgId: string;
   projects: OrgProjectWithQuota[];
   selectedProjectId: string;
-  nextCursor: string | null;
+  /** Current 1-based page. */
+  page: number;
+  /** Known page count (visited trail + a possible next page). */
+  totalPages: number;
+  /** Cursor trail for each page (index = page − 1). */
+  pageTrails: readonly (readonly string[])[];
 }) {
   const selected = projects.find((project) => project.id === selectedProjectId) ?? null;
   const baseHref = `/ops/orgs/${encodeURIComponent(orgId)}`;
+  // Preserve the selected project when paging; page 1 carries no cursor.
+  const pageHrefs = pageTrails.map((pageTrail) => {
+    const query = new URLSearchParams();
+    if (selectedProjectId) query.set("project", selectedProjectId);
+    const cursorValue = serializeCursorTrail(pageTrail);
+    if (cursorValue) query.set("cursor", cursorValue);
+    const serialized = query.toString();
+    return serialized ? `${baseHref}?${serialized}#quota-form` : baseHref;
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -84,12 +101,17 @@ export function OrgProjectsCard({
                           <span className="text-sm text-muted">{formatTime(project.created_at)}</span>
                         </Table.Cell>
                         <Table.Cell className="text-end">
-                          <Link
-                            href={`${baseHref}?project=${encodeURIComponent(project.id)}#quota-form`}
-                            className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-                          >
-                            编辑配额
-                          </Link>
+                          <div className="flex justify-end">
+                            <Tooltip content="编辑配额">
+                              <Link
+                                href={`${baseHref}?project=${encodeURIComponent(project.id)}#quota-form`}
+                                aria-label="编辑配额"
+                                className="size-8 min-w-8 items-center justify-center rounded-full bg-default text-foreground no-underline outline-none transition-colors hover:bg-default-hover hover:no-underline focus-visible:ring-2 focus-visible:ring-focus"
+                              >
+                                <PencilIcon className="size-4" />
+                              </Link>
+                            </Tooltip>
+                          </div>
                         </Table.Cell>
                       </Table.Row>
                     ))}
@@ -99,14 +121,15 @@ export function OrgProjectsCard({
             </Table>
           </Card.Content>
         )}
-        {nextCursor ? (
-          <Card.Footer className="flex justify-end">
-            <Link
-              href={`${baseHref}?cursor=${encodeURIComponent(nextCursor)}`}
-              className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
-            >
-              下一页
-            </Link>
+        {totalPages > 1 ? (
+          <Card.Footer>
+            <Pagination
+              className="w-full"
+              totalPages={totalPages}
+              page={page}
+              pageHrefs={pageHrefs}
+              ariaLabel="Project 列表分页"
+            />
           </Card.Footer>
         ) : null}
       </Card>

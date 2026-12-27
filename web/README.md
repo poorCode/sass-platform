@@ -5,14 +5,19 @@ Next.js 16.5 App Router console, copied from `heroui-template@44ca0a1`
 removed (IMP-01 / T-WEB-07).
 
 - Route Config (`src/lib/routes.tsx`) is the single source of navigation: the
-  six `(app)` routes (概览, API Key 管理, 用量查询, 调用记录, 项目, 成员与组织)
-  plus the footer group (接入文档 link + 退出登录 action). The shell
+  eight `(app)` routes (概览, API Key 管理, 用量查询, 调用记录, 项目, 成员与组织,
+  个人额度, 模型价格) plus the footer group (接入文档 link + 退出登录 action). The shell
   (`components/shell`), Primitives (`components/ui`), Chart Primitives
   (`components/charts`) and layout constants (`src/lib/layout.ts`) are retained.
-- UI copy is Chinese only; light theme only (`data-theme="light"`).
+- UI copy is Chinese only; light + dark theme via `next-themes` (`class` +
+  `data-theme` on `<html>`, default `system`, persisted in `localStorage`;
+  `ThemeToggle` in `AppHeader` / `OpsTopBar`; tokens in `src/app/globals.css`
+  light and `.dark` blocks, charts read `--chart-*` CSS variables).
   Document title template is `%s · 模型开放平台`.
 - `src/lib/template-cleanup.test.ts` guards against reintroducing references to
-  the removed template sample assets.
+  the removed template sample assets; `src/lib/app-conventions.test.ts` guards
+  the two App Router conventions below (`instant = false` on every `page.tsx`;
+  no native `<input type="date|time|datetime-local">`).
 
 ## Architecture (IMP-13)
 
@@ -24,6 +29,13 @@ removed (IMP-01 / T-WEB-07).
   forwards the incoming Cookie header, sends a generated `x-request-id`, and
   calls `console-api` directly at `CONSOLE_API_URL`. `(app)/layout.tsx` calls
   `GET /session` and redirects to `/login` on 401 (`requireSession`).
+- **Instant-navigation opt-out**: `cacheComponents: true` validates every page
+  segment in dev, and a layout's `export const instant = false` does not cover
+  child pages (Next 16 semantics; the validation is dev-only, `next build`
+  stays green). Every request-time `page.tsx` therefore exports
+  `export const instant = false;` itself — add it to any new page
+  (`src/lib/app-conventions.test.ts` enforces this). `docs/architecture/console-ia.md` §4
+  has the data-fetching model.
 - **Client Components** use `src/lib/api.ts` `requestJson` (same-origin
   `/console/api/*` relative URLs, JSON envelope → `ApiError`) and send
   `X-CSRF-Token` from `SessionProvider` (`components/session/SessionProvider.tsx`)
@@ -39,8 +51,15 @@ removed (IMP-01 / T-WEB-07).
   (`window.onerror` / `unhandledrejection`) → dedupe → `POST /console/api/client-errors`,
   silent on failure.
 - **New UI primitives** in `src/components/ui`: `Modal`, `AlertDialog`, `Toast`,
-  `Tooltip`, `Pagination`, `EmptyState`, `Skeleton`, `Spinner`, `CopyButton`,
-  `CodeBlock`, `FormField`.
+  `Tooltip`, `Pagination` (HeroUI `Pagination` numbered pages with 上一页 / 下一页,
+  client `onPageChange` or server `pageHrefs`), `ThemeToggle`, `EmptyState`,
+  `Skeleton`, `Spinner`,
+  `CopyButton`, `CodeBlock`, `FormField`, `RowActionButtons` (icon-only row
+  actions with Tooltip), `SearchCapsule` (debounced/Enter HeroUI `SearchField`),
+  `FilterCapsule` (HeroUI `Dropdown` single-select menu), `TimeRangeCapsule`
+  (presets + custom range), `DateRangeField` (HeroUI `DateRangePicker`),
+  `DateTimeField` (HeroUI `DatePicker`, Key expiry), `ClearFiltersButton`
+  (docs/architecture/console-ia.md §7「列表交互约定」).
 
 ## Commands
 
@@ -103,7 +122,16 @@ in order:
 For concurrent local runs use a separate port, e.g.
 `PLAYWRIGHT_PORT=3200 pnpm test:e2e` (the API ports follow to 13200/13201 and
 the E2E database becomes `sass_platform_e2e_3200`, so concurrent runs never
-share a database; the default port keeps `sass_platform_e2e_v1`). Specs that
-consume one-time tokens (invite accept, password reset, ops org creation) or
-mutate accounts pick per-(project, retry) slots from the seeded fixture.
-`make test-web-e2e` wraps the same run.
+share a database; the default port keeps `sass_platform_e2e_v1`). Run it this
+way whenever the local dev backend is up on 8081/8082 (`pnpm dev` + the Go
+services): the default E2E harness binds those same ports and fails with
+`8081 already used`. Specs that consume one-time tokens (invite accept,
+password reset, ops org creation) or mutate accounts pick per-(project, retry)
+slots from the seeded fixture. `make test-web-e2e` wraps the same run.
+
+- Long serial flows (several dialogs + navigations) run close to Playwright's
+  default 30s test timeout in the mobile project; call `test.slow()` at the
+  start of the test when adding to one.
+- Ad-hoc Playwright verification scripts must live under `web/` (resolve
+  `@playwright/test` from `web/node_modules`) and be deleted afterwards;
+  scripts in `/tmp` cannot import the package.

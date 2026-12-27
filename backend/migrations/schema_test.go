@@ -15,9 +15,10 @@ func TestSchema_AllTablesExist(t *testing.T) {
 
 	want := []string{
 		"organizations", "users", "memberships", "invitations", "sessions", "user_identities",
-		"projects", "api_keys", "quotas",
+		"projects", "api_keys", "quotas", "personal_api_keys", "personal_quotas",
+		"quota_requests",
 		"models", "model_prices",
-		"usage_events", "call_records", "usage_aggregates",
+		"usage_events", "call_records", "usage_aggregates", "usage_costs",
 		"audit_events", "ops_audit_events",
 		"ops_users", "ops_sessions", "password_reset_tokens",
 		"usage_exports",
@@ -72,7 +73,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 	// Tenant-scoped, org-level: org_id must exist.
 	for _, table := range []string{
 		"memberships", "invitations", "projects", "quotas",
-		"api_keys", "audit_events", "ops_audit_events", "usage_exports",
+		"api_keys", "personal_quotas", "quota_requests", "audit_events", "ops_audit_events", "usage_exports",
 	} {
 		if !columns(table)["org_id"] {
 			t.Errorf("tenant table %s is missing org_id", table)
@@ -81,7 +82,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 
 	// Project-level tables: org_id + project_id with a composite FK
 	// (org_id, project_id) -> projects(org_id, id) (ADR-0001).
-	projectLevel := []string{"api_keys", "quotas"}
+	projectLevel := []string{"api_keys", "quotas", "personal_api_keys"}
 	for _, table := range projectLevel {
 		cols := columns(table)
 		if !cols["org_id"] || !cols["project_id"] {
@@ -106,7 +107,7 @@ func TestSchema_TenantTablesCarryOrgID(t *testing.T) {
 
 	// Metering fact tables carry org_id/project_id as plain columns (no FKs,
 	// ADR-0002).
-	for _, table := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, table := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		cols := columns(table)
 		if !cols["org_id"] || !cols["project_id"] {
 			t.Errorf("metering table %s must carry org_id and project_id", table)

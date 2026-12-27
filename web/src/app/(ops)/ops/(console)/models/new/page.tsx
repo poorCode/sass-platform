@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: "新建模型",
 };
 
+// Served behind the `(console)` ops session guard, so navigation blocks. A
+// layout's `instant = false` does not cover child pages; opt this segment out
+// of instant-navigation validation itself.
+export const instant = false;
+
 /**
  * `/ops/models/new` (ops-console §5): create a model (`status` fixed active);
  * success navigates to the detail page, validation errors render inline with

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
+	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
+	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -67,8 +69,12 @@ type Signal struct {
 	Kind      SignalKind
 	RequestID string
 	ProjectID string
-	Detail    string
-	Count     int64
+	// OrgID / UserID identify the member for personal quota reconciliation
+	// diff signals (SignalReconcileDiff from the personal dimension).
+	OrgID  string
+	UserID string
+	Detail string
+	Count  int64
 	// Ratio carries a fractional value when the signal is a ratio rather than
 	// a count (SignalReconcileDiff: |diff| / usage_events tokens, the alert
 	// unit; Count still carries the raw token difference for logs).
@@ -94,8 +100,8 @@ func (NoopObserver) Observe(Signal) {}
 //
 //	BEGIN;
 //	INSERT INTO usage_event_keys ... ON CONFLICT (request_id) DO NOTHING;
-//	-- only if inserted: INSERT usage_events + call_records + incremental
-//	-- usage_aggregates (hour + day UTC buckets)
+//	-- only if inserted: INSERT usage_events + usage_costs (pt ledger) +
+//	-- call_records + incremental usage_aggregates (hour + day UTC buckets)
 //	COMMIT;
 //
 // It is used both by the `usage` consumer and by the gateway's direct-write
@@ -244,9 +250,14 @@ func (w *PGWriter) writeTx(ctx context.Context, tx *sql.Tx, ev Event) (WriteResu
 			if err := insertUsageEvent(ctx, tx, ev, evTime); err != nil {
 				return res, err
 			}
+			// pt ledger (usage_costs) in the same transaction as the usage
+			// event (T-PQ-04, docs/data/metering-model.md §6).
+			if err := insertUsageCost(ctx, tx, ev, evTime); err != nil {
+				return res, err
+			}
 			// Incremental aggregates only when the event insert succeeded.
 			actx, aggSpan := otelx.StartSpan(ctx, "aggregate", trace.SpanKindInternal)
-			err := incrementAggregates(actx, tx, ue, evTime)
+			err := incrementAggregates(actx, tx, ue, evTime, eventUserID(ev))
 			if err != nil {
 				otelx.MarkFailed(actx, "aggregate_failed")
 				aggSpan.End()
@@ -281,11 +292,11 @@ func insertCallRecord(ctx context.Context, tx *sql.Tx, cr CallRecord, recAt time
 		snapshot = string(b)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO call_records
-		(request_id, org_id, project_id, api_key_id, client_request_id, upstream_request_id,
+		(request_id, org_id, project_id, api_key_id, user_id, client_request_id, upstream_request_id,
 		 endpoint, stream, model, http_status, error_code, error_message, latency_ms, ttft_ms,
 		 metered, usage_note, token_snapshot, upstream_error, recorded_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-		cr.RequestID, cr.OrgID, cr.ProjectID, cr.APIKeyID, nullableStr(cr.ClientRequestID),
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+		cr.RequestID, cr.OrgID, cr.ProjectID, cr.APIKeyID, nullableEmptyStr(cr.UserID), nullableStr(cr.ClientRequestID),
 		nullableStr(cr.UpstreamRequestID), cr.Endpoint, cr.Stream, nullableStr(cr.Model),
 		cr.HTTPStatus, nullableStr(cr.ErrorCode), nullableStr(cr.ErrorMessage),
 		cr.LatencyMs, nullableInt(cr.TTFTMs), cr.Metered, nullableStr(cr.UsageNote),
@@ -311,6 +322,7 @@ func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Tim
 	if apiKeyID == "" {
 		apiKeyID = cr.APIKeyID
 	}
+	userID := eventUserID(ev)
 	status := ue.Status
 	if status == "" {
 		status = StatusSuccess
@@ -320,11 +332,11 @@ func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Tim
 		upstreamUsage = string(ue.UpstreamUsage)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO usage_events
-		(request_id, org_id, project_id, api_key_id, model_id, model_name,
+		(request_id, org_id, project_id, api_key_id, user_id, model_id, model_name,
 		 input_tokens, output_tokens, cache_read_tokens, total_tokens,
 		 estimated, status, upstream_usage, event_time)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		ue.RequestID, orgID, projectID, apiKeyID, ue.ModelID, ue.ModelName,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		ue.RequestID, orgID, projectID, apiKeyID, nullableEmptyStr(userID), ue.ModelID, ue.ModelName,
 		ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, ue.TotalTokens,
 		ue.Estimated, status, upstreamUsage, evTime)
 	if err != nil {
@@ -333,9 +345,126 @@ func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Tim
 	return nil
 }
 
+// insertUsageCost computes and inserts the usage_costs pt ledger row for a
+// usage event (T-PQ-04, ADR-0023, docs/data/metering-model.md §6):
+//
+//   - the ModelPrice version is matched by the event time against the
+//     half-open interval [effective_from, effective_to);
+//   - list_cost_micro is computed with the shared ptcalc rounding rule
+//     (per-component half-up, integer micro-units);
+//   - multiplier_micro is the request-start snapshot carried on the event
+//     (UsageEvent.PTMultiplierMicro), so delayed/spooled/replayed events keep
+//     the multiplier the gateway reserved with; for events without it (older
+//     gateways, synthetic tests) it falls back to the model's current
+//     pt_multiplier_micro at write time (models row missing -> 0);
+//   - pt_micro = Discount(list_cost_micro, multiplier_micro) (0 for a
+//     non-budget model, 0 when no price version matches);
+//   - price_version_id is NULL when no price version covers the event time.
+//
+// It runs inside the same transaction as the usage_events insert, so a failed
+// ledger insert rolls the whole event back.
+func insertUsageCost(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Time) error {
+	ue := ev.UsageEvent
+	cr := ev.CallRecord
+	orgID := ue.OrgID
+	if orgID == "" {
+		orgID = cr.OrgID
+	}
+	projectID := ue.ProjectID
+	if projectID == "" {
+		projectID = cr.ProjectID
+	}
+	apiKeyID := ue.APIKeyID
+	if apiKeyID == "" {
+		apiKeyID = cr.APIKeyID
+	}
+	userID := eventUserID(ev)
+
+	var dbMultiplier int64
+	var hasModel bool
+	err := tx.QueryRowContext(ctx, `SELECT pt_multiplier_micro FROM models WHERE id = $1`, ue.ModelID).Scan(&dbMultiplier)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		dbMultiplier = 0
+	case err != nil:
+		return fmt.Errorf("metering: read model multiplier: %w", err)
+	default:
+		hasModel = true
+	}
+	// Request-start multiplier snapshot wins; fall back to the current model
+	// multiplier only when the event carries none (docs/data/metering-model.md §6).
+	multiplier := dbMultiplier
+	if ue.PTMultiplierMicro != nil {
+		multiplier = *ue.PTMultiplierMicro
+		if multiplier < 0 {
+			multiplier = 0
+		}
+	}
+
+	var priceVersionID sql.NullString
+	var listCost, ptMicro int64
+	if hasModel {
+		var versionID string
+		var inputPrice, outputPrice int64
+		var cacheRead sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT id, input_price, output_price, cache_read_price
+			FROM model_prices
+			WHERE model_id = $1 AND effective_from <= $2 AND (effective_to IS NULL OR effective_to > $2)
+			ORDER BY effective_from DESC LIMIT 1`, ue.ModelID, evTime).
+			Scan(&versionID, &inputPrice, &outputPrice, &cacheRead)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			logc.Errorw(ctx, "metering: no price version covers usage event; recording zero pt cost",
+				logc.Field("request_id", ue.RequestID), logc.Field("model_id", ue.ModelID),
+				logc.Field("event_time", evTime.UTC().Format(time.RFC3339)))
+		case err != nil:
+			return fmt.Errorf("metering: read model price version: %w", err)
+		default:
+			priceVersionID = sql.NullString{String: versionID, Valid: true}
+			prices := ptcalc.UsagePrices{Input: inputPrice, Output: outputPrice}
+			if cacheRead.Valid {
+				v := cacheRead.Int64
+				prices.CacheRead = &v
+			}
+			listCost, ptMicro = ptcalc.EventPT(prices, ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, multiplier)
+		}
+	} else {
+		logc.Errorw(ctx, "metering: model missing for usage event; recording zero pt cost",
+			logc.Field("request_id", ue.RequestID), logc.Field("model_id", ue.ModelID),
+			logc.Field("event_time", evTime.UTC().Format(time.RFC3339)))
+	}
+
+	var priceVersion any
+	if priceVersionID.Valid {
+		priceVersion = priceVersionID.String
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO usage_costs
+		(request_id, event_time, org_id, project_id, api_key_id, user_id, model_id, model_name,
+		 list_cost_micro, multiplier_micro, pt_micro, price_version_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT (request_id, event_time) DO NOTHING`,
+		ue.RequestID, evTime.UTC(), orgID, projectID, apiKeyID, nullableEmptyStr(userID), ue.ModelID, ue.ModelName,
+		listCost, multiplier, ptMicro, priceVersion)
+	if err != nil {
+		return fmt.Errorf("metering: insert usage_costs: %w", err)
+	}
+	return nil
+}
+
+// eventUserID resolves the owning user of an event: the UsageEvent's UserID
+// when present, falling back to the CallRecord's (both are set for Personal
+// API Key calls; project key calls have neither, yielding ”).
+func eventUserID(ev Event) string {
+	if ev.UsageEvent != nil && ev.UsageEvent.UserID != "" {
+		return ev.UsageEvent.UserID
+	}
+	return ev.CallRecord.UserID
+}
+
 // incrementAggregates upserts the hour and day UTC buckets for one usage
-// event (pure additive; docs/data/metering-model.md §4.3, §5).
-func incrementAggregates(ctx context.Context, tx *sql.Tx, ue *UsageEvent, evTime time.Time) error {
+// event (pure additive; docs/data/metering-model.md §4.3, §5). userID is the
+// owning user (” for Project API Key calls).
+func incrementAggregates(ctx context.Context, tx *sql.Tx, ue *UsageEvent, evTime time.Time, userID string) error {
 	evTime = evTime.UTC()
 	hour := time.Date(evTime.Year(), evTime.Month(), evTime.Day(), evTime.Hour(), 0, 0, 0, time.UTC)
 	day := time.Date(evTime.Year(), evTime.Month(), evTime.Day(), 0, 0, 0, 0, time.UTC)
@@ -352,11 +481,11 @@ func incrementAggregates(ctx context.Context, tx *sql.Tx, ue *UsageEvent, evTime
 		start       time.Time
 	}{{"hour", hour}, {"day", day}} {
 		_, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
-			(granularity, bucket_start, org_id, project_id, api_key_id, model_id,
+			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id,
 			 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens,
 			 interrupted_requests, estimated_events, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$9,$10,$11,$12,now())
-			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,1,$8,$9,$10,$11,$12,$13,now())
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id)
 			DO UPDATE SET
 				requests = usage_aggregates.requests + 1,
 				input_tokens = usage_aggregates.input_tokens + EXCLUDED.input_tokens,
@@ -366,7 +495,7 @@ func incrementAggregates(ctx context.Context, tx *sql.Tx, ue *UsageEvent, evTime
 				interrupted_requests = usage_aggregates.interrupted_requests + EXCLUDED.interrupted_requests,
 				estimated_events = usage_aggregates.estimated_events + EXCLUDED.estimated_events,
 				updated_at = now()`,
-			b.granularity, b.start, ue.OrgID, ue.ProjectID, ue.APIKeyID, ue.ModelID,
+			b.granularity, b.start, ue.OrgID, ue.ProjectID, ue.APIKeyID, ue.ModelID, userID,
 			ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, ue.TotalTokens,
 			interrupted, estimated)
 		if err != nil {
@@ -423,6 +552,15 @@ func nullableStr(s *string) any {
 		return nil
 	}
 	return *s
+}
+
+// nullableEmptyStr maps an empty attribution string (project key calls have
+// no owning user) to SQL NULL.
+func nullableEmptyStr(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func nullableInt(n *int) any {

@@ -3,18 +3,30 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Card, Input, Label, ListBox, Select, Table } from "@heroui/react";
+import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
+  ClearFiltersButton,
   CopyButton,
+  DateTimeField,
   EmptyState,
+  FilterCapsule,
   FormField,
   Modal,
+  Pagination,
+  RowActionButtons,
+  SearchCapsule,
   Skeleton,
   Spinner,
-  TitledCard,
   showSuccessToast,
 } from "@/components/ui";
+import {
+  ListIcon,
+  PencilIcon,
+  PowerIcon,
+  RotateIcon,
+  TrashIcon,
+} from "@/components/icons";
 import {
   ConsoleErrorCard,
   OneTimeSecretModal,
@@ -24,6 +36,7 @@ import {
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canWriteKeys,
@@ -35,7 +48,6 @@ import {
   validateCreateKeyForm,
   validateRename,
 } from "@/lib/consoleModel";
-import { localDateTimeToRfc3339 } from "@/lib/consoleModel";
 import type {
   APIKeyItem,
   APIKeySecretResp,
@@ -47,14 +59,14 @@ type KeysManagerProps = {
   project: { id: string; name: string; status: string } | null;
   initialStatus: string;
   initialQ: string;
-  cursor: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   nextCursor: string | null;
   keys: APIKeyItem[];
   error: { message: string; requestId: string | null } | null;
 };
 
 const STATUS_FILTERS: { value: string; label: string }[] = [
-  { value: "", label: "全部状态" },
   { value: "active", label: "启用中" },
   { value: "disabled", label: "已禁用" },
   { value: "revoked", label: "已吊销" },
@@ -72,20 +84,19 @@ export function KeysManager({
   project,
   initialStatus,
   initialQ,
-  cursor,
+  cursorTrail,
   nextCursor,
   keys,
   error,
 }: KeysManagerProps) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
   const router = useRouter();
   const { csrfToken } = useSession();
   const writable = canWriteKeys(role);
   const archived = project?.status === "archived";
 
-  // Local copies keyed by the server-provided values so the URL drives filter
-  // state (the page re-renders with new props after navigation).
-  const [q, setQ] = useState(initialQ);
-  const [status, setStatus] = useState(initialStatus || "");
+  // The URL drives filter state (`?q=&status=&cursor=`); the page re-renders
+  // with new props after navigation.
   const [createOpen, setCreateOpen] = useState(false);
   const [secret, setSecret] = useState<OneTimeSecret | null>(null);
   const [activeKey, setActiveKey] = useState<{
@@ -99,7 +110,10 @@ export function KeysManager({
   } | null>(null);
   const [pendingToggle, setPendingToggle] = useState<string | null>(null);
 
-  const navigate = (updates: { q?: string; status?: string; cursor?: string }) => {
+  const navigate = (
+    updates: { q?: string; status?: string; cursor?: string },
+    opts: { replace?: boolean } = {},
+  ) => {
     if (!project) return;
     const next = buildQueryString({
       project: project.id,
@@ -107,7 +121,12 @@ export function KeysManager({
       status: updates.status ?? initialStatus,
       cursor: updates.cursor ?? "",
     });
-    router.push(next ? `/keys?${next}` : "/keys");
+    const href = next ? `/keys?${next}` : "/keys";
+    if (opts.replace) {
+      router.replace(href);
+    } else {
+      router.push(href);
+    }
   };
 
   const filtered = useMemo(() => {
@@ -126,8 +145,6 @@ export function KeysManager({
   }, [keys, initialQ, initialStatus]);
 
   const clearFilters = () => {
-    setQ("");
-    setStatus("");
     navigate({ q: "", status: "", cursor: "" });
   };
 
@@ -157,81 +174,43 @@ export function KeysManager({
 
       {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
 
-      <TitledCard
-        title={`API Key${filtered.length > 0 ? `（${filtered.length}）` : ""}`}
-        headerAction={
-          canCreate ? (
-            <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
-              创建 API Key
-            </Button>
-          ) : null
-        }
-      >
-        <Card.Content className="flex flex-col gap-3">
-          {project ? (
-            <div className="flex flex-wrap items-end gap-3">
-              <Select
-                className="w-[160px]"
-                aria-label="状态筛选"
-                selectedKey={status || "all"}
-                onSelectionChange={(key) => {
-                  if (key === null) return;
-                  const next = String(key) === "all" ? "" : String(key);
-                  setStatus(next);
-                  navigate({ q: q.trim(), status: next, cursor: "" });
-                }}
-              >
-                <Label className="text-xs font-medium text-muted">状态</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox aria-label="状态选项">
-                    {STATUS_FILTERS.map((option) => (
-                      <ListBox.Item
-                        key={option.value || "all"}
-                        id={option.value || "all"}
-                        textValue={option.label}
-                      >
-                        {option.label}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
-              <form
-                role="search"
-                aria-label="搜索 API Key"
-                className="flex min-w-[220px] flex-1 flex-wrap items-end gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  navigate({ q: q.trim(), status, cursor: "" });
-                }}
-              >
-                <FormField
-                  label="搜索 Key 名称或后缀"
-                  name="q"
-                  type="search"
-                  placeholder="输入名称或 sk-… 后四位"
-                  value={q}
-                  onValueChange={setQ}
-                  className="min-w-[180px] flex-1"
-                />
-                <Button type="submit" size="sm">
-                  搜索
-                </Button>
-              </form>
-              {initialQ || initialStatus ? (
-                <Button size="sm" variant="ghost" onPress={clearFilters}>
-                  清除筛选
-                </Button>
-              ) : null}
+      {project ? (
+        <div
+          role="search"
+          aria-label="搜索 API Key"
+          className="flex flex-wrap items-center gap-2"
+        >
+          <SearchCapsule
+            label="搜索 Key 名称或后缀"
+            placeholder="输入名称或 sk-… 后四位"
+            value={initialQ}
+            onCommit={(next) => navigate({ q: next, cursor: "" }, { replace: true })}
+            inputClassName="w-[240px] max-w-full"
+          />
+          <FilterCapsule
+            name="状态"
+            ariaLabel="状态筛选"
+            value={initialStatus}
+            allLabel="全部状态"
+            options={STATUS_FILTERS}
+            onChange={(next) => navigate({ status: next, cursor: "" })}
+          />
+          {initialQ || initialStatus ? (
+            <ClearFiltersButton onClear={clearFilters} />
+          ) : null}
+          {canCreate ? (
+            <div className="ml-auto">
+              <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
+                创建 API Key
+              </Button>
             </div>
           ) : null}
+        </div>
+      ) : null}
 
-          {!project ? (
+      <div className="flex flex-col gap-3">
+        {!project ? (
+          <div className="rounded-2xl bg-surface">
             <EmptyState
               title="还没有可用的项目"
               description="API Key 挂在项目下，请先创建项目后再创建 API Key。"
@@ -244,8 +223,10 @@ export function KeysManager({
                 </Link>
               }
             />
-          ) : filtered.length === 0 && !error ? (
-            initialQ || initialStatus ? (
+          </div>
+        ) : filtered.length === 0 && !error ? (
+          <div className="rounded-2xl bg-surface">
+            {initialQ || initialStatus ? (
               <EmptyState
                 title="没有符合条件的 API Key"
                 description="请调整搜索关键词或状态筛选。"
@@ -271,70 +252,56 @@ export function KeysManager({
                   ) : undefined
                 }
               />
-            )
-          ) : filtered.length > 0 ? (
-            <div className="overflow-hidden rounded-xl">
-              <Table role="group" aria-label="API Key 列表 table">
-                <Table.ScrollContainer role="group" aria-label="API Key 列表 table scroller">
-                  <Table.Content aria-label="API Key 列表" className="min-w-[960px]">
-                    <Table.Header>
-                      <Table.Column isRowHeader>名称</Table.Column>
-                      <Table.Column>密钥（掩码）</Table.Column>
-                      <Table.Column>状态</Table.Column>
-                      <Table.Column>创建人</Table.Column>
-                      <Table.Column>创建时间</Table.Column>
-                      <Table.Column>最后使用时间</Table.Column>
-                      <Table.Column className="text-end">操作</Table.Column>
-                    </Table.Header>
-                    <Table.Body>
-                      {filtered.map((apiKey) => (
-                        <KeyRow
-                          key={apiKey.id}
-                          apiKey={apiKey}
-                          role={role}
-                          writable={writable && !archived}
-                          error={rowError?.keyId === apiKey.id ? rowError : null}
-                          onAction={(key, dialog) => {
-                            setRowError(null);
-                            if (dialog === "disable" || dialog === "enable") {
-                              toggleKeyEnabled(key);
-                              return;
-                            }
-                            setActiveKey({ key, dialog });
-                          }}
-                        />
-                      ))}
-                    </Table.Body>
-                  </Table.Content>
-                </Table.ScrollContainer>
-              </Table>
-            </div>
-          ) : null}
+            )}
+          </div>
+        ) : filtered.length > 0 ? (
+          <div className="overflow-hidden rounded-xl">
+            <Table role="group" aria-label="API Key 列表 table">
+              <Table.ScrollContainer role="group" aria-label="API Key 列表 table scroller">
+                <Table.Content aria-label="API Key 列表" className="min-w-[960px]">
+                  <Table.Header>
+                    <Table.Column isRowHeader>名称</Table.Column>
+                    <Table.Column>密钥（掩码）</Table.Column>
+                    <Table.Column>状态</Table.Column>
+                    <Table.Column>创建人</Table.Column>
+                    <Table.Column>创建时间</Table.Column>
+                    <Table.Column>最后使用时间</Table.Column>
+                    <Table.Column className="text-end">操作</Table.Column>
+                  </Table.Header>
+                  <Table.Body>
+                    {filtered.map((apiKey) => (
+                      <KeyRow
+                        key={apiKey.id}
+                        apiKey={apiKey}
+                        role={role}
+                        writable={writable && !archived}
+                        error={rowError?.keyId === apiKey.id ? rowError : null}
+                        onAction={(key, dialog) => {
+                          setRowError(null);
+                          if (dialog === "disable" || dialog === "enable") {
+                            toggleKeyEnabled(key);
+                            return;
+                          }
+                          setActiveKey({ key, dialog });
+                        }}
+                      />
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>
+          </div>
+        ) : null}
 
-          {nextCursor || cursor ? (
-            <div className="flex justify-end gap-2">
-              {cursor ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => navigate({ q: q.trim(), status, cursor: "" })}
-                >
-                  返回第一页
-                </Button>
-              ) : null}
-              {nextCursor ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onPress={() => navigate({ q: q.trim(), status, cursor: nextCursor })}
-                >
-                  加载更多
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-        </Card.Content>
-      </TitledCard>
+        <Pagination
+          totalPages={pager.totalPages}
+          page={pager.page}
+          onPageChange={(next) =>
+            navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+          }
+          ariaLabel="API Key 列表分页"
+        />
+      </div>
 
       <CreateKeyDialog
         isOpen={createOpen}
@@ -450,9 +417,9 @@ function KeyRow({
   return (
     <Table.Row id={apiKey.id}>
       <Table.Cell className="font-medium">{apiKey.name}</Table.Cell>
-      <Table.Cell>
-        <span className="inline-flex items-center gap-1">
-          <code className="font-mono text-xs">{maskApiKey(apiKey.last4)}</code>
+      <Table.Cell className="whitespace-nowrap">
+        <span className="inline-flex items-center gap-1 whitespace-nowrap">
+          <code className="whitespace-nowrap font-mono text-xs">{maskApiKey(apiKey.last4)}</code>
           <CopyButton
             value={maskApiKey(apiKey.last4)}
             copyLabel="复制掩码"
@@ -470,33 +437,49 @@ function KeyRow({
         {apiKey.last_used_at ? formatTime(apiKey.last_used_at) : "从未使用"}
       </Table.Cell>
       <Table.Cell>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          {writable && !revoked ? (
-            <>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(apiKey, "rotate")}>
-                轮换
-              </Button>
-              <Button
-                size="sm"
-                variant="tertiary"
-                onPress={() => onAction(apiKey, apiKey.status === "active" ? "disable" : "enable")}
-              >
-                {apiKey.status === "active" ? "禁用" : "启用"}
-              </Button>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(apiKey, "rename")}>
-                重命名
-              </Button>
-              <Button size="sm" variant="danger-soft" onPress={() => onAction(apiKey, "revoke")}>
-                吊销
-              </Button>
-            </>
-          ) : null}
-          {canSeeEvents ? (
-            <Button size="sm" variant="ghost" onPress={() => onAction(apiKey, "events")}>
-              事件
-            </Button>
-          ) : null}
-        </div>
+        <RowActionButtons
+          actions={[
+            ...(writable && !revoked
+              ? [
+                  {
+                    label: "轮换",
+                    icon: <RotateIcon />,
+                    onPress: () => onAction(apiKey, "rotate"),
+                  },
+                  {
+                    label: apiKey.status === "active" ? "禁用" : "启用",
+                    icon: <PowerIcon />,
+                    onPress: () =>
+                      onAction(apiKey, apiKey.status === "active" ? "disable" : "enable"),
+                  },
+                  {
+                    label: "重命名",
+                    icon: <PencilIcon />,
+                    onPress: () => onAction(apiKey, "rename"),
+                  },
+                ]
+              : []),
+            ...(canSeeEvents
+              ? [
+                  {
+                    label: "事件",
+                    icon: <ListIcon />,
+                    onPress: () => onAction(apiKey, "events"),
+                  },
+                ]
+              : []),
+            ...(writable && !revoked
+              ? [
+                  {
+                    label: "吊销",
+                    icon: <TrashIcon />,
+                    tone: "danger" as const,
+                    onPress: () => onAction(apiKey, "revoke"),
+                  },
+                ]
+              : []),
+          ]}
+        />
         {error ? (
           <div className="mt-2">
             <ConsoleErrorCard message={error.message} requestId={error.requestId} />
@@ -838,7 +821,7 @@ function CreateKeyBody({
 
   const submit = async () => {
     if (submitting) return;
-    const rfc = expiresAt.trim() ? localDateTimeToRfc3339(expiresAt) : "";
+    const rfc = expiresAt.trim();
     const errors = validateCreateKeyForm({ name, expiresAt: rfc });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
@@ -905,29 +888,17 @@ function CreateKeyBody({
           isRequired
           isDisabled={submitting}
         />
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="key-expires-at" className="text-sm font-medium text-foreground">
-            过期时间（可选）
-          </label>
-          <Input
-            id="key-expires-at"
-            type="datetime-local"
-            value={expiresAt}
-            onChange={(event) => {
-              setExpiresAt(event.target.value);
-              setFieldErrors((prev) => ({ ...prev, expiresAt: undefined }));
-            }}
-            aria-invalid={fieldErrors.expiresAt ? true : undefined}
-            disabled={submitting}
-          />
-          {fieldErrors.expiresAt ? (
-            <p role="alert" className="text-xs text-danger">
-              {fieldErrors.expiresAt}
-            </p>
-          ) : (
-            <p className="text-xs text-muted">留空表示不过期；过期时间最长 1 年。</p>
-          )}
-        </div>
+        <DateTimeField
+          label="过期时间（可选）"
+          calendarLabel="选择过期时间"
+          value={expiresAt}
+          onChange={(next) => {
+            setExpiresAt(next);
+            setFieldErrors((prev) => ({ ...prev, expiresAt: undefined }));
+          }}
+          error={fieldErrors.expiresAt}
+          isDisabled={submitting}
+        />
         {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>

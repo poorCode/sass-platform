@@ -4,7 +4,7 @@ import { gotoAuthenticated, isDesktop, loadSeed, login, tint } from "./helpers";
 // The desktop sidebar only exists at >768px (Tailwind `md`).
 test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop sidebar");
 
-const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员"];
+const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员", "个人额度", "模型价格"];
 
 test.describe("sidebar (desktop)", () => {
   test("is 240px wide with the same #f5f5f5 background as the page", async ({
@@ -257,21 +257,28 @@ test.describe("sidebar footer and sticky header (desktop)", () => {
     for (const name of ["Search", "Notifications", "Invite"]) {
       await expect(header.getByRole("button", { name })).toHaveCount(0);
     }
-    // Only the 32px sidebar trigger remains in the header on routes without
-    // the Project selector.
-    const buttons = header.getByRole("button");
-    await expect(buttons).toHaveCount(1);
-    const box = (await buttons.first().boundingBox())!;
+    // Routes without the Project selector keep the 32px sidebar trigger and
+    // the theme toggle in the header.
+    const trigger = header.getByRole("button", { name: "切换侧边栏" });
+    const box = (await trigger.boundingBox())!;
     expect(box).toMatchObject({ x: 256, width: 32, height: 32 });
+    await expect(header.getByRole("button", { name: "切换主题" })).toBeVisible();
   });
 
-  test("no theme toggle exists anywhere (light only)", async ({ page }) => {
+  test("theme toggle switches light/dark and persists across reloads", async ({ page }) => {
     await gotoAuthenticated(page, "/");
+    const html = page.locator("html");
+    await expect(html).toHaveClass(/light/);
 
-    const toggles = page.getByRole("button", { name: /theme|dark|light/i });
-    await expect(toggles).toHaveCount(0);
-    expect(
-      await page.locator("html").evaluate((el) => el.classList.contains("dark")),
-    ).toBe(false);
+    await page.getByRole("banner").getByRole("button", { name: "切换主题" }).click();
+    await expect(html).toHaveClass(/dark/);
+    await expect(html).toHaveAttribute("data-theme", "dark");
+
+    // Persisted in localStorage by next-themes: a reload keeps the choice.
+    await page.reload();
+    await expect(page.locator("html")).toHaveClass(/dark/);
+
+    await page.getByRole("banner").getByRole("button", { name: "切换主题" }).click();
+    await expect(page.locator("html")).toHaveClass(/light/);
   });
 });

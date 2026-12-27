@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/validate"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/logic/models"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/svc"
 	"github.com/poorCode/sass-platform/backend/ops-api/internal/types"
@@ -16,8 +17,8 @@ import (
 func CreateModelHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req types.CreateModelReq
-		if err := httpx.Parse(r, &req); err != nil {
-			apperror.Write(w, r, apperror.ParseError(err))
+		if err := validate.Parse(r, &req); err != nil {
+			apperror.Write(w, r, err)
 			return
 		}
 

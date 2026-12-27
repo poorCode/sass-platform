@@ -52,9 +52,11 @@ func Day(ctx context.Context, db *sql.DB, day time.Time) (DayReport, error) {
 	defer func() { _ = tx.Rollback() }()
 
 	// Recompute from the append-only source of truth for all buckets that
-	// fall inside the day; only day-granularity rows are replaced.
+	// fall inside the day; only day-granularity rows are replaced. The
+	// user_id dimension groups personal calls per user and project key calls
+	// under '' — the same dimension set as the incremental upsert.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT org_id, project_id, api_key_id, model_id,
+		SELECT org_id, project_id, api_key_id, model_id, COALESCE(user_id, ''),
 		       count(*)::bigint,
 		       COALESCE(sum(input_tokens), 0)::bigint,
 		       COALESCE(sum(output_tokens), 0)::bigint,
@@ -64,18 +66,18 @@ func Day(ctx context.Context, db *sql.DB, day time.Time) (DayReport, error) {
 		       COALESCE(sum(CASE WHEN estimated THEN 1 ELSE 0 END), 0)::bigint
 		FROM usage_events
 		WHERE event_time >= $1 AND event_time < $2
-		GROUP BY org_id, project_id, api_key_id, model_id`, start, end)
+		GROUP BY org_id, project_id, api_key_id, model_id, COALESCE(user_id, '')`, start, end)
 	if err != nil {
 		return DayReport{}, fmt.Errorf("rebuild: aggregate usage_events for %s: %w", start.Format("2006-01-02"), err)
 	}
 	type row struct {
-		orgID, projectID, apiKeyID, modelID                           string
+		orgID, projectID, apiKeyID, modelID, userID                   string
 		requests, input, output, cache, total, interrupted, estimated int64
 	}
 	var buf []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.orgID, &r.projectID, &r.apiKeyID, &r.modelID,
+		if err := rows.Scan(&r.orgID, &r.projectID, &r.apiKeyID, &r.modelID, &r.userID,
 			&r.requests, &r.input, &r.output, &r.cache, &r.total, &r.interrupted, &r.estimated); err != nil {
 			rows.Close()
 			return DayReport{}, fmt.Errorf("rebuild: scan: %w", err)
@@ -96,11 +98,11 @@ func Day(ctx context.Context, db *sql.DB, day time.Time) (DayReport, error) {
 	}
 	for _, r := range buf {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO usage_aggregates
-			(granularity, bucket_start, org_id, project_id, api_key_id, model_id,
+			(granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id,
 			 requests, input_tokens, output_tokens, cache_read_tokens, total_tokens,
 			 interrupted_requests, estimated_events, updated_at)
-			VALUES ('day', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
-			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id)
+			VALUES ('day', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now())
+			ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id)
 			DO UPDATE SET
 				org_id = EXCLUDED.org_id,
 				requests = EXCLUDED.requests,
@@ -111,7 +113,7 @@ func Day(ctx context.Context, db *sql.DB, day time.Time) (DayReport, error) {
 				interrupted_requests = EXCLUDED.interrupted_requests,
 				estimated_events = EXCLUDED.estimated_events,
 				updated_at = now()`,
-			start, r.orgID, r.projectID, r.apiKeyID, r.modelID,
+			start, r.orgID, r.projectID, r.apiKeyID, r.modelID, r.userID,
 			r.requests, r.input, r.output, r.cache, r.total, r.interrupted, r.estimated); err != nil {
 			return DayReport{}, fmt.Errorf("rebuild: insert day bucket: %w", err)
 		}

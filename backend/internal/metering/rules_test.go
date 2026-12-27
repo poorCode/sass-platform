@@ -35,6 +35,27 @@ func TestBuildInterruptedUsage_EstimatesWhenUpstreamUsageMissing(t *testing.T) {
 	}
 }
 
+// T-PQ-04: an interrupted event built from a personal-key call record carries
+// the owning user on both the CallRecord and the UsageEvent.
+func TestBuildInterruptedEvent_CarriesUserID(t *testing.T) {
+	rec := metering.CallRecord{RequestID: "req_i_user", UserID: "usr_a", HTTPStatus: 200, RecordedAt: time.Now().UTC()}
+	ev := metering.BuildInterruptedEvent(rec, "gpt-x", "mdl_x", "org_1", "prj_1", "pky_1", []byte("hi"), []byte("yo"), nil)
+	if ev.CallRecord.UserID != "usr_a" || ev.UsageEvent == nil || ev.UsageEvent.UserID != "usr_a" {
+		t.Fatalf("interrupted event user = %q / %+v, want usr_a", ev.CallRecord.UserID, ev.UsageEvent)
+	}
+	// Upstream usage keeps its own user id when set; otherwise inherits.
+	up := &metering.UsageEvent{InputTokens: 1, OutputTokens: 1, TotalTokens: 2, UserID: "usr_b"}
+	ev = metering.BuildInterruptedEvent(rec, "gpt-x", "mdl_x", "org_1", "prj_1", "pky_1", nil, nil, up)
+	if ev.UsageEvent.UserID != "usr_b" || ev.CallRecord.UserID != "usr_a" {
+		t.Fatalf("upstream user = %+v, want usr_b", ev.UsageEvent)
+	}
+	// Project key call (empty user) stays empty.
+	ev = metering.BuildInterruptedEvent(metering.CallRecord{RequestID: "req_k", HTTPStatus: 200}, "gpt-x", "mdl_x", "o", "p", "key_1", nil, nil, nil)
+	if ev.CallRecord.UserID != "" || ev.UsageEvent.UserID != "" {
+		t.Fatalf("project-key interrupted user = %q / %q, want empty", ev.CallRecord.UserID, ev.UsageEvent.UserID)
+	}
+}
+
 // When the upstream supplied usage before the interruption it is used as-is
 // (estimated=false, no usage_note).
 func TestBuildInterruptedUsage_PrefersUpstreamUsage(t *testing.T) {
@@ -70,5 +91,25 @@ func TestBuildInterruptedUsage_NilEstimatorAndNilUsage(t *testing.T) {
 	got = metering.BuildInterruptedUsage(nil, "gpt-4o", nil, nil, up)
 	if got.TotalTokens != 5 || got.Status != metering.StatusInterrupted || got.Estimated {
 		t.Fatalf("upstream zero total = %+v", got)
+	}
+}
+
+// T-PQ-04: NormalizeEvent keeps attribution consistent between the call
+// record and its usage event (a personal key's user id is mirrored onto
+// whichever side lacks it; project key events stay empty).
+func TestNormalizeEvent_MirrorsUserID(t *testing.T) {
+	ev := metering.NormalizeEvent(metering.Event{
+		CallRecord: metering.CallRecord{RequestID: "req_n1", UserID: "usr_a"},
+		UsageEvent: &metering.UsageEvent{RequestID: "req_n1", ModelID: "m", TotalTokens: 3},
+	})
+	if ev.CallRecord.UserID != "usr_a" || ev.UsageEvent.UserID != "usr_a" {
+		t.Fatalf("call/usage user = %q/%q, want usr_a/usr_a", ev.CallRecord.UserID, ev.UsageEvent.UserID)
+	}
+	ev = metering.NormalizeEvent(metering.Event{
+		CallRecord: metering.CallRecord{RequestID: "req_n2"},
+		UsageEvent: &metering.UsageEvent{RequestID: "req_n2", ModelID: "m", TotalTokens: 3, UserID: "usr_b"},
+	})
+	if ev.CallRecord.UserID != "usr_b" || ev.UsageEvent.UserID != "usr_b" {
+		t.Fatalf("call/usage user = %q/%q, want usr_b/usr_b", ev.CallRecord.UserID, ev.UsageEvent.UserID)
 	}
 }

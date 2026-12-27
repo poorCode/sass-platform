@@ -92,3 +92,58 @@ func TestListModels_ActiveAndDeprecatedWithCurrentPrice(t *testing.T) {
 		t.Fatalf("bad limit err = %v", err)
 	}
 }
+
+func TestListModels_QSubstringCaseInsensitiveAndEscaped(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	svc := catalog.NewService(db, clock.NewFake(now))
+	org := "org_01CATALOGTEST000000000000002"
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, []any{org}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_q', 'q@example.com', 'x', 'active')`, nil},
+		{`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_q', 'usr_q', $1, $2, 'active')`, []any{org, rbac.RoleDeveloper}},
+		{`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, created_at) VALUES
+			('mdl_qa', 'GPT-4o', 'openai', 'r1', ARRAY['text'], 8000, 1000, 'active', $1),
+			('mdl_qb', 'gpt-4o-mini', 'openai', 'r2', ARRAY['text'], 8000, 1000, 'deprecated', $1),
+			('mdl_qc', 'claude_3', 'anthropic', 'r3', ARRAY['text'], 8000, 1000, 'active', $1),
+			('mdl_qd', 'claudeX3', 'anthropic', 'r4', ARRAY['text'], 8000, 1000, 'active', $1),
+			('mdl_qe', 'gpt-disabled', 'openai', 'r5', ARRAY['text'], 8000, 1000, 'disabled', $1)`,
+			[]any{now}},
+	} {
+		if _, err := db.Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	sess := &auth.Session{UserID: "usr_q", CurrentOrgID: org, Role: rbac.RoleDeveloper}
+
+	// Case-insensitive substring, ordered by model_name; non-callable hidden.
+	page, err := svc.ListModels(context.Background(), sess, catalog.ListInput{Q: "GPT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 2 || page.Items[0].ModelName != "GPT-4o" || page.Items[1].ModelName != "gpt-4o-mini" {
+		t.Fatalf("q=GPT items = %+v", page.Items)
+	}
+	// "_" matches literally (not claudeX3).
+	page, err = svc.ListModels(context.Background(), sess, catalog.ListInput{Q: "claude_3"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ModelName != "claude_3" {
+		t.Fatalf("q=claude_3 items = %+v err=%v", page, err)
+	}
+	// Search composes with the name-ordered cursor.
+	first, err := svc.ListModels(context.Background(), sess, catalog.ListInput{Q: "claude", Limit: 1})
+	if err != nil || len(first.Items) != 1 || first.NextCursor == nil || first.Items[0].ModelName != "claudeX3" {
+		t.Fatalf("q page1 = %+v err=%v", first, err)
+	}
+	second, err := svc.ListModels(context.Background(), sess, catalog.ListInput{Q: "claude", Limit: 1, Cursor: *first.NextCursor})
+	if err != nil || len(second.Items) != 1 || second.Items[0].ModelName != "claude_3" || second.NextCursor != nil {
+		t.Fatalf("q page2 = %+v err=%v", second, err)
+	}
+	page, err = svc.ListModels(context.Background(), sess, catalog.ListInput{Q: "no-such-model"})
+	if err != nil || len(page.Items) != 0 || page.Items == nil || page.NextCursor != nil {
+		t.Fatalf("no-match q = %+v err=%v", page, err)
+	}
+}

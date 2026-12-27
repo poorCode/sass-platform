@@ -1,0 +1,32 @@
+// Code scaffolded by goctl. Safe to edit.
+// goctl 1.11.0
+
+package personal
+
+import (
+	"net/http"
+
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/logic/personal"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/svc"
+	"github.com/poorCode/sass-platform/backend/internal/apperror"
+	"github.com/poorCode/sass-platform/backend/internal/idempotency"
+	"github.com/zeromicro/go-zero/rest/httpx"
+)
+
+// CreatePersonalAPIKeyHandler accepts an optional Idempotency-Key header
+// (docs/api/console-api.md §6, T-AUTH-09) and returns 201 with the one-time
+// plaintext secret.
+func CreatePersonalAPIKeyHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
+	core := func(w http.ResponseWriter, r *http.Request) {
+		l := personal.NewCreatePersonalAPIKeyLogic(r.Context(), svcCtx)
+		resp, err := l.CreatePersonalAPIKey()
+		if err != nil {
+			apperror.Write(w, r, err)
+		} else {
+			// Creating a key is a create: 201 (docs/api/console-api.md §5).
+			httpx.WriteJsonCtx(r.Context(), w, http.StatusCreated, resp)
+		}
+	}
+	return idempotency.Wrap(svcCtx.RDS, "POST /console/api/personal/api-key", access.SessionScopeID, core)
+}

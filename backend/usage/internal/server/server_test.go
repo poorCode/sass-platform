@@ -137,7 +137,14 @@ func TestProcess_StartBackgroundAndStop(t *testing.T) {
 			Host:        "127.0.0.1", Port: port,
 		},
 		Consumer: config.ConsumerConf{Stream: "metering:bg:test-" + fmt.Sprint(port), DeadLetter: "metering:dead:bg", Group: "usage_bg", Block: 50 * time.Millisecond},
-		Jobs:     config.JobsConf{Interval: time.Hour, LookbackDays: 1, ReconcileProjectIDs: []string{"prj_none_bg_" + fmt.Sprint(port)}},
+		// Both reconciliation filters match no member/project so this test's
+		// daily run never scans or corrects other tests' counters on the shared
+		// Redis.
+		Jobs: config.JobsConf{
+			Interval: time.Hour, LookbackDays: 1,
+			ReconcileProjectIDs: []string{"prj_none_bg_" + fmt.Sprint(port)},
+			ReconcilePersonal:   []string{"org_none_bg_" + fmt.Sprint(port) + ":usr_none_bg_" + fmt.Sprint(port)},
+		},
 	}
 	p := server.New(c, db, rds)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -26,7 +26,7 @@
 ## 2. 部署单元与边界
 
 - **`ops-api`**：独立 Go 二进制/镜像与 `etc/ops-api.yaml`，与 `gateway`/`console-api`/`usage` 同 PG/Redis；进程隔离于公网 `console-api`。**仅在内部网络可达**：无任何公网入口；`web` 经内网 Higress Gateway `ops.<domain>`（不分配公网 IP）访问，`/ops/api` 由 `web` 反代到集群内 `ops-api` Service；`ops-api` 自身只暴露集群内 `*-metrics:6060`（`DevServer` pprof 关闭）与 `/healthz`、`/readyz`。Host/入口/`OPS_API_URL`/副本与资源见 `docs/operations/deployment.md` §2、§5 与 ADR-0021。
-- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文、仅 light（沿用 #11 约定）。`OPS_API_URL` 各环境取值见 `docs/operations/deployment.md` §3。
+- **`web/` 的 `(ops)` 路由组**：同一 Next 应用新增 `/ops/*` 路由，极简 layout（无租户 `AppShell`、无侧栏 User Block），`next.config.ts` rewrite `/ops/api/:path*` → `OPS_API_URL`（同源反代，cookie 同源）；界面仅中文，浅色 / 暗色主题沿用 #11 约定（顶栏「切换主题」）。`OPS_API_URL` 各环境取值见 `docs/operations/deployment.md` §3。
 - 部署单元总数由三个变为四个：`gateway`、`console-api`、`usage`、`ops-api`。
 
 ## 3. 账号、登录与会话
@@ -82,10 +82,10 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/models` | 全状态模型列表（过滤 `status`、`q` 按 `model_name` 模糊；游标分页）；含当前生效价格摘要 |
-| POST | `/models` | 新建模型：`model_name`、`provider`、`router_model_id`、`modalities[]`、`context_window`、`max_output_tokens`（必填正整数）；`status` 固定 `active` |
-| GET | `/models/:id` | 详情（含全部价格版本） |
-| PATCH | `/models/:id` | 编辑 `provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`；带 `version` 乐观锁；带 `model_name` → 400 `validation_failed`（`param: model_name`） |
+| GET | `/models` | 全状态模型列表（过滤 `status`、`q` 按 `model_name` 模糊；游标分页）；含当前生效价格摘要与 `pt_multiplier_micro` |
+| POST | `/models` | 新建模型：`model_name`、`provider`、`router_model_id`、`modalities[]`、`context_window`、`max_output_tokens`（必填正整数）；可选 `pt_multiplier_micro`（非负整数微单位，默认 `1000000` = `1.000000`，`0` = 不扣预算模型；非整数/字符串/布尔/越界等类型错误 → 400 `validation_failed` param `pt_multiplier_micro`）；`status` 固定 `active` |
+| GET | `/models/:id` | 详情（含全部价格版本与 `pt_multiplier_micro`） |
+| PATCH | `/models/:id` | 编辑 `provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`pt_multiplier_micro`（可选非负整数；负数或非整数/字符串/布尔/越界 → 400 `validation_failed` param `pt_multiplier_micro`）；带 `version` 乐观锁；带 `model_name` → 400 `validation_failed`（`param: model_name`） |
 | POST | `/models/:id/status` | `{status, version}`：按 #6 状态机校验；非法转移 409 `invalid_state_transition`；`→retired` 距 `deprecated_at` < `retire_notice_days`（默认 30）→ 409 `retire_too_early`（无 bypass，紧急下架用 `disabled`） |
 | GET | `/models/:id/prices` | 价格版本列表（按 `effective_from` 升序） |
 | POST | `/models/:id/prices` | 新增价格版本：`effective_from`、`input_price`、`output_price`、`cache_read_price?`、`cache_write_price?`、`reasoning_price?`（每 1M token 整数微单位、非负）；`effective_from` 与已有版本重复 → 409 `conflict` |
@@ -135,7 +135,7 @@
 
 ### 4.5 写入规则（模型/价格/配额）
 
-- **模型**：`model_name` 创建后不可变（PATCH 带它为 400 `validation_failed`, `param: model_name`）、创建时全局唯一（409 `conflict`）。`PATCH /models/:id` 与状态切换带 `version` 乐观锁，陈旧写入 409 `conflict`。
+- **模型**：`model_name` 创建后不可变（PATCH 带它为 400 `validation_failed`, `param: model_name`）、创建时全局唯一（409 `conflict`）。`PATCH /models/:id` 与状态切换带 `version` 乐观锁，陈旧写入 409 `conflict`。**pt 倍率** `pt_multiplier_micro`：非负整数微单位（`1_000_000` = `1.000000` = 原价，`0` = 不扣预算模型）；新建省略时默认 `1.000000`，负数或非整数类型（如 `1.5`、`"1"`、`"abc"`、布尔、越界整数）→ 400 `validation_failed`（`param: pt_multiplier_micro`）；修改写入 `model.updated` 的 ops 审计 `before`/`after`（含 `pt_multiplier_micro`），提交后 `INCR catalog:version`，网关 1 秒内刷新目录快照中的倍率与当前生效价格。
 - **状态机**（#6）：`active ↔ disabled`、`active → deprecated`、`deprecated → active|retired`、`retired` 终态。非法转移 409 `invalid_state_transition`。记录 `deprecated_at`；`→retired` 须 `now - deprecated_at ≥ retire_notice_days`（配置，默认 30 天），否则 409 `retire_too_early`；无 bypass。
 - **价格版本**：只新增、不可改/删；`effective_from` 与已有版本重复 → 409 `conflict`；同一事务按 `effective_from` 重算相邻行：新行 `effective_to` = 下一版本 `effective_from` 或 `null`，前一行 `effective_to` = 新行 `effective_from`；`effective_from` 可在过去（回填）或未来；金额每 1M token 整数微单位、非负；`cache_write_price`/`reasoning_price` v1 可空。
 - **配额**：`PATCH` 四维度取值校验（正整数、月度额度非负）；带 `project_version` 乐观锁；更新 DB 后删除/失效对应缓存并 `INCR catalog:version`；即时生效。
@@ -150,12 +150,13 @@
 
 ## 5. 页面规格（`web/` 的 `(ops)` 路由组）
 
-- 路由（扁平、无租户 `AppShell`、极简 layout：顶栏品牌 + 当前 ops 用户 + 退出登录）：`/ops/login`（无 layout 或独立 `(ops-auth)` 最小卡片）、`/ops`（模型目录首页，重定向或直接渲染模型列表）、`/ops/models`、`/ops/models/new`、`/ops/models/[id]`、`/ops/orgs`、`/ops/orgs/[id]`、`/ops/users`。界面仅中文、仅 light。
+- 路由（扁平、无租户 `AppShell`、极简 layout：顶栏品牌 + 当前 ops 用户 + 退出登录）：`/ops/login`（无 layout 或独立 `(ops-auth)` 最小卡片）、`/ops`（模型目录首页，重定向或直接渲染模型列表）、`/ops/models`、`/ops/models/new`、`/ops/models/[id]`、`/ops/orgs`、`/ops/orgs/[id]`、`/ops/users`。界面仅中文，浅色 / 暗色主题（顶栏「切换主题」）。
 - 数据获取沿用 #11/ADR-0016 模式：Server Component 取数（转发 cookie、生成 `x-request-id`），`(ops)` 布局先调 `GET /ops/api/session`，401 → 重定向 `/ops/login`；Client Component 做交互并带 `X-CSRF-Token`；URL query 驱动筛选/分页；不引客户端缓存库。
+- 列表交互（操作列图标按钮、搜索胶囊 / 筛选胶囊、清除筛选）沿用 `console-ia.md` §7「列表交互约定」。
 - `/ops/login`：卡片（品牌 + 邮箱 + 密码 + 登录按钮）；统一凭据错误文案；429 显示 `Retry-After` 倒计时；已登录访问 → 跳 `/ops`。
 - `/ops` / `/ops/models`：模型表格（`model_name`、`provider`、状态 Chip、上下文窗口、输出上限、当前生效价格摘要、更新时间）+ 状态筛选 + 搜索 + 「新建模型」按钮 + 游标分页。
-- `/ops/models/new`：表单（`model_name`、`provider`、`router_model_id`、`modalities` 多选、`context_window`、`max_output_tokens`）；提交成功跳详情；校验错误内联（`error.message` + 可复制 `request_id`）。
-- `/ops/models/[id]`：基本信息编辑表单（`model_name` 只读展示）、状态切换按钮组（只显示合法转移；`→deprecated`、`→retired` 需确认，`retired` 提示 30 天公告约束与 `deprecated_at`）、价格版本表 + 「新增价格版本」弹窗（`effective_from`、各分项单价，说明半开区间与只增不改）；写成功 Toast + `router.refresh()`。
+- `/ops/models/new`：表单（`model_name`、`provider`、`router_model_id`、`modalities` 多选、`context_window`、`max_output_tokens`、可选 pt 倍率，默认 `1.000000`，输入小数换算为微单位整数，最多 6 位小数且非负）；提交成功跳详情；校验错误内联（`error.message` + 可复制 `request_id`）。
+- `/ops/models/[id]`：基本信息编辑表单（`model_name` 只读展示，含 pt 倍率 6 位小数展示/编辑，`0` 显示为「不扣预算」并说明由公司承担、不计入个人预算）、状态切换按钮组（只显示合法转移；`→deprecated`、`→retired` 需确认，`retired` 提示 30 天公告约束与 `deprecated_at`）、价格版本表 + 「新增价格版本」弹窗（`effective_from`、各分项单价，说明半开区间与只增不改）；写成功 Toast + `router.refresh()`。
 - `/ops/orgs`：Org 表格（名称、状态、成员/项目计数、创建时间）+ 「开通 Organization」弹窗（name + 首任 Owner email）→ 成功后显示**邀请链接 + 一次性令牌**（复制按钮，说明线下发送；仅此一次）；游标分页。
 - `/ops/orgs/[id]`：Org 信息 + 挂起/恢复确认按钮（挂起说明影响：禁止登录与全部 API 调用）+ Project 列表（含状态、当前配额摘要、进配额编辑）+ 配额编辑表单（四维度）。
 - `/ops/users`：按 email 精确搜索（必填）→ 用户信息卡（状态、last_login_at、所属 Org）+ 「停用」「启用」「生成密码重置链接」按钮（确认弹窗）→ 重置链接与令牌一次性展示 + 复制。
@@ -176,7 +177,7 @@
 | T-OPS-07 | 集成 | Org 挂起后控制台登录与全部 API 调用被拒并在恢复后恢复；User 停用撤销全部会话、Membership 保留、登录拒绝，启用后恢复 |
 | T-OPS-08 | 集成 | 密码重置令牌：1 小时过期、一次性、再次生成使旧令牌失效；`POST /console/api/auth/reset-password` 设新密码、撤销全部会话、写审计；ops 不见明文密码；无效/过期/已用统一失败 |
 | T-OPS-09 | 集成 | 运维审计：每次 ops 写操作与业务变更同事务写 `ops_audit_events`；影响租户的操作双写租户 `audit_events`（`actor=ops_admin:<opu_id>`）；`before`/`after` 不含密码/令牌明文；24 个月保留 |
-| T-OPS-10 | E2E（Playwright，双 viewport，仅内网） | `/ops/login`、模型列表/新建/编辑/状态切换/价格新增、Org 开通（邀请链接一次性展示）、Org 挂起/恢复、配额编辑、User 搜索/停用/重置链接一次性展示；401 跳 `/ops/login`；CSRF 失败提示；仅中文/仅 light |
+| T-OPS-10 | E2E（Playwright，双 viewport，仅内网） | `/ops/login`、模型列表/新建/编辑/状态切换/价格新增/pt 倍率（默认 `1.000000`、`0` 显示「不扣预算」、编辑生效）、Org 开通（邀请链接一次性展示）、Org 挂起/恢复、配额编辑、User 搜索/停用/重置链接一次性展示；401 跳 `/ops/login`；CSRF 失败提示；仅中文；浅色 / 暗色主题 |
 | T-OPS-11 | 单元 | `opsctl ops-admin create/list/disable/enable/reset-password` 直连 PG：Argon2id 哈希、唯一 email、disable 撤销会话；密码不从命令行参数读取 |
 
 - CI 门禁：`ops-api` 的测试并入 `backend` job（新增测试路径同 `go test -race ./...`）；`web` job 的 E2E 增加 `(ops)` 路由 spec（仅内网/CI 环境）；部署层对公网拦截 `/ops` 与 `/ops/api` 的验证由 #18 的部署检查覆盖。

@@ -32,7 +32,7 @@ func NewListMembersLogic(ctx context.Context, svcCtx *svc.ServiceContext) *ListM
 // last_login_at is included only for Owner/Admin callers (T-AUD-09).
 func (l *ListMembersLogic) ListMembers(req *types.ListQuery) (resp *types.MemberListResp, err error) {
 	page, err := l.svcCtx.Org.ListMembers(l.ctx, sessionauth.SessionFromContext(l.ctx), org.ListMembersInput{
-		Limit: req.Limit, Cursor: req.Cursor,
+		Q: req.Q, Limit: req.Limit, Cursor: req.Cursor,
 	})
 	if err != nil {
 		return nil, err

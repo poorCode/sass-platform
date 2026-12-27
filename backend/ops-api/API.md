@@ -26,10 +26,10 @@ codes §4.3, password reset §4.4, write rules §4.5, ops audit §4.6), ADR-0020
 | auth | POST | `/ops/api/auth/login` | `auth.LoginHandler` | email + password → cookie + `{user, csrf_token}` |
 | auth | POST | `/ops/api/auth/logout` | `auth.LogoutHandler` | delete current ops session |
 | auth | GET | `/ops/api/session` | `auth.SessionHandler` | current ops user + CSRF token |
-| models | GET | `/ops/api/models` | `models.ListModelsHandler` | all-status models (status filter, `q`, cursor) + current price |
-| models | POST | `/ops/api/models` | `models.CreateModelHandler` | create model (`status=active`) |
-| models | GET | `/ops/api/models/:id` | `models.GetModelHandler` | detail + all price versions |
-| models | PATCH | `/ops/api/models/:id` | `models.PatchModelHandler` | edit fields, optimistic lock `version`; `model_name` immutable |
+| models | GET | `/ops/api/models` | `models.ListModelsHandler` | all-status models (status filter, `q`, cursor) + current price + `pt_multiplier_micro` |
+| models | POST | `/ops/api/models` | `models.CreateModelHandler` | create model (`status=active`); optional `pt_multiplier_micro` (default `1000000`) |
+| models | GET | `/ops/api/models/:id` | `models.GetModelHandler` | detail + all price versions + `pt_multiplier_micro` |
+| models | PATCH | `/ops/api/models/:id` | `models.PatchModelHandler` | edit fields incl. `pt_multiplier_micro` (non-negative), optimistic lock `version`; `model_name` immutable |
 | models | POST | `/ops/api/models/:id/status` | `models.SetModelStatusHandler` | state machine; `retire_too_early` / `invalid_state_transition` |
 | models | GET | `/ops/api/models/:id/prices` | `models.ListModelPricesHandler` | price versions (ascending) |
 | models | POST | `/ops/api/models/:id/prices` | `models.AddModelPriceHandler` | add price version (half-open intervals) |
@@ -62,6 +62,7 @@ codes §4.3, password reset §4.4, write rules §4.5, ops audit §4.6), ADR-0020
 
 - **Optimistic locks**: `PATCH /models/:id` and `POST /models/:id/status` carry `version`; `PATCH /projects/:id/quota` carries `project_version`. Stale → `409 conflict`.
 - **Model state machine**: `active ↔ disabled`, `active → deprecated`, `deprecated → active|retired`, `retired` terminal; illegal → `409 invalid_state_transition`; `→ retired` before `retire_notice_days` (default 30) after `deprecated_at` → `409 retire_too_early`. Entering `deprecated` records `deprecated_at`; restoring to `active` clears it.
+- **pt 倍率**: `pt_multiplier_micro` is a non-negative integer micro-unit multiplier (`1000000` = `1.000000` list price, `0` = 不扣预算模型). Create defaults to `1000000`; negative → `400 validation_failed` param `pt_multiplier_micro`; edits go through `PATCH` with the `version` lock (stale → `409 conflict`), write `model.updated` with `pt_multiplier_micro` in `before`/`after`, and bump `catalog:version`.
 - **Prices** are append-only: `POST /models/:id/prices` rejects a duplicate `effective_from` (`409 conflict`) and recomputes adjacent `[effective_from, effective_to)` intervals in the same transaction; amounts are non-negative integer micro-units per 1M tokens; `cache_write_price`/`reasoning_price` are nullable.
 - **Org provisioning** returns `invite_link` + one-time `token`; reset-password returns `reset_link` + one-time `token`. Both plaintext tokens are shown once and never stored/audited.
 - **`catalog:version`**: every model/price/quota write commits then `INCR catalog:version` (ADR-0012).

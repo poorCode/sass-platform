@@ -2,19 +2,25 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Table } from "@heroui/react";
+import { Button, Table } from "@heroui/react";
 import {
   AlertDialog,
+  ClearFiltersButton,
   EmptyState,
   FormField,
   Modal,
+  Pagination,
+  RowActionButtons,
+  SearchCapsule,
   Spinner,
-  TitledCard,
   showSuccessToast,
 } from "@/components/ui";
+import { ArchiveIcon, PencilIcon, RestoreIcon, TrashIcon } from "@/components/icons";
 import { ConsoleErrorCard, StatusChip } from "@/components/console";
 import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
+import { buildQueryString } from "@/lib/query";
+import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canManageProjects,
@@ -27,18 +33,26 @@ import {
 import type { ProjectItem } from "@/lib/consoleTypes";
 
 /**
- * 项目 client surface (console-ia §5.5): table with status badges, create,
- * rename, archive/unarchive (confirm) and delete (current password required,
- * §8). Developer/Viewer see a read-only view (`canManageProjects`).
+ * 项目 client surface (console-ia §5.5): search capsule (`?q=` on the project
+ * name), table with status badges, create, rename, archive/unarchive (confirm)
+ * and delete (current password required, §8), cursor pagination (`?cursor=`).
+ * Developer/Viewer see a read-only view (`canManageProjects`).
  */
 export function ProjectsManager({
   role,
   projects,
+  initialQ,
+  cursorTrail,
+  nextCursor,
 }: {
   role: string;
   projects: ProjectItem[];
+  initialQ: string;
+  /** Cursor trail from the URL (page N carries N − 1 cursors). */
+  cursorTrail: string[];
   nextCursor: string | null;
 }) {
+  const pager = cursorPaginationState(cursorTrail, nextCursor);
   const { csrfToken } = useSession();
   const router = useRouter();
   const writable = canManageProjects(role);
@@ -53,6 +67,22 @@ export function ProjectsManager({
     requestId: string | null;
   } | null>(null);
   const [pendingArchive, setPendingArchive] = useState(false);
+
+  const navigate = (
+    updates: { q?: string; cursor?: string },
+    opts: { replace?: boolean } = {},
+  ) => {
+    const query = buildQueryString({
+      q: updates.q ?? initialQ,
+      cursor: updates.cursor ?? "",
+    });
+    const href = query ? `/projects?${query}` : "/projects";
+    if (opts.replace) {
+      router.replace(href);
+    } else {
+      router.push(href);
+    }
+  };
 
   const toggleArchive = async (project: ProjectItem) => {
     if (pendingArchive) return;
@@ -83,18 +113,36 @@ export function ProjectsManager({
 
   return (
     <div className="flex flex-col gap-4">
-      <TitledCard
-        title={`项目${projects.length > 0 ? `（${projects.length}）` : ""}`}
-        headerAction={
-          writable ? (
+      <div role="search" aria-label="搜索项目" className="flex flex-wrap items-center gap-2">
+        <SearchCapsule
+          label="搜索项目名称"
+          placeholder="输入项目名称"
+          value={initialQ}
+          onCommit={(next) => navigate({ q: next, cursor: "" }, { replace: true })}
+        />
+        {initialQ ? <ClearFiltersButton onClear={() => navigate({ q: "", cursor: "" })} /> : null}
+        {writable ? (
+          <div className="ml-auto">
             <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)}>
               新建项目
             </Button>
-          ) : null
-        }
-      >
-        {projects.length === 0 ? (
-          <Card.Content>
+          </div>
+        ) : null}
+      </div>
+
+      {projects.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          {initialQ.trim() ? (
+            <EmptyState
+              title="没有符合条件的项目"
+              description="请调整搜索关键词，或清除搜索查看全部项目。"
+              action={
+                <Button size="sm" variant="secondary" onPress={() => navigate({ q: "", cursor: "" })}>
+                  清除筛选
+                </Button>
+              }
+            />
+          ) : (
             <EmptyState
               title="还没有项目"
               description={
@@ -110,38 +158,45 @@ export function ProjectsManager({
                 ) : undefined
               }
             />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="项目列表 table">
-              <Table.ScrollContainer role="group" aria-label="项目列表 table scroller">
-                <Table.Content aria-label="项目列表" className="min-w-[720px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>名称</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>创建时间</Table.Column>
-                    <Table.Column className="text-end">操作</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {projects.map((project) => (
-                      <ProjectRow
-                        key={project.id}
-                        project={project}
-                        writable={writable}
-                        error={rowError?.projectId === project.id ? rowError : null}
-                        onAction={(p, dialog) => {
-                          setRowError(null);
-                          setActive({ project: p, dialog });
-                        }}
-                      />
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+          )}
+        </div>
+      ) : (
+        <Table role="group" aria-label="项目列表 table">
+          <Table.ScrollContainer role="group" aria-label="项目列表 table scroller">
+            <Table.Content aria-label="项目列表" className="min-w-[720px]">
+              <Table.Header>
+                <Table.Column isRowHeader>名称</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>创建时间</Table.Column>
+                <Table.Column className="text-end">操作</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {projects.map((project) => (
+                  <ProjectRow
+                    key={project.id}
+                    project={project}
+                    writable={writable}
+                    error={rowError?.projectId === project.id ? rowError : null}
+                    onAction={(p, dialog) => {
+                      setRowError(null);
+                      setActive({ project: p, dialog });
+                    }}
+                  />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
+
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        onPageChange={(next) =>
+          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+        }
+        ariaLabel="项目列表分页"
+      />
 
       <CreateProjectDialog isOpen={createOpen} onOpenChange={setCreateOpen} />
 
@@ -263,25 +318,36 @@ function ProjectRow({
       </Table.Cell>
       <Table.Cell className="text-sm text-muted">{formatTime(project.created_at)}</Table.Cell>
       <Table.Cell>
-        <div className="flex flex-wrap items-center justify-end gap-1">
-          {writable ? (
-            <>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "rename")}>
-                改名
-              </Button>
-              <Button size="sm" variant="tertiary" onPress={() => onAction(project, "archive")}>
-                {archived ? "恢复" : "归档"}
-              </Button>
-              {!archived ? (
-                <Button size="sm" variant="danger-soft" onPress={() => onAction(project, "delete")}>
-                  删除
-                </Button>
-              ) : null}
-            </>
-          ) : (
+        {writable ? (
+          <RowActionButtons
+            actions={[
+              {
+                label: "改名",
+                icon: <PencilIcon />,
+                onPress: () => onAction(project, "rename"),
+              },
+              {
+                label: archived ? "恢复" : "归档",
+                icon: archived ? <RestoreIcon /> : <ArchiveIcon />,
+                onPress: () => onAction(project, "archive"),
+              },
+              ...(!archived
+                ? [
+                    {
+                      label: "删除",
+                      icon: <TrashIcon />,
+                      tone: "danger" as const,
+                      onPress: () => onAction(project, "delete"),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ) : (
+          <div className="flex justify-end">
             <span className="text-xs text-muted">只读</span>
-          )}
-        </div>
+          </div>
+        )}
         {error ? (
           <div className="mt-2">
             <ConsoleErrorCard message={error.message} requestId={error.requestId} />

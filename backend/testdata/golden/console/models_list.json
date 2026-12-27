@@ -16,6 +16,10 @@
         "effective_from": "2026-01-01T00:00:00Z",
         "effective_to": null
       },
+      "pt_multiplier_micro": 1000000,
+      "pt_input_price": 1000000,
+      "pt_output_price": 2000000,
+      "pt_cache_read_price": 250000,
       "billing_unit": "per_1m_tokens",
       "created": 1730000000
     }

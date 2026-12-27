@@ -29,7 +29,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		if ttl <= 0 || ttl > int64((120*time.Second).Milliseconds()) || ttl < int64((119*time.Second).Milliseconds()) {
 			t.Fatalf("lease PTTL = %dms, want ~120s", ttl)
 		}
-		if _, err := res.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 		if v := redisGet(t, rds, ratelimit.LeaseKey(pid, req)); v != "" {
@@ -80,7 +80,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		}
 		// Release both leases; a new acquire then succeeds.
 		for _, le := range leases {
-			if _, err := le.Release(context.Background(), 10); err != nil {
+			if _, err := le.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -91,7 +91,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		if !next.Allowed {
 			t.Fatalf("acquire after release rejected: %s", next.Dimension)
 		}
-		if _, err := next.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := next.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -125,7 +125,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		if n := redisInt(t, rds, ratelimit.ConcurrencyKey(pid)); n != 1 {
 			t.Errorf("counter = %d, want 1", n)
 		}
-		if _, err := res.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -157,7 +157,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		}
 		cancel()
 		<-done
-		if _, err := res.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := res.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -197,7 +197,7 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 		if n := redisInt(t, rds, ratelimit.ConcurrencyKey(pid)); n != 1 {
 			t.Errorf("counter = %d after recovery, want 1 (healed to live leases)", n)
 		}
-		if _, err := recovered.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := recovered.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -228,17 +228,17 @@ func TestConcurrency_LeaseTTLHeartbeatReleaseAndCrashExpiry(t *testing.T) {
 			t.Fatalf("heartbeat after expiry: ok=%v err=%v, want false", ok, err)
 		}
 		// Releasing the expired r1 must not drop r2's slot: healed counter is 1.
-		if _, err := r1.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := r1.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 		if n := redisInt(t, rds, ratelimit.ConcurrencyKey(pid)); n != 1 {
 			t.Errorf("counter = %d after expired lease release, want 1", n)
 		}
 		// Double release is rejected.
-		if _, err := r1.Lease.Release(context.Background(), 10); !errorsIs(err, ratelimit.ErrLeaseReleased) {
+		if _, err := r1.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); !errorsIs(err, ratelimit.ErrLeaseReleased) {
 			t.Errorf("second Release err = %v, want ErrLeaseReleased", err)
 		}
-		if _, err := r2.Lease.Release(context.Background(), 10); err != nil {
+		if _, err := r2.Lease.Release(context.Background(), ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 			t.Fatal(err)
 		}
 	})

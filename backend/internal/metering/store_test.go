@@ -49,6 +49,9 @@ func TestPGWriter_WriteInsertsDetailsAndIncrementsAggregates(t *testing.T) {
 	if _, err := partition.EnsureMonth(context.Background(), db, "usage_aggregates", at); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := partition.EnsureMonth(context.Background(), db, "usage_costs", at); err != nil {
+		t.Fatal(err)
+	}
 	w := metering.NewPGWriter()
 	res, err := w.Write(context.Background(), db, testEvent(at, "req_1", 15))
 	if err != nil {
@@ -88,7 +91,7 @@ func TestPGWriter_WriteInsertsDetailsAndIncrementsAggregates(t *testing.T) {
 func TestPGWriter_SameIDDifferentPayloadKeepsFirstAndFlagsMismatch(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +115,7 @@ func TestPGWriter_SameIDDifferentPayloadKeepsFirstAndFlagsMismatch(t *testing.T)
 func TestPGWriter_UnmeteredEventOnlyWritesCallRecord(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	at := time.Date(2026, 12, 15, 11, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +164,7 @@ func assertCount(t *testing.T, db *sql.DB, query string, want int64, args ...any
 func TestPGWriter_OutOfOrderEventsAreAccepted(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -197,7 +200,7 @@ func TestPGWriter_OutOfOrderEventsAreAccepted(t *testing.T) {
 func TestAppendOnly_AppRoleCanInsertButNotUpdateOrDelete(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -220,9 +223,9 @@ func TestAppendOnly_AppRoleCanInsertButNotUpdateOrDelete(t *testing.T) {
 		VALUES ('req_app', 'o', 'p', 'k', 'm', 'm', 1, 1, 2, 'success', $1)`, at); err != nil {
 		t.Fatalf("sass_app insert usage_events: %v", err)
 	}
-	if _, err := tx.Exec(`INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, requests, total_tokens)
-		VALUES ('day', '2026-12-15T00:00:00Z', 'o', 'p', 'k', 'm', 1, 2)
-		ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id)
+	if _, err := tx.Exec(`INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id, requests, total_tokens)
+		VALUES ('day', '2026-12-15T00:00:00Z', 'o', 'p', 'k', 'm', 'usr_a', 1, 2)
+		ON CONFLICT (granularity, bucket_start, project_id, api_key_id, model_id, user_id)
 		DO UPDATE SET requests = usage_aggregates.requests + 1`); err != nil {
 		t.Fatalf("sass_app upsert usage_aggregates: %v", err)
 	}
@@ -268,7 +271,7 @@ func TestAppendOnly_AppRoleCanInsertButNotUpdateOrDelete(t *testing.T) {
 func TestWriteBatch_AllOrNothing(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -307,7 +310,7 @@ func TestWriteBatch_AllOrNothing(t *testing.T) {
 func TestWrite_DefaultsAndIdentityFallback(t *testing.T) {
 	db, _ := dbtest.TempDB(t)
 	now := time.Now().UTC()
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, now); err != nil {
 			t.Fatal(err)
 		}

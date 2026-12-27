@@ -228,6 +228,12 @@ func ParseError(err error) *Error {
 		return appErr
 	}
 	msg := err.Error()
+	// encoding/json unmarshal type errors look like:
+	//   json: cannot unmarshal number 1.5 into Go struct field CreateModelReq.pt_multiplier_micro of type int64
+	//   json: cannot unmarshal string into Go value of type int64  (no field)
+	if field := jsonUnmarshalField(msg); field != "" {
+		return ValidationFailed(field, field+" has an invalid type")
+	}
 	// go-zero mapping errors look like:
 	//   field "password" is not set
 	//   field "name" is not fully set
@@ -247,6 +253,41 @@ func ParseError(err error) *Error {
 		}
 	}
 	return InvalidRequest("The request body is malformed.")
+}
+
+// jsonUnmarshalField extracts the JSON field name from an encoding/json
+// type-mismatch error such as
+//
+//	json: cannot unmarshal number 1.5 into Go struct field CreateModelReq.pt_multiplier_micro of type int64
+//
+// It returns the segment after the last "." before " of type" (the JSON field
+// name), or "" when the error carries no struct field (e.g. "... into Go value
+// of type int64") or is not an unmarshal type error.
+func jsonUnmarshalField(msg string) string {
+	const marker = "json: cannot unmarshal "
+	if !strings.Contains(msg, marker) {
+		return ""
+	}
+	const fieldMarker = " into Go struct field "
+	i := strings.Index(msg, fieldMarker)
+	if i < 0 {
+		return ""
+	}
+	rest := msg[i+len(fieldMarker):]
+	const typeMarker = " of type "
+	j := strings.Index(rest, typeMarker)
+	if j <= 0 {
+		return ""
+	}
+	path := rest[:j]
+	if k := strings.LastIndexByte(path, '.'); k >= 0 {
+		path = path[k+1:]
+	}
+	// Drop any array/slice index suffix (e.g. modalities[0]).
+	if k := strings.IndexByte(path, '['); k >= 0 {
+		path = path[:k]
+	}
+	return strings.TrimSpace(path)
 }
 
 // response is the wire shape of the error envelope.

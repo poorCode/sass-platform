@@ -24,6 +24,20 @@ export type {
 } from "./SortableTable";
 export { RowActionButtons } from "./RowActionButtons";
 export type { RowActionButton } from "./RowActionButtons";
+export { FilterCapsule, type FilterCapsuleOption, type FilterCapsuleProps } from "./FilterCapsule";
+export { ClearFiltersButton } from "./ClearFiltersButton";
+export { SearchCapsule, type SearchCapsuleProps } from "./SearchCapsule";
+export {
+  DateRangeField,
+  DateTimeField,
+  type DateRangeFieldProps,
+  type DateTimeFieldProps,
+} from "./DateRangeField";
+export {
+  TimeRangeCapsule,
+  type TimeRangeCapsuleProps,
+  type TimeRangePreset,
+} from "./TimeRangeCapsule";
 export {
   InitialsAvatar,
   AVATAR_TONE_GRADIENT,
@@ -44,6 +58,7 @@ export {
   type ToastPlacement,
 } from "./Toast";
 export { Tooltip, type TooltipProps } from "./Tooltip";
+export { ThemeToggle } from "./ThemeToggle";
 export { Pagination, pageWindow, type PaginationProps } from "./Pagination";
 export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { Skeleton, SkeletonLines, type SkeletonProps } from "./Skeleton";

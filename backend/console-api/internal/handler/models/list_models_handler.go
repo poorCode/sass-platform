@@ -15,7 +15,7 @@ import (
 
 func ListModelsHandler(svcCtx *svc.ServiceContext) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var req types.ListQuery
+		var req types.ModelsQuery
 		if err := httpx.Parse(r, &req); err != nil {
 			apperror.Write(w, r, apperror.ParseError(err))
 			return

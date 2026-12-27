@@ -104,20 +104,43 @@ func IsValid(s string) bool {
 // `apikey:auth:<sha256>`.
 func AuthCacheKey(hash string) string { return AuthCachePrefix + hash }
 
+// Key kinds carried by AuthCacheEntry.KeyKind. An empty KeyKind (or any value
+// other than KeyKindPersonal) is a Project API Key, so cache entries written
+// before personal keys existed remain valid.
+const (
+	KeyKindProject  = "project"
+	KeyKindPersonal = "personal"
+)
+
 // AuthCacheEntry is the positive cache payload read by the gateway. It carries
 // everything the auth decision needs (key, project and org status plus
 // expires_at) so the hot path decides without extra lookups; expires_at is
-// evaluated per request and never changes the stored key status.
+// evaluated per request for Project API Keys and never changes the stored key
+// status. Personal API Keys have no expiry (active -> revoked terminal only),
+// so their entries leave ExpiresAt nil.
+//
+// Personal API Keys (ADR-0023) additionally carry KeyKind="personal", the
+// owning UserID, and the MembershipStatus / UserStatus evaluated on every read
+// so membership removal or user disable takes effect as soon as the cache
+// entry is refreshed or invalidated. The fields are omitempty and the decoder
+// tolerates their absence (old project-key entries decode as KeyKind "").
 type AuthCacheEntry struct {
-	KeyID         string     `json:"key_id"`
-	OrgID         string     `json:"org_id"`
-	ProjectID     string     `json:"project_id"`
-	KeyStatus     string     `json:"status"`
-	ProjectStatus string     `json:"project_status"`
-	OrgStatus     string     `json:"org_status"`
-	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
-	Last4         string     `json:"last4,omitempty"`
+	KeyID            string     `json:"key_id"`
+	KeyKind          string     `json:"key_kind,omitempty"`
+	OrgID            string     `json:"org_id"`
+	ProjectID        string     `json:"project_id"`
+	UserID           string     `json:"user_id,omitempty"`
+	KeyStatus        string     `json:"status"`
+	ProjectStatus    string     `json:"project_status"`
+	OrgStatus        string     `json:"org_status"`
+	MembershipStatus string     `json:"membership_status,omitempty"`
+	UserStatus       string     `json:"user_status,omitempty"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	Last4            string     `json:"last4,omitempty"`
 }
+
+// IsPersonal reports whether the entry describes a Personal API Key.
+func (e AuthCacheEntry) IsPersonal() bool { return e.KeyKind == KeyKindPersonal }
 
 // EncodeAuthCacheEntry serializes a positive auth-cache entry for Redis.
 func EncodeAuthCacheEntry(e AuthCacheEntry) string {

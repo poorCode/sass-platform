@@ -216,6 +216,38 @@ export async function selectOption(trigger: Locator, option: Locator) {
 }
 
 /**
+ * Picks an option from a filter capsule (HeroUI `Dropdown` with
+ * `selectionMode="single"`): opens the menu if needed, clicks the
+ * `menuitemradio` option and waits for the menu to close. Same retry shape as
+ * `selectOption` — hydration and navigation races can swallow a click.
+ */
+export async function selectCapsuleOption(
+  trigger: Locator,
+  option: Locator,
+) {
+  await expect(async () => {
+    if (!(await option.first().isVisible().catch(() => false))) {
+      await trigger.click({ timeout: 1_000 });
+    }
+    await expect(option.first()).toBeVisible({ timeout: 700 });
+    await option.first().click({ timeout: 1_000 });
+    await expect(option.first()).toBeHidden({ timeout: 1_500 });
+  }).toPass({ timeout: 10_000 });
+}
+
+/**
+ * Waits until success toasts have auto-dismissed: on mobile their bottom-end
+ * placement can overlap dialog footer buttons and intercept the click. HeroUI
+ * pauses a toast's countdown while it is hovered or focused, so park the
+ * pointer and blur first (the last click often lands where the toast appears).
+ */
+export async function waitForToastsGone(page: Page) {
+  await page.mouse.move(1, 1);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  await expect(page.locator("[data-slot='toast']")).toHaveCount(0, { timeout: 15_000 });
+}
+
+/**
  * Logs in as the seeded Owner and navigates to `path` (each Playwright test
  * starts with a fresh context, so the session cookie must be established
  * through the login flow first).

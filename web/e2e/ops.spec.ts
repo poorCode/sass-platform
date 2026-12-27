@@ -1,6 +1,12 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { loadSeed, loginAsOpsAdmin, oneTimeSlot } from "./helpers";
+import {
+  loadSeed,
+  loginAsOpsAdmin,
+  oneTimeSlot,
+  selectCapsuleOption,
+  waitForToastsGone,
+} from "./helpers";
 
 /** The form's inline Alert (excludes Next.js's route announcer role="alert"). */
 function opsAlert(page: Page) {
@@ -29,7 +35,7 @@ function runTag(testInfo: { project: { name: string }; retry: number }): string 
  * (docs/architecture/ops-console.md §5) — login, model list/create/edit/status
  * change/add price, org provisioning (one-time invite link), org suspend/resume,
  * quota edit, user search/disable/reset link (one-time), 401 → /ops/login,
- * CSRF failure prompt, Chinese only / light only. Runs in both Playwright
+ * CSRF failure prompt, Chinese only, light / dark theme. Runs in both Playwright
  * viewports (desktop 1440×900, mobile 390×844).
  */
 test.describe("ops login", () => {
@@ -107,12 +113,30 @@ test.describe.serial("ops models", () => {
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByText("输入 $1.00 / 输出 $2.00 / 1M tokens")).toBeVisible();
 
-    // Search writes ?q= into the URL and the server re-fetches.
+    // Search capsule commits on its own 300ms after typing stops (no button).
     await page.getByLabel("搜索 model_name").fill("claude");
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
     await expect(page).toHaveURL(/\/ops\/models\?q=claude$/);
     await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
     await expect(table.getByRole("link", { name: "gpt-x" })).toHaveCount(0);
+    // Enter commits immediately.
+    await page.getByLabel("搜索 model_name").press("Enter");
+    await expect(table.getByRole("link", { name: "claude-x" })).toBeVisible();
+    await expect(table.getByRole("link", { name: "gpt-x" })).toHaveCount(0);
+
+    // Status filter capsule writes ?status= and narrows the list.
+    await page.getByLabel("搜索 model_name").fill("");
+    await page.getByLabel("搜索 model_name").press("Enter");
+    await expect(page).toHaveURL(/\/ops\/models$/);
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("menuitemradio", { name: "已弃用" }),
+    );
+    await expect(page).toHaveURL(/status=deprecated/);
+    await selectCapsuleOption(
+      page.locator("[aria-label='状态筛选']"),
+      page.getByRole("menuitemradio", { name: "全部状态" }),
+    );
+    await expect(page).toHaveURL(/\/ops\/models$/);
 
     // Status filter via the URL: no retired models -> empty state.
     await page.goto("/ops/models?status=retired&q=no-such-model");
@@ -124,6 +148,9 @@ test.describe.serial("ops models", () => {
   test("creates a model, edits it, walks the status machine and adds a price version", async ({
     page,
   }, testInfo) => {
+    // Long mobile flow: several dialogs whose footer buttons sit behind the
+    // bottom-end toast region (waited out between steps).
+    test.slow();
     const tag = runTag(testInfo);
     const modelName = `ops-e2e-${tag}`;
     await loginAsOpsAdmin(page);
@@ -154,6 +181,11 @@ test.describe.serial("ops models", () => {
     await expect(nameField).toBeDisabled();
     await expect(nameField).toHaveValue(modelName);
 
+    // pt 倍率 defaults to 1.000000 on create and is shown on the detail page/form.
+    const multiplierField = infoCard.getByLabel(/pt 倍率/);
+    await expect(multiplierField).toHaveValue("1.000000");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("1.000000（原价）");
+
     // Edit basic info: provider -> toast + refreshed value.
     const providerField = infoCard.getByLabel(/提供方/);
     await expect(providerField).toHaveValue("openai");
@@ -162,6 +194,24 @@ test.describe.serial("ops models", () => {
     await expectToast(page, "模型已保存");
     await expect(infoCard.getByLabel(/提供方/)).toHaveValue("openai-e2e");
 
+    // Edit the pt 倍率: 1.500000 (折后价) then 0 (不扣预算) — optimistic lock
+    // version advances after each save and the summary/field refresh.
+    await infoCard.getByLabel(/pt 倍率/).fill("1.5");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expectToast(page, "模型已保存");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("1.500000（折后价）");
+    await expect(infoCard.getByLabel(/pt 倍率/)).toHaveValue("1.500000");
+    await infoCard.getByLabel(/pt 倍率/).fill("0");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expectToast(page, "模型已保存");
+    await expect(page.getByTestId("model-pt-multiplier")).toContainText("不扣预算");
+
+    // Invalid multiplier is rejected client-side (no request).
+    await infoCard.getByLabel(/pt 倍率/).fill("1.1234567");
+    await infoCard.getByRole("button", { name: "保存基本信息" }).click();
+    await expect(opsAlert(page)).toContainText("请修正表单中标红的字段");
+    await expect(infoCard.getByText("pt 倍率需为 0 到 1000 之间、最多 6 位小数的非负数")).toBeVisible();
+
     // Status machine: active -> disabled -> active (no confirmation).
     await page.getByRole("button", { name: "停用", exact: true }).click();
     await expectToast(page, "状态已更新为「已停用」");
@@ -169,6 +219,9 @@ test.describe.serial("ops models", () => {
     await expect(page.getByRole("button", { name: "停用", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "启用", exact: true }).click();
     await expectToast(page, "状态已更新为「可用」");
+    // On mobile the bottom-end toast overlaps the confirmation dialog footer;
+    // let it dismiss (it pauses while hovered) before opening the next dialog.
+    await waitForToastsGone(page);
 
     // active -> deprecated requires confirmation; dialog explains the 30-day rule.
     await page.getByRole("button", { name: "标记弃用" }).click();
@@ -178,6 +231,10 @@ test.describe.serial("ops models", () => {
     await deprecateDialog.getByRole("button", { name: "标记弃用" }).click();
     await expectToast(page, "状态已更新为「已弃用」");
     await expect(page.getByRole("button", { name: "恢复为可用" })).toBeVisible();
+
+    // Let the success toast dismiss first: on mobile its bottom-end region
+    // overlaps the confirmation dialog's footer buttons and intercepts clicks.
+    await waitForToastsGone(page);
 
     // deprecated -> retired is rejected before the 30-day notice (retire_too_early)
     // and surfaces the server message with a copyable request_id.
@@ -314,19 +371,19 @@ test.describe.serial("ops users", () => {
     await expect(page).toHaveURL(/\/ops\/users$/);
     await expect(page.getByRole("heading", { name: "用户", level: 1 })).toBeVisible();
 
-    // Exact email search is required (client-side validation).
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
-    await expect(opsAlert(page)).toContainText("请输入要搜索的邮箱");
+    // Exact email search is required (client-side validation on Enter).
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
+    await expect(page.locator("[data-slot='field-error']")).toContainText("请输入要搜索的邮箱");
 
     // Unknown email -> not-found empty state.
     await page.getByLabel("邮箱（精确匹配）").fill(`missing-${seed.suffix}@example.com`);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
     await expect(page).toHaveURL(/\/ops\/users\?email=/);
     await expect(page.getByText("未找到该邮箱对应的用户")).toBeVisible();
 
     // Known email -> user info card (status, last_login_at, orgs).
     await page.getByLabel("邮箱（精确匹配）").fill(target.email);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "邮箱（精确匹配）" }).press("Enter");
     const card = page.getByRole("group", { name: "用户信息" });
     await expect(card).toContainText(target.email);
     await expect(card).toContainText("正常");
@@ -414,27 +471,17 @@ test.describe("ops session and CSRF handling", () => {
 });
 
 test.describe("ops presentation constraints", () => {
-  test("ops pages are Chinese only, light only and have no horizontal overflow", async ({
-    page,
-  }) => {
+  test("ops pages are Chinese only and have no horizontal overflow", async ({ page }) => {
     await page.goto("/ops/login");
-    const loginHtml = await page.locator("html").evaluate((el) => ({
-      lang: el.getAttribute("lang"),
-      theme: el.getAttribute("data-theme"),
-      dark: el.classList.contains("dark"),
-    }));
-    expect(loginHtml).toEqual({ lang: "zh-CN", theme: "light", dark: false });
+    const loginLang = await page.locator("html").getAttribute("lang");
+    expect(loginLang).toBe("zh-CN");
     await expect(page.getByRole("button", { name: "登录", exact: true })).toBeVisible();
 
     await loginAsOpsAdmin(page);
     for (const path of ["/ops/models", "/ops/orgs", "/ops/users"]) {
       await page.goto(path);
-      const html = await page.locator("html").evaluate((el) => ({
-        lang: el.getAttribute("lang"),
-        theme: el.getAttribute("data-theme"),
-        dark: el.classList.contains("dark"),
-      }));
-      expect(html, path).toEqual({ lang: "zh-CN", theme: "light", dark: false });
+      const lang = await page.locator("html").getAttribute("lang");
+      expect(lang, path).toBe("zh-CN");
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,
       );
@@ -445,19 +492,34 @@ test.describe("ops presentation constraints", () => {
     }
   });
 
-  test("stays light even when the OS prefers dark mode", async ({ browser }) => {
+  test("ops pages follow the OS dark preference and offer the theme toggle", async ({
+    browser,
+  }) => {
     const context = await browser.newContext({ colorScheme: "dark" });
     const page = await context.newPage();
     await page.goto("/ops/login");
+    await expect(page.locator("html")).toHaveClass(/dark/);
     const colors = await page.evaluate(() => {
       const style = getComputedStyle(document.body);
       return {
         dark: document.documentElement.classList.contains("dark"),
+        theme: document.documentElement.dataset.theme,
         bg: style.backgroundColor,
         fg: style.color,
       };
     });
-    expect(colors).toEqual({ dark: false, bg: "rgb(245, 245, 245)", fg: "rgb(24, 24, 27)" });
+    expect(colors).toEqual({
+      dark: true,
+      theme: "dark",
+      bg: "rgb(15, 15, 17)",
+      fg: "rgb(250, 250, 250)",
+    });
+
+    await loginAsOpsAdmin(page);
+    const toggle = page.getByRole("banner").getByRole("button", { name: "切换主题" });
+    await expect(toggle).toBeVisible();
+    await toggle.click();
+    await expect(page.locator("html")).toHaveClass(/light/);
     await context.close();
   });
 });

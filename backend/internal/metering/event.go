@@ -43,22 +43,31 @@ const (
 )
 
 // UsageEvent is the immutable metered usage record (usage_events table,
-// docs/data/metering-model.md §4.1).
+// docs/data/metering-model.md §4.1). UserID is set only for Personal API Key
+// calls (the owning user); Project API Key calls leave it empty (NULL).
+// EventTime selects the ModelPrice version written to the usage_costs pt
+// ledger. PTMultiplierMicro carries the pt multiplier snapshot resolved by the
+// gateway at request start (the same catalog snapshot used for the personal
+// quota reservation/release); it is optional so an explicit 0 (不扣预算模型)
+// is distinguishable from an absent field (older gateway / synthetic event,
+// where the ledger falls back to the model's current multiplier).
 type UsageEvent struct {
-	RequestID       string          `json:"request_id"`
-	OrgID           string          `json:"org_id"`
-	ProjectID       string          `json:"project_id"`
-	APIKeyID        string          `json:"api_key_id"`
-	ModelID         string          `json:"model_id"`
-	ModelName       string          `json:"model_name"`
-	InputTokens     int64           `json:"input_tokens"`
-	OutputTokens    int64           `json:"output_tokens"`
-	CacheReadTokens int64           `json:"cache_read_tokens"`
-	TotalTokens     int64           `json:"total_tokens"`
-	Estimated       bool            `json:"estimated"`
-	Status          string          `json:"status"`
-	UpstreamUsage   json.RawMessage `json:"upstream_usage,omitempty"`
-	EventTime       time.Time       `json:"event_time"`
+	RequestID         string          `json:"request_id"`
+	OrgID             string          `json:"org_id"`
+	ProjectID         string          `json:"project_id"`
+	APIKeyID          string          `json:"api_key_id"`
+	UserID            string          `json:"user_id,omitempty"`
+	ModelID           string          `json:"model_id"`
+	ModelName         string          `json:"model_name"`
+	InputTokens       int64           `json:"input_tokens"`
+	OutputTokens      int64           `json:"output_tokens"`
+	CacheReadTokens   int64           `json:"cache_read_tokens"`
+	TotalTokens       int64           `json:"total_tokens"`
+	Estimated         bool            `json:"estimated"`
+	Status            string          `json:"status"`
+	UpstreamUsage     json.RawMessage `json:"upstream_usage,omitempty"`
+	PTMultiplierMicro *int64          `json:"pt_multiplier_micro,omitempty"`
+	EventTime         time.Time       `json:"event_time"`
 }
 
 // TokenSnapshot is the token summary copied onto CallRecord.TokenSnapshot
@@ -72,12 +81,14 @@ type TokenSnapshot struct {
 }
 
 // CallRecord is the per-request call detail record (call_records table,
-// docs/data/metering-model.md §4.2).
+// docs/data/metering-model.md §4.2). UserID is set only for Personal API Key
+// calls (the owning user); Project API Key calls leave it empty (NULL).
 type CallRecord struct {
 	RequestID         string          `json:"request_id"`
 	OrgID             string          `json:"org_id"`
 	ProjectID         string          `json:"project_id"`
 	APIKeyID          string          `json:"api_key_id"`
+	UserID            string          `json:"user_id,omitempty"`
 	ClientRequestID   *string         `json:"client_request_id,omitempty"`
 	UpstreamRequestID *string         `json:"upstream_request_id,omitempty"`
 	Endpoint          string          `json:"endpoint"`

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  CONSOLE_LIST_LIMIT,
   OVERVIEW_RANGES,
   USAGE_RANGES,
   buildCallRecordsQuery,
@@ -18,7 +19,6 @@ import {
   parseUsageRange,
   projectStatusLabel,
   resolveExportStatus,
-  usageExportExpiresNote,
   usageRangeToFromTo,
   usageTotals,
   usageNoteLabel,
@@ -34,6 +34,11 @@ import {
   isForbidden,
   consoleActionError,
   buildTroubleshootingText,
+  parseLogsRange,
+  logsRangeBounds,
+  capsuleLabel,
+  buildLogsClearQuery,
+  validateDateRange,
 } from "./consoleModel";
 import { ApiError } from "./errors";
 
@@ -202,6 +207,55 @@ describe("usage range and query builders", () => {
     ).toBe("project=prj_1&status=error&request_id=req_1&limit=50");
     expect(buildCallRecordsQuery({})).toBe("");
   });
+
+  it("resolves the /logs range presets (default 24h, legacy from/to = custom)", () => {
+    expect(parseLogsRange("", "", "")).toEqual({ range: "24h" });
+    expect(parseLogsRange("7d", "", "")).toEqual({ range: "7d" });
+    expect(parseLogsRange("30d", "", "")).toEqual({ range: "30d" });
+    expect(parseLogsRange("bogus", "", "")).toEqual({ range: "24h" });
+    expect(parseLogsRange("custom", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toEqual({
+      range: "custom",
+      from: "2026-06-01T00:00:00Z",
+      to: "2026-06-02T00:00:00Z",
+    });
+    expect(parseLogsRange("custom", "", "")).toEqual({ range: "24h" });
+    // Legacy links carrying only from/to are treated as a custom range.
+    expect(parseLogsRange("", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toEqual({
+      range: "custom",
+      from: "2026-06-01T00:00:00Z",
+      to: "2026-06-02T00:00:00Z",
+    });
+  });
+
+  it("maps a parsed /logs range to effective UTC bounds", () => {
+    expect(logsRangeBounds({ range: "24h" }, now)).toEqual({
+      from: "2026-06-14T12:00:00Z",
+      to: "2026-06-15T12:00:00Z",
+    });
+    expect(logsRangeBounds({ range: "7d" }, now).from).toBe("2026-06-08T12:00:00Z");
+    expect(
+      logsRangeBounds({ range: "custom", from: "2026-06-01T00:00:00Z", to: "2026-06-02T00:00:00Z" }, now),
+    ).toEqual({ from: "2026-06-01T00:00:00Z", to: "2026-06-02T00:00:00Z" });
+  });
+
+  it("formats capsule labels and the /logs clear-filter query", () => {
+    expect(capsuleLabel("状态", "")).toBe("状态");
+    expect(capsuleLabel("状态", "已停用")).toBe("状态：已停用");
+    expect(buildLogsClearQuery("prj_1")).toBe("project=prj_1");
+    expect(buildLogsClearQuery("")).toBe("");
+  });
+
+  it("validates custom date ranges (both bounds, from < to, max span)", () => {
+    expect(validateDateRange("2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toBeNull();
+    expect(validateDateRange("", "2026-06-02T00:00:00Z")).toBe("请输入有效的自定义时间范围");
+    expect(validateDateRange("not-a-date", "2026-06-02T00:00:00Z")).toBe("请输入有效的自定义时间范围");
+    expect(validateDateRange("2026-06-02T00:00:00Z", "2026-06-02T00:00:00Z")).toBe("开始时间必须早于结束时间");
+    expect(validateDateRange("2026-06-02T00:00:00Z", "2026-06-01T00:00:00Z")).toBe("开始时间必须早于结束时间");
+    expect(validateDateRange("2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", { maxDays: 366 })).toBeNull();
+    expect(validateDateRange("2024-01-01T00:00:00Z", "2026-06-01T00:00:00Z", { maxDays: 366 })).toBe(
+      "时间范围最长为 366 天",
+    );
+  });
 });
 
 describe("usage aggregation helpers", () => {
@@ -257,10 +311,6 @@ describe("export status helpers", () => {
     expect(resolveExportStatus("completed").done).toBe(true);
     expect(resolveExportStatus("running").done).toBe(false);
   });
-
-  it("explains the export expiry", () => {
-    expect(usageExportExpiresNote()).toContain("7 天");
-  });
 });
 
 describe("error-class helpers", () => {
@@ -302,5 +352,11 @@ describe("troubleshooting copy", () => {
     expect(buildTroubleshootingText({ request_id: "req_2", recorded_at: "2026-06-01T00:00:00Z" })).toBe(
       "request_id: req_2\ntime: 2026-06-01T00:00:00Z",
     );
+  });
+});
+
+describe("console list page size", () => {
+  it("uses 20 rows per page (same as the ops console lists)", () => {
+    expect(CONSOLE_LIST_LIMIT).toBe(20);
   });
 });

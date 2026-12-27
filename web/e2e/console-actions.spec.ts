@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { loadSeed, login, oneTimeSlot, selectOption } from "./helpers";
+import { loadSeed, login, oneTimeSlot, selectCapsuleOption, selectOption } from "./helpers";
 
 /**
  * T-WEB-04 (write interactions): isolated per-(viewport, retry) console
@@ -94,6 +94,9 @@ test.describe.serial("console key management", () => {
     await expect(oldRow).toHaveCount(1);
     await expect(oldRow.getByRole("button", { name: "轮换" })).toHaveCount(0);
     const activeRow = rowsByName.filter({ hasText: "启用中" });
+    // Row action icon buttons carry a tooltip with the action name.
+    await activeRow.getByRole("button", { name: "事件" }).hover();
+    await expect(page.getByRole("tooltip")).toContainText("事件");
     await activeRow.getByRole("button", { name: "吊销" }).click();
     const revokeDialog = page.locator("[data-slot='alert-dialog-dialog']");
     await expect(revokeDialog).toContainText("不可恢复");
@@ -101,10 +104,10 @@ test.describe.serial("console key management", () => {
     await expect(revokeDialog).toBeHidden();
     await expect(rowsByName.filter({ hasText: "已吊销" })).toHaveCount(2, { timeout: 10_000 });
 
-    // Status filter narrows the table to revoked keys.
-    await selectOption(
+    // Status filter capsule narrows the table to revoked keys.
+    await selectCapsuleOption(
       page.locator("[aria-label='状态筛选']"),
-      page.getByRole("option", { name: "已吊销" }),
+      page.getByRole("menuitemradio", { name: "已吊销" }),
     );
     await expect(page).toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
@@ -114,10 +117,6 @@ test.describe.serial("console key management", () => {
     await page.getByRole("button", { name: "清除筛选" }).click();
     await expect(page).not.toHaveURL(/status=revoked/);
     await expect(table.getByRole("row").filter({ hasText: "E2E 改名 Key" })).toHaveCount(2);
-    await selectOption(
-      page.locator("[aria-label='状态筛选']"),
-      page.getByRole("option", { name: "全部状态" }),
-    );
     // Both rows sharing the name are revoked now; either carries audit events.
     const eventRow = table.getByRole("row").filter({ hasText: "E2E 改名 Key" }).first();
     await eventRow.getByRole("button", { name: "事件" }).click();
@@ -140,6 +139,16 @@ test.describe.serial("console projects", () => {
     await expect(page).toHaveTitle("项目 · 模型开放平台");
 
     const table = page.getByRole("grid", { name: "项目列表" });
+    await expect(table).toContainText(org.project.name);
+
+    // Search capsule filters server-side via ?q= after the 300ms debounce;
+    // clearing restores the full list.
+    await page.getByRole("searchbox", { name: "搜索项目名称" }).fill("空项目");
+    await expect(page).toHaveURL(/\/projects\?q=/);
+    await expect(table).toContainText(org.empty_project.name);
+    await expect(table).not.toContainText(org.project.name);
+    await page.getByRole("search", { name: "搜索项目" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/q=/);
     await expect(table).toContainText(org.project.name);
 
     // Create.
@@ -199,6 +208,10 @@ test.describe.serial("console members and organization", () => {
   test("renames the org, changes a role, removes a member with password, invites/resends/revokes and leaves", async ({
     page,
   }, testInfo) => {
+    // Long serial flow (org rename, two searches, role change, invite /
+    // resend / revoke, password dialogs, leave); the mobile project runs it
+    // close to the default 30s budget.
+    test.slow();
     const seed = loadSeed();
     const org = oneTimeSlot(seed.console_orgs, testInfo, 3);
     await login(page, org.owner);
@@ -218,6 +231,15 @@ test.describe.serial("console members and organization", () => {
     await expect(membersTable).toContainText(org.owner.email);
     await expect(membersTable).toContainText(org.member.email);
     await expect(membersTable.getByRole("columnheader", { name: "最后登录" })).toBeVisible();
+
+    // Member search capsule filters server-side by email (?mq=); clearing restores.
+    await page.getByRole("searchbox", { name: "搜索成员邮箱" }).fill("console-member");
+    await expect(page).toHaveURL(/mq=console-member/);
+    await expect(membersTable).toContainText(org.member.email);
+    await expect(membersTable).not.toContainText(org.owner.email);
+    await page.getByRole("search", { name: "搜索成员" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/mq=/);
+    await expect(membersTable).toContainText(org.owner.email);
 
     // Change the viewer → developer (non-owner role change needs no password).
     const memberRow = membersTable.getByRole("row").filter({ hasText: org.member.email });
@@ -246,6 +268,15 @@ test.describe.serial("console members and organization", () => {
     await secretDialog.locator("[data-slot='checkbox-content']").click();
     await secretDialog.getByTestId("secret-confirm-close").click();
     await expect(secretDialog).toBeHidden();
+
+    // Invitation search capsule filters server-side by email (?iq=): a
+    // non-matching keyword shows the filtered empty state; clearing restores.
+    const inviteSearch = page.getByRole("searchbox", { name: "搜索邀请邮箱" });
+    await inviteSearch.fill("no-such-invitee");
+    await expect(page).toHaveURL(/iq=no-such-invitee/);
+    await expect(page.getByText("没有符合条件的邀请")).toBeVisible();
+    await page.getByRole("search", { name: "搜索邀请" }).getByRole("button", { name: "清除筛选" }).click();
+    await expect(page).not.toHaveURL(/iq=/);
 
     // Invitations table shows it pending; resend produces a fresh one-time link.
     const invitesTable = page.getByRole("grid", { name: "邀请列表" });

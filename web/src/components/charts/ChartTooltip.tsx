@@ -10,18 +10,32 @@ export type ChartTooltipRow = {
   color: string;
 };
 
+/** Optional summary row at the bottom of a tooltip (e.g. 区间合计). */
+export type ChartTooltipFooter = {
+  /** Footer label, e.g. "区间合计". */
+  label: string;
+  /** Formatted footer value, e.g. "6.00 pt". */
+  value: string;
+};
+
 export type ChartTooltipContentProps = {
   /** Heading line, e.g. the category "05" or month "Aug". */
   label?: ReactNode;
   rows: ChartTooltipRow[];
+  /**
+   * Optional footer row rendered below the series rows, e.g. the range total
+   * on the /personal usage charts (`区间合计：6.00 pt`).
+   */
+  footer?: ChartTooltipFooter;
 };
 
 /**
  * Tooltip body shared by the chart wrappers: a white rounded card with the
  * category label on top and one row per series — coloured dot, series name on
- * the left, bold value right-aligned.
+ * the left, bold value right-aligned. An optional footer row shows a summary
+ * (e.g. the range total) below a separator.
  */
-export function ChartTooltipContent({ label, rows }: ChartTooltipContentProps) {
+export function ChartTooltipContent({ label, rows, footer }: ChartTooltipContentProps) {
   return (
     <div
       role="tooltip"
@@ -50,6 +64,15 @@ export function ChartTooltipContent({ label, rows }: ChartTooltipContentProps) {
           </li>
         ))}
       </ul>
+      {footer ? (
+        <div
+          data-testid="chart-tooltip-footer"
+          className="mt-1.5 flex items-center justify-between gap-4 border-t border-separator pt-1.5 leading-4 text-muted"
+        >
+          <span>{`${footer.label}：`}</span>
+          <span className="font-semibold tabular-nums text-foreground">{footer.value}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -63,6 +86,8 @@ export type ChartTooltipSeries = {
   name: string;
   /** Dot colour (CSS colour or `var(--chart-*)`). */
   color: string;
+  /** Optional value formatter for the hovered numeric value (e.g. pt/tokens). */
+  valueFormatter?: (value: number | string) => string;
 };
 
 /**
@@ -79,12 +104,16 @@ export function buildSingleSeriesTooltip(
     name,
     color,
     preferLabel = true,
+    valueFormatter,
+    footer,
   }: {
     categoryKey: string;
     valueKey: string;
     name: string;
     color: string;
     preferLabel?: boolean;
+    valueFormatter?: (value: number | string) => string;
+    footer?: ChartTooltipFooter;
   },
 ): ReactElement | null {
   if (!active || !payload || payload.length === 0) return null;
@@ -92,14 +121,15 @@ export function buildSingleSeriesTooltip(
   const category = preferLabel
     ? String(label ?? row[categoryKey] ?? "")
     : String(row[categoryKey] ?? "");
+  const rawValue = (payload[0]?.value as number | string | undefined) ?? row[valueKey] ?? "";
   const rows: ChartTooltipRow[] = [
     {
       name,
-      value: (payload[0]?.value as number | string | undefined) ?? row[valueKey] ?? "",
+      value: valueFormatter ? valueFormatter(rawValue) : rawValue,
       color,
     },
   ];
-  return <ChartTooltipContent label={category} rows={rows} />;
+  return <ChartTooltipContent label={category} rows={rows} footer={footer} />;
 }
 
 /**
@@ -109,16 +139,20 @@ export function buildSingleSeriesTooltip(
 export function buildSeriesTooltip(
   { active, label, payload }: TooltipPayloadProps,
   series: readonly ChartTooltipSeries[],
+  valueFormatter?: (value: number | string) => string,
+  footer?: ChartTooltipFooter,
 ): ReactElement | null {
   if (!active || !payload || payload.length === 0) return null;
   const category = String(label ?? "");
   const rows: ChartTooltipRow[] = series.map((s) => {
     const hit = payload.find((p) => p.dataKey === s.key);
+    const rawValue = (hit?.value as number | string | undefined) ?? "";
+    const format = s.valueFormatter ?? valueFormatter;
     return {
       name: s.name,
-      value: (hit?.value as number | string | undefined) ?? "",
+      value: format ? format(rawValue) : rawValue,
       color: s.color,
     };
   });
-  return <ChartTooltipContent label={category} rows={rows} />;
+  return <ChartTooltipContent label={category} rows={rows} footer={footer} />;
 }

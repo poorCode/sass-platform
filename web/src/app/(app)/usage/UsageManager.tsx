@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Input, Label, ListBox, Select, Table } from "@heroui/react";
+import { Button, Card, Table, Tabs } from "@heroui/react";
 import { HorizontalBarChart, MultiLineChart } from "@/components/charts";
 import { ConsoleErrorCard, useConsoleAction } from "@/components/console";
 import {
+  ClearFiltersButton,
+  DateRangeField,
   EmptyState,
+  FilterCapsule,
   Kpi,
   Spinner,
   TitledCard,
@@ -21,10 +24,9 @@ import {
   USAGE_RANGES,
   rankUsageByModel,
   resolveExportStatus,
-  usageExportExpiresNote,
-  usageRangeToFromTo,
   usageTotals,
   buildUsageSeries,
+  validateDateRange,
   type UsageRange,
   type UsageResp,
 } from "@/lib/consoleModel";
@@ -61,20 +63,10 @@ function ticksFor(max: number): number[] {
   return ticks;
 }
 
-function isoToLocalInput(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  // datetime-local in the browser's local zone: the value is parsed back with
-  // `new Date(...)` so the round trip stays consistent.
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function localInputToIso(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
+const GRANULARITY_OPTIONS = [
+  { value: "hour", label: "小时" },
+  { value: "day", label: "天" },
+];
 
 export function UsageManager({
   project,
@@ -114,8 +106,10 @@ export function UsageManager({
   const ranking = useMemo(() => rankUsageByModel(buckets).slice(0, 6), [buckets]);
 
   const [metric, setMetric] = useState<"requests" | "tokens">("requests");
-  const [customFromValue, setCustomFromValue] = useState(customFrom ? isoToLocalInput(customFrom) : "");
-  const [customToValue, setCustomToValue] = useState(customTo ? isoToLocalInput(customTo) : "");
+  // Draft bounds for the custom range picker (UTC strings, seeded from the URL).
+  const [customFromValue, setCustomFromValue] = useState(customFrom);
+  const [customToValue, setCustomToValue] = useState(customTo);
+  const [customError, setCustomError] = useState<string | null>(null);
 
   const navigate = (updates: {
     range?: string;
@@ -126,42 +120,39 @@ export function UsageManager({
     to?: string;
   }) => {
     const nextRange = updates.range ?? range;
-    let nextFrom = updates.from ?? "";
-    let nextTo = updates.to ?? "";
     const queryRange: string = nextRange;
-    if (nextRange !== "custom") {
-      const bounds = usageRangeToFromTo(nextRange as Exclude<UsageRange, "custom">, new Date());
-      nextFrom = bounds.from;
-      nextTo = bounds.to;
-    }
+    // A custom range keeps its current UTC bounds unless new ones are passed;
+    // presets are expressed by `range` alone (the page computes the bounds).
+    const keptFrom = customFrom || from;
+    const keptTo = customTo || to;
+    const nextFrom = nextRange === "custom" ? (updates.from ?? keptFrom) : "";
+    const nextTo = nextRange === "custom" ? (updates.to ?? keptTo) : "";
     const next = buildQueryString({
       project: project?.id ?? "",
       range: queryRange === "7d" ? "" : queryRange,
       granularity: (updates.granularity ?? granularity) === "day" ? "" : (updates.granularity ?? granularity),
       key: updates.key ?? keyFilter,
       model: updates.model ?? modelFilter,
-      from: nextRange === "custom" ? nextFrom : "",
-      to: nextRange === "custom" ? nextTo : "",
+      from: nextFrom,
+      to: nextTo,
     });
     router.push(next ? `/usage?${next}` : "/usage");
   };
 
   const applyCustom = () => {
-    const fromIso = localInputToIso(customFromValue);
-    const toIso = localInputToIso(customToValue);
-    if (!fromIso || !toIso) {
-      showErrorToast("请输入有效的自定义时间范围");
+    const failure = validateDateRange(customFromValue, customToValue, { maxDays: 366 });
+    if (failure) {
+      showErrorToast(failure);
+      setCustomError(failure);
       return;
     }
-    if (new Date(fromIso) >= new Date(toIso)) {
-      showErrorToast("开始时间必须早于结束时间");
-      return;
-    }
-    if (new Date(toIso).getTime() - new Date(fromIso).getTime() > 366 * 24 * 60 * 60 * 1000) {
-      showErrorToast("时间范围最长为 366 天");
-      return;
-    }
-    navigate({ range: "custom", from: fromIso, to: toIso });
+    setCustomError(null);
+    navigate({ range: "custom", from: customFromValue, to: customToValue });
+  };
+
+  const filtersActive = Boolean(keyFilter || modelFilter || granularity !== "day");
+  const clearFilters = () => {
+    navigate({ key: "", model: "", granularity: "day" });
   };
 
   const chartData = useMemo(
@@ -197,7 +188,7 @@ export function UsageManager({
           )}
           {" · "}
           <span data-testid="usage-range-hint">
-            {formatTime(from)} ~ {formatTime(to)}（UTC 时间范围 {from} ~ {to}）
+            {formatTime(from)} ~ {formatTime(to)}
           </span>
         </p>
         <ExportButton
@@ -210,158 +201,88 @@ export function UsageManager({
         />
       </div>
 
-      <TitledCard title="筛选">
-        <Card.Content className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-muted">时间范围</span>
-            <div role="tablist" aria-label="时间范围" className="inline-flex rounded-xl bg-default p-1">
-              {USAGE_RANGES.map((option) => {
-                const active = option.value === range;
-                return (
-                  <button
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs
+            aria-label="时间范围"
+            variant="secondary"
+            className="max-w-full min-w-0"
+            selectedKey={range}
+            onSelectionChange={(key) => {
+              const next = String(key);
+              if (next === "custom") {
+                // Selecting 自定义 keeps the picker visible and seeds it from
+                // the URL (or the current range bounds) without navigating.
+                setCustomFromValue(customFrom || from);
+                setCustomToValue(customTo || to);
+                setCustomError(null);
+                navigate({ range: "custom", from: customFrom || from, to: customTo || to });
+              } else {
+                navigate({ range: next });
+              }
+            }}
+          >
+            <Tabs.ListContainer className="max-w-full">
+              <Tabs.List aria-label="时间范围" className="w-max min-w-0">
+                {USAGE_RANGES.map((option) => (
+                  <Tabs.Tab
                     key={option.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      if (option.value === "custom") {
-                        navigate({ range: "custom", from: customFrom || from, to: customTo || to });
-                      } else {
-                        navigate({ range: option.value });
-                      }
-                    }}
-                    className={
-                      active
-                        ? "h-7 rounded-md bg-surface px-2.5 text-xs font-medium text-foreground"
-                        : "h-7 rounded-md px-2.5 text-xs font-medium text-muted"
-                    }
+                    id={option.value}
+                    className="w-auto whitespace-nowrap"
                   >
                     {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <Select
-            className="w-[130px]"
-            aria-label="粒度"
-            selectedKey={granularity}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ granularity: String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">粒度</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="粒度选项">
-                <ListBox.Item id="hour" textValue="小时">
-                  小时
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                <ListBox.Item id="day" textValue="天">
-                  天
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              </ListBox>
-            </Select.Popover>
-          </Select>
-
-          <Select
-            className="w-[180px]"
-            aria-label="Key 筛选"
-            selectedKey={keyFilter || "all"}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ key: String(key) === "all" ? "" : String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">API Key</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="Key 选项">
-                <ListBox.Item id="all" textValue="全部 Key">
-                  全部 Key
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                {keys.map((k) => (
-                  <ListBox.Item key={k.id} id={k.id} textValue={k.name}>
-                    {k.name}
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
                 ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+          <FilterCapsule
+            name="粒度"
+            ariaLabel="粒度"
+            value={granularity}
+            options={GRANULARITY_OPTIONS}
+            active={granularity !== "day"}
+            onChange={(next) => navigate({ granularity: next })}
+          />
+          <FilterCapsule
+            name="API Key"
+            ariaLabel="Key 筛选"
+            value={keyFilter}
+            allLabel="全部 Key"
+            options={keys.map((k) => ({ value: k.id, label: k.name }))}
+            onChange={(next) => navigate({ key: next })}
+          />
+          <FilterCapsule
+            name="模型"
+            ariaLabel="模型筛选"
+            value={modelFilter}
+            allLabel="全部模型"
+            options={models.map((m) => ({ value: m.id, label: m.name }))}
+            onChange={(next) => navigate({ model: next })}
+          />
+          {filtersActive ? <ClearFiltersButton onClear={clearFilters} /> : null}
+        </div>
 
-          <Select
-            className="w-[160px]"
-            aria-label="模型筛选"
-            selectedKey={modelFilter || "all"}
-            onSelectionChange={(key) => {
-              if (key === null) return;
-              navigate({ model: String(key) === "all" ? "" : String(key) });
-            }}
-          >
-            <Label className="text-xs font-medium text-muted">模型</Label>
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox aria-label="模型选项">
-                <ListBox.Item id="all" textValue="全部模型">
-                  全部模型
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-                {models.map((m) => (
-                  <ListBox.Item key={m.id} id={m.id} textValue={m.name}>
-                    {m.name}
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        </Card.Content>
         {range === "custom" ? (
-          <Card.Content className="flex flex-wrap items-end gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="usage-custom-from" className="text-xs font-medium text-muted">
-                开始时间
-              </label>
-              <Input
-                id="usage-custom-from"
-                type="datetime-local"
-                value={customFromValue}
-                onChange={(event) => setCustomFromValue(event.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="usage-custom-to" className="text-xs font-medium text-muted">
-                结束时间
-              </label>
-              <Input
-                id="usage-custom-to"
-                type="datetime-local"
-                value={customToValue}
-                onChange={(event) => setCustomToValue(event.target.value)}
-              />
-            </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <DateRangeField
+              from={customFromValue}
+              to={customToValue}
+              onChange={({ from: nextFrom, to: nextTo }) => {
+                setCustomFromValue(nextFrom);
+                setCustomToValue(nextTo);
+                if (customError) setCustomError(null);
+              }}
+              error={customError}
+            />
             <Button size="sm" onPress={applyCustom}>
               应用
             </Button>
             <p className="text-xs text-muted">自定义范围最长 366 天。</p>
-          </Card.Content>
+          </div>
         ) : null}
-      </TitledCard>
+      </div>
 
       {usageError ? <ConsoleErrorCard message={usageError.message} requestId={usageError.requestId} /> : null}
 
@@ -464,64 +385,64 @@ export function UsageManager({
         </TitledCard>
       </div>
 
-      <TitledCard title={`用量明细（${buckets.length} 条）`}>
-        {buckets.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="暂无明细数据"
-              description="当前筛选条件下没有用量桶记录。"
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table role="group" aria-label="用量明细 table">
-              <Table.ScrollContainer role="group" aria-label="用量明细 table scroller">
-                <Table.Content aria-label="用量明细" className="min-w-[980px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>时间桶（UTC）</Table.Column>
-                    <Table.Column>维度值</Table.Column>
-                    <Table.Column>请求数</Table.Column>
-                    <Table.Column>输入 tokens</Table.Column>
-                    <Table.Column>输出 tokens</Table.Column>
-                    <Table.Column>缓存读取 tokens</Table.Column>
-                    <Table.Column>总 tokens</Table.Column>
-                    <Table.Column>中断请求</Table.Column>
-                    <Table.Column>估算事件</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {buckets.map((bucket, index) => (
-                      <Table.Row
-                        key={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
-                        id={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
-                      >
-                        <Table.Cell className="text-sm text-muted">
-                          {formatTime(bucket.bucket_start)}
-                        </Table.Cell>
-                        <Table.Cell className="font-mono text-xs">
-                          {bucket.dimension_value || bucket.model_id || bucket.api_key_id || bucket.project_id || "—"}
-                        </Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.requests)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.input_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.output_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.cache_read_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.total_tokens)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.interrupted_requests)}</Table.Cell>
-                        <Table.Cell className="tabular-nums">{formatTokens(bucket.estimated_events)}</Table.Cell>
-                      </Table.Row>
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      <h2 className="text-base font-semibold leading-6 text-foreground">
+        {`用量明细（${buckets.length} 条）`}
+      </h2>
+
+      {buckets.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="暂无明细数据"
+            description="当前筛选条件下没有用量桶记录。"
+          />
+        </div>
+      ) : (
+        <Table role="group" aria-label="用量明细 table">
+          <Table.ScrollContainer role="group" aria-label="用量明细 table scroller">
+            <Table.Content aria-label="用量明细" className="min-w-[980px]">
+              <Table.Header>
+                <Table.Column isRowHeader>时间桶（UTC）</Table.Column>
+                <Table.Column>维度值</Table.Column>
+                <Table.Column>请求数</Table.Column>
+                <Table.Column>输入 tokens</Table.Column>
+                <Table.Column>输出 tokens</Table.Column>
+                <Table.Column>缓存读取 tokens</Table.Column>
+                <Table.Column>总 tokens</Table.Column>
+                <Table.Column>中断请求</Table.Column>
+                <Table.Column>估算事件</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {buckets.map((bucket, index) => (
+                  <Table.Row
+                    key={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
+                    id={`${bucket.bucket_start}:${bucket.dimension_value}:${index}`}
+                  >
+                    <Table.Cell className="text-sm text-muted">
+                      {formatTime(bucket.bucket_start)}
+                    </Table.Cell>
+                    <Table.Cell className="font-mono text-xs">
+                      {bucket.dimension_value || bucket.model_id || bucket.api_key_id || bucket.project_id || "—"}
+                    </Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.requests)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.input_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.output_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.cache_read_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.total_tokens)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.interrupted_requests)}</Table.Cell>
+                    <Table.Cell className="tabular-nums">{formatTokens(bucket.estimated_events)}</Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Async CSV export (POST /usage/exports → poll GET /usage/exports/:id)
+// CSV export: submit the async job, poll until done, then download directly
 // ---------------------------------------------------------------------------
 
 function ExportButton({
@@ -541,40 +462,6 @@ function ExportButton({
 }) {
   const { csrfToken } = useSession();
   const action = useConsoleAction();
-  const [job, setJob] = useState<ExportJobResp | null>(null);
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const stopPolling = () => {
-    if (timer.current) {
-      clearInterval(timer.current);
-      timer.current = null;
-    }
-  };
-
-  useEffect(() => stopPolling, []);
-
-  const poll = (id: string) => {
-    stopPolling();
-    timer.current = setInterval(() => {
-      requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(id)}`)
-        .then((next) => {
-          setJob(next);
-          const status = resolveExportStatus(next.status);
-          if (status.terminal) {
-            stopPolling();
-            if (status.done) {
-              showSuccessToast("CSV 导出已完成");
-            } else if (status.failed) {
-              showErrorToast(next.error ? `导出失败：${next.error}` : "CSV 导出失败");
-            }
-          }
-        })
-        .catch((err: unknown) => {
-          stopPolling();
-          showErrorToast(err instanceof Error ? err.message : "查询导出状态失败");
-        });
-    }, 1000);
-  };
 
   const start = async () => {
     await action.run(async () => {
@@ -582,7 +469,7 @@ function ExportButton({
       if (projectId) body.project = projectId;
       if (keyFilter) body.key = keyFilter;
       if (modelFilter) body.model = modelFilter;
-      const created = await requestJson<ExportJobResp>("/usage/exports", {
+      let job = await requestJson<ExportJobResp>("/usage/exports", {
         method: "POST",
         csrfToken,
         requestId: newRequestId(),
@@ -591,48 +478,38 @@ function ExportButton({
         // returns the same export job instead of creating a duplicate.
         headers: { "Idempotency-Key": newRequestId() },
       });
-      setJob(created);
-      showSuccessToast("CSV 导出任务已提交");
-      if (!resolveExportStatus(created.status).terminal) {
-        poll(created.id);
+      // Poll until the background job finishes, then download the CSV
+      // directly (the download endpoint sends Content-Disposition: attachment).
+      while (!resolveExportStatus(job.status).terminal) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        job = await requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(job.id)}`);
       }
+      const status = resolveExportStatus(job.status);
+      if (!status.done || !job.download_url) {
+        throw new Error(job.error ?? "CSV 导出失败");
+      }
+      const link = document.createElement("a");
+      link.href = job.download_url;
+      link.download = "";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      showSuccessToast("CSV 导出已完成");
     });
   };
 
-  const status = job ? resolveExportStatus(job.status) : null;
-
   return (
     <div className="flex flex-wrap items-center gap-2" data-testid="usage-export">
-      <Button size="sm" variant="secondary" isDisabled={action.pending || (status !== null && !status.terminal)} onPress={() => void start()}>
+      <Button size="sm" variant="secondary" isDisabled={action.pending} onPress={() => void start()}>
         {action.pending ? (
           <>
-            <Spinner size="sm" label="提交中" />
-            提交中…
+            <Spinner size="sm" label="导出中" />
+            导出中…
           </>
         ) : (
           "导出 CSV"
         )}
       </Button>
-      {job && status ? (
-        <span className="inline-flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="usage-export-status">
-          <span>
-            导出任务 {job.id}：{status.label}
-            {job.row_count !== null ? `（${formatTokens(job.row_count)} 行）` : ""}
-          </span>
-          {status.done && job.download_url ? (
-            <a
-              href={job.download_url}
-              className="font-medium text-accent underline-offset-4 hover:underline"
-              download
-              data-testid="usage-export-download"
-            >
-              下载 CSV
-            </a>
-          ) : null}
-          {status.failed && job.error ? <span className="text-danger">{job.error}</span> : null}
-          {status.done ? <span className="text-muted">{usageExportExpiresNote()}</span> : null}
-        </span>
-      ) : null}
       {action.error ? (
         <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
       ) : null}

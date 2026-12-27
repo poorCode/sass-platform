@@ -42,9 +42,10 @@ test.describe("shared shell", () => {
     for (const name of ["Search", "Notifications", "Invite"]) {
       await expect(header.getByRole("button", { name })).toHaveCount(0);
     }
-    // Only the sidebar toggle (desktop) / Open navigation button (mobile)
-    // remains on routes without a project selector.
-    await expect(header.getByRole("button")).toHaveCount(1);
+    // Routes without a project selector keep the sidebar toggle (desktop) /
+    // Open navigation button (mobile) plus the theme toggle.
+    await expect(header.getByRole("button", { name: "切换主题" })).toHaveCount(1);
+    await expect(header.getByRole("button")).toHaveCount(2);
   });
 
   test("header shows the Project selector on /keys, /usage and /logs only", async ({ page }) => {
@@ -103,19 +104,24 @@ test.describe("shared shell", () => {
     expect(metrics.borderRightWidth).toBe("0px");
   });
 
-  test("stays light when the OS prefers dark mode", async ({ browser }) => {
+  test("follows the OS dark preference by default (next-themes on <html>)", async ({ browser }) => {
     const context = await browser.newContext({ colorScheme: "dark" });
     const page = await context.newPage();
     await page.goto("/login");
 
+    await expect(page.locator("html")).toHaveClass(/dark/);
     const colors = await page.evaluate(() => ({
       bg: getComputedStyle(document.body).backgroundColor,
       fg: getComputedStyle(document.body).color,
       dark: document.documentElement.classList.contains("dark"),
+      theme: document.documentElement.dataset.theme,
     }));
-    expect(colors.bg).toBe("rgb(245, 245, 245)");
-    expect(colors.fg).toBe("rgb(24, 24, 27)");
-    expect(colors.dark).toBe(false);
+    expect(colors).toEqual({
+      bg: "rgb(15, 15, 17)",
+      fg: "rgb(250, 250, 250)",
+      dark: true,
+      theme: "dark",
+    });
     await context.close();
   });
 
@@ -124,7 +130,7 @@ test.describe("shared shell", () => {
 
     const header = page.getByRole("banner");
     const buttons = header.getByRole("button");
-    await expect(buttons).toHaveCount(1);
+    await expect(buttons).toHaveCount(2);
     await buttons.first().hover();
     await page.waitForTimeout(300);
     await expect(page.getByRole("tooltip")).toHaveCount(0);

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -36,5 +37,45 @@ func TestLoadConsoleAPIYAML_ObservabilityConfig(t *testing.T) {
 	}
 	if c.Verbose {
 		t.Fatal("console-api Verbose must stay off")
+	}
+	// Platform default personal quota: 200 pt = 200_000_000 micro-pt (ADR-0023).
+	if c.PersonalQuota.DefaultMonthlyPTMicro != 200_000_000 {
+		t.Fatalf("PersonalQuota.DefaultMonthlyPTMicro = %d, want 200000000", c.PersonalQuota.DefaultMonthlyPTMicro)
+	}
+}
+
+// A config file that omits the PersonalQuota section loads with the 200 pt
+// code default (the field is optional).
+func TestLoadConsoleAPIYAML_PersonalQuotaOmittedFallsBackTo200PT(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "minimal.yaml")
+	content := "Name: console-api\nHost: 127.0.0.1\nPort: 8081\nRedis:\n  Host: 127.0.0.1:6379\n  Type: node\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var c config.Config
+	if err := conf.Load(path, &c); err != nil {
+		t.Fatalf("Load minimal: %v", err)
+	}
+	if c.PersonalQuota.DefaultMonthlyPTMicro != 0 {
+		t.Fatalf("omitted section parsed as %d, want zero (applied default via EffectivePersonalQuotaMicro)", c.PersonalQuota.DefaultMonthlyPTMicro)
+	}
+	if got := config.EffectivePersonalQuotaMicro(c.PersonalQuota); got != 200_000_000 {
+		t.Fatalf("effective default with omitted section = %d, want 200000000", got)
+	}
+}
+
+// The code default for the platform default personal quota is 200 pt when
+// the config omits it (zero or negative falls back to 200_000_000 micro-pt).
+func TestEffectivePersonalQuotaMicro_DefaultsTo200PT(t *testing.T) {
+	for _, cfg := range []config.PersonalQuotaConf{{}, {DefaultMonthlyPTMicro: 0}, {DefaultMonthlyPTMicro: -5}} {
+		if got := config.EffectivePersonalQuotaMicro(cfg); got != 200_000_000 {
+			t.Errorf("EffectivePersonalQuotaMicro(%+v) = %d, want 200000000", cfg, got)
+		}
+	}
+	// An explicit positive configuration is honoured (including 0 pt only via
+	// the DB row — a zero config is indistinguishable from unset).
+	if got := config.EffectivePersonalQuotaMicro(config.PersonalQuotaConf{DefaultMonthlyPTMicro: 500_000_000}); got != 500_000_000 {
+		t.Errorf("effective = %d, want 500000000", got)
 	}
 }

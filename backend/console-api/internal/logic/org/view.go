@@ -29,6 +29,20 @@ func memberItemFromView(m *org.Member) types.MemberItem {
 		s := m.LastLoginAt.UTC().Format(time.RFC3339)
 		item.LastLoginAt = &s
 	}
+	if m.PersonalQuota != nil {
+		item.PersonalQuota = &types.PersonalQuotaItem{
+			MonthlyPTMicro: m.PersonalQuota.MonthlyPTMicro,
+			UsedPTMicro:    m.PersonalQuota.UsedPTMicro,
+			Source:         m.PersonalQuota.Source,
+		}
+	}
+	if m.PendingQuotaRequest != nil {
+		item.PendingQuotaRequest = &types.PendingQuotaRequestItem{
+			RequestID:        m.PendingQuotaRequest.RequestID,
+			RequestedPTMicro: m.PendingQuotaRequest.RequestedPTMicro,
+			CreatedAt:        m.PendingQuotaRequest.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
 	return item
 }
 

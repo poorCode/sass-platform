@@ -36,11 +36,12 @@
 |---|---|---|
 | GET | `/org` | 当前 Org 信息（id、name、status、created_at） |
 | PATCH | `/org` | 改 Org 名称 |
-| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at） |
+| GET | `/members` | 成员列表（user、role、status、joined_at、last_login_at；Owner/Admin 另含 `personal_quota: {monthly_pt_micro, used_pt_micro, source}` 与 `pending_quota_request: {request_id, requested_pt_micro, created_at}`（仅当该成员有待审批提额申请时出现））；`q` 按邮箱模糊搜索（大小写不敏感）；Developer/Viewer 响应中省略 `last_login_at`、`personal_quota` 与 `pending_quota_request`（不返回 null） |
 | PATCH | `/members/:id` | 改角色（非 Owner 目标；Owner 只能由 Owner 授予/撤销） |
+| PATCH | `/members/:id/personal-quota` | 设置成员个人额度（Owner/Admin）：`:id` 为 `mem_id`；body `{monthly_pt_micro}` 整数 ≥ 0（微 pt，0 = 禁止调用；经 `.api` `validate:"gte=0"` + 共享 `validate.Parse` 校验：缺失/null/非数字/非整数（含小数、字符串、布尔、越界）/负数 → 400 `validation_failed` param `monthly_pt_micro`，格式非法 JSON → 400 `invalid_request`）；同事务写 `personal_quota.update` 审计（before/after 仅 `monthly_pt_micro` 与 `source`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效（降额不中断进行中请求）；跨 Org / 不存在 / 已移除成员 → 404 `not_found`；返回更新后的成员摘要（含 `personal_quota`） |
 | DELETE | `/members/:id` | 移除成员（最后一名 active Owner 拒绝） |
 | POST | `/members/leave` | 当前用户退出当前 Org（最后一名 Owner 拒绝） |
-| GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by） |
+| GET | `/invitations` | 邀请列表（email、role、status、expires_at、invited_by）；`q` 按邮箱模糊搜索（大小写不敏感） |
 | POST | `/invitations` | 创建邀请（email、role）；响应含邀请链接与一次性令牌 |
 | POST | `/invitations/:id/resend` | 重发（覆盖令牌；最多 3 次） |
 | DELETE | `/invitations/:id` | 撤销邀请 |
@@ -49,7 +50,7 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/projects` | 项目列表（含 status、归档/创建时间） |
+| GET | `/projects` | 项目列表（含 status、归档/创建时间）；`q` 按名称模糊搜索（大小写不敏感） |
 | POST | `/projects` | 创建项目（name，同 Org 活动项目内唯一） |
 | GET | `/projects/:id` | 项目详情 |
 | PATCH | `/projects/:id` | 改名 |
@@ -97,8 +98,56 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）；不暴露 `router_model_id` |
+| GET | `/models` | 可调用模型（`active` + `deprecated`）+ 当前生效价格（每 1M token 单价与计费单位）+ `pt_multiplier_micro`（pt 倍率，`0` = 不扣预算模型）与折后 pt 单价 `pt_input_price` / `pt_output_price` / `pt_cache_read_price`（当前价格 × 倍率，half-up 整数微单位；源分项为 null 或当前无价格版本时为 null；v1 只对输入/输出/缓存读计价，不暴露缓存写）；`q` 按模型名模糊搜索（大小写不敏感）；`sort=name|price`（默认 `name`；`price` 按当前输入价升序、同价按模型名、无价格版本排最后，游标含排序键）；`budget=all|non_budget|budget`（`non_budget` = 倍率为 0，`budget` = 倍率 > 0）；不暴露 `router_model_id` |
+| GET | `/models/summary` | 模型价格页 KPI：`available_count`（可调用模型数）、`non_budget_count`（倍率为 0 的可调用模型数）、`max_input_price` / `min_input_price`（`{model_name, input_price}`，仅统计有当前生效价格的可调用模型，同价取模型名字典序最小；无则 `null`）；RBAC 读取 |
 | GET | `/audit-events` | 审计事件查询（Owner/Admin）；过滤 `from`/`to`/`actor`/`action`/`target`；游标分页 |
+
+### 2.9 个人 API Key（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/api-key` | 当前用户未吊销的 Personal API Key 元数据（`key_id`、`last4`、`masked`（`sk-••••••••<last4>`）、`status`、`created_at`、`last_used_at`、`project_id`、`project_name`；无则 `key: null`）+ `has_active_project`；**永不含明文或哈希**；只返回会话用户自己的 Key |
+| POST | `/personal/api-key` | 创建本人 Personal API Key：绑定组织内按 `(created_at, id)` 最早的 active Project；返回 201 `{key, secret}`，**明文只返回一次**；已有未吊销 Key → 409 `conflict`；无 active Project → 409 `conflict`（提示先创建项目）；接受可选 `Idempotency-Key`；写审计 `personal_api_key.create` |
+| POST | `/personal/api-key/rotate` | 原子创建新 Key（返回 200 `{key, secret}`，明文只返回一次）并吊销旧 Key，重新绑定当前最早的 active Project；无未吊销 Key 或无 active Project → 409 `conflict`（旧 Key 不变）；提交后立即删除旧 Key 的网关鉴权缓存；写审计 `personal_api_key.rotate`；接受可选 `Idempotency-Key` |
+
+- 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无成员 id），任何 active 角色（含 Viewer）可拥有自己的 Personal API Key；任何角色都看不到他人 Key 的明文或元数据。
+
+- 状态机：`active` → `revoked`（终态，`revoked_at` 记录时间）；无 `disabled`、无到期（`expires_at`，如未来加入单列）；重置换新即 Key Rotation（旧 Key 立即失效，无宽限期）。Membership 被移除/退出或 User 被停用**不**修改 Key 状态，网关鉴权失败，重新加入/启用后恢复（见 `docs/architecture/data-plane-gateway.md` §2）。
+
+### 2.10 个人额度（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/quota` | 本人当前 Quota Period（UTC 自然月）的个人额度视图：`monthly_pt_micro`（生效额度：`personal_quotas` 行值，无行则平台默认 200 pt = `200_000_000` 微 pt）、`used_pt_micro`（当月经 `usage_costs` pt 账本合计）、`remaining_pt_micro`（= 额度 − 已用，可超支为负）、`source`（`set` 管理员设置 / `default` 平台默认）、`default_monthly_pt_micro`、`period_start` / `period_end` / `reset_at`（UTC 月初与下月月初，RFC 3339，`reset_at` = `period_end`）、`exhausted`（`used_pt_micro >= monthly_pt_micro`，显式 0 额度为 `true`）、`month` 本月 KPI（`{requests, total_tokens, pt_micro, covered_models}`，来自 `usage_aggregates` 日桶的 `user_id` 维度与 `usage_costs`，`covered_models` 为当月有活动的模型数）；只返回会话用户自己的数据 |
+
+- 显式 `monthly_pt_micro = 0` 的 `personal_quotas` 行表示禁止调用（`source: "set"`），只有缺失行才继承平台默认值。
+- 个人额度配置：console-api 与 gateway 各有 `PersonalQuota.DefaultMonthlyPTMicro`（默认 `200000000` 微 pt，代码在配置省略时回退 200 pt）。
+
+#### 提额申请（Quota Request，所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/personal/quota-requests` | 提交本人提额申请：body `{requested_pt_micro, reason}`（`.api` `validate:"gt=0"` / `validate:"required,max=500"` + 共享 `validate.Parse`：`requested_pt_micro` 为 > 0 的整数微 pt、`reason` 非空且 ≤ 500 字符，去除首尾空白后 1..500 字符由服务层复核；缺失/类型错误/越界/超长/纯空白 → 400 `validation_failed` param `requested_pt_micro` / `reason`）；已有 `pending` 申请 → 409 `conflict`（部分唯一索引 `(org_id, user_id) WHERE status = 'pending'` 兜底，唯一冲突同样映射 409）；创建 `qtr_` + ULID 记录，成功返回 201 `{request_id, requested_pt_micro, reason, status: "pending", decision_note: null, decided_at: null, created_at, updated_at}`；同事务写审计 `quota_request.create`（after 仅 `requested_pt_micro`、`status`、`reason`）；接受可选 `Idempotency-Key` |
+| GET | `/personal/quota-requests` | 本人全部申请（所有状态），按 `created_at DESC` 游标分页（`limit` 默认 50 最大 100，`cursor`）；响应 `{items, next_cursor}`，item 同上 |
+| POST | `/personal/quota-requests/:id/cancel` | 仅本人 `pending` 申请可取消：→ `cancelled`（`decided_by` = 本人、`decided_at` / `updated_at` = 当前时间），写审计 `quota_request.cancel`；非 `pending` → 409 `conflict`；他人或跨 Org 的 id、不存在 → 404 `not_found`；返回更新后的申请 |
+
+#### 提额申请审批（Owner/Admin）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/quota-requests` | 本组织提额申请列表（Owner/Admin；其余角色 403 `forbidden`）：查询 `status=pending\|approved\|rejected\|cancelled\|all`（默认 `pending`；非法 → 400 `validation_failed` param `status`）；按 `created_at DESC` 游标分页（`limit` 默认 50 最大 100）；item 含申请人 `user_id`、`email`（Owner/Admin 可见完整邮箱，同 `/members`）、`requested_pt_micro`、`reason`、`status`、`decision_note`、`decided_by`、`decided_at`、`created_at`、`updated_at` |
+| POST | `/quota-requests/:id/approve` | 批准（仅 Owner/Admin；仅 `pending`，否则 409 `conflict`；**不能审批自己的申请** → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：同一事务把该成员 `personal_quotas.monthly_pt_micro` 设为 `requested_pt_micro`（`updated_by` = 审批人）、申请置 `approved`（`decided_by` / `decided_at` / `updated_at`）、写审计 `quota_request.approve`（before 含该成员原生效额度 `monthly_pt_micro` / `source` 与申请 `requested_pt_micro` / `status` / `reason`，after 含新 `monthly_pt_micro` / `source: "set"` 与 `requested_pt_micro` / `status: "approved"` / `reason`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效；返回更新后的申请（含申请人 `user_id` / `email`） |
+| POST | `/quota-requests/:id/reject` | 拒绝（仅 Owner/Admin；仅 `pending` 否则 409 `conflict`；不能拒绝自己的申请 → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：body `{note?}`（可选字符串；`.api` `validate:"max=500"` + 共享 `validate.Parse`：非字符串或超过 500 字符 → 400 `validation_failed` param `note`，去除首尾空白后为空/省略/`null` 不写备注）；置 `rejected` + `decision_note` + `decided_by` / `decided_at`，写审计 `quota_request.reject`（after 含 `status`、`requested_pt_micro`、`reason` 与可选 `note`）；**不改额度**；返回更新后的申请 |
+
+### 2.11 个人用量与花费（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/usage` | 本人当前 Org 的用量与花费：参数 `from`/`to`（RFC 3339 UTC，默认 `to` = 当前时刻、`from` = `to − 24h`；`from < to`，范围 **≤ 30 天**且 **`from` 不得早于当前时刻 − 30 天**（「最多可查过去 30 天」，服务端校验，page 构建边界与请求间的时钟差容差 1 分钟）；超出或非法 → 400 `validation_failed`：`from < to` 或早于过去 30 天边界 → `param=from`（消息 `time range must be within the last 30 days`），跨度超过 30 天 → `param=to`（消息 `time range must be at most 30 days`）；`from`/`to` 越界分别以 `param=from`/`to` 报告）、`granularity=hour\|day`（默认 `day`）、可选 `model`（内部 `model_id` 或公开 `model_name`）。响应：`granularity`、`from`、`to`、`model`（解析后的内部模型 ID，未过滤为空）、`totals`（`{requests, total_tokens, pt_micro, covered_models}`，仅本人）、`buckets`（按 `bucket_start` 升序的 UTC 小时/天桶：`bucket_start`、`requests`、`total_tokens`、`pt_micro` 与按模型的 `models: [{model_id, model_name, requests, total_tokens, pt_micro}]`，供「总量 / 按模型」切换；只返回有数据的桶，缺桶由前端补齐）、`by_model`（区间按模型细分：`model_id`、`model_name`、`requests`、`input_tokens`、`cache_read_tokens`、`total_tokens`、`cache_hit_rate`（`cache_read / (input + cache_read)`，分母为 0 时 `null`）、`pt_micro`、`share`（占区间 `pt_micro` 的 0..1 比例，区间总 pt 为 0 时为 0））。请求/Token 来自 `usage_aggregates`（`user_id` 维度），pt 来自 `usage_costs` 账本；单模型每日趋势 = 同一端点带 `model` 与 `granularity=day` |
+
+- 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无用户参数）；数据始终限定在当前 Org 与会话用户，其他成员与其他 Org 的行永不出现。
+- `covered_models` 为区间内 `usage_aggregates` 有活动的去重模型数（与 `GET /personal/quota` 的 `month.covered_models` 同口径）；仅在 pt 账本出现（无聚合行）的模型仍出现在 `buckets[].models` / `by_model` 中。
+
 
 > 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
 
@@ -112,7 +161,13 @@
 | 邀请创建 / 重发 / 撤销；成员移除；改非 Owner 角色 | ✓ | ✓ | — | — |
 | 改 Org 名称 | ✓ | ✓ | — | — |
 | 授予 / 撤销 Owner 角色（含 Owner 转移） | ✓ | — | — | — |
+| 读取本人个人额度（`GET /personal/quota`，仅本人） | ✓ | ✓ | ✓ | ✓ |
+| 读取本人个人用量与花费（`GET /personal/usage`，仅本人） | ✓ | ✓ | ✓ | ✓ |
+| 设置成员个人额度（`PATCH /members/:id/personal-quota`）；`GET /members` 返回 `personal_quota` | ✓ | ✓ | — | — |
 | 查看审计事件 | ✓ | ✓ | — | — |
+| 提交 / 查看 / 取消本人提额申请（`POST/GET /personal/quota-requests`、`POST /personal/quota-requests/:id/cancel`，仅本人） | ✓ | ✓ | ✓ | ✓ |
+| 查看 / 批准 / 拒绝提额申请（`GET /quota-requests`、`POST /quota-requests/:id/approve\|reject`） | ✓ | ✓ | — | — |
+| 管理自己的 Personal API Key（查看 / 生成 / 重置，仅本人） | ✓ | ✓ | ✓ | ✓ |
 | 改自己密码 / 退出 Org / 切换 Org | ✓ | ✓ | ✓ | ✓ |
 
 - 无权限 → 403 `forbidden`。
@@ -121,6 +176,7 @@
 ## 4. 分页、过滤、排序
 
 - 列表一律**游标分页**：`limit`（默认 50，最大 100）+ `cursor`（不透明 base64url）；响应 `{"items": [...], "next_cursor": "..." | null}`。
+- 列表搜索用 `q`（`/members` 邮箱、`/invitations` 邮箱、`/projects` 名称、`/models` 模型名）：大小写不敏感的**子串**匹配（`ILIKE`，`%`/`_`/`\` 按字面匹配），与 `cursor` 组合使用（搜索条件变化时丢弃 `cursor`）。
 - 默认按创建/事件时间倒序；`call-records` 可按事件时间或耗时排序（**白名单字段**，非法字段 400 `validation_failed`）。
 - 时间参数 `from`/`to` 为 RFC 3339 UTC；`usage` 范围最长 **366 天**；`call-records` 默认最近 24 小时。
 - 用量聚合返回时间桶数组（不是分页列表），桶按 `bucket_start` 升序。
@@ -152,8 +208,9 @@
 
 ## 6. 幂等键
 
-- 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
+- 创建类 POST（创建 Project、创建 API Key、创建邀请、轮换 Key、创建导出、创建 Personal API Key、重置 Personal API Key、提交提额申请 `POST /personal/quota-requests`）接受可选 `Idempotency-Key` 请求头（≤128 字符）。
 - Redis 存 `(org_id, 端点, key)` → 请求体哈希 + 响应（含状态码），TTL **24 小时**；同 key 同 body 重放原响应；同 key 不同 body → 409 `idempotency_conflict`。
+- **个人端点**（`POST /personal/api-key`、`POST /personal/api-key/rotate`、`POST /personal/quota-requests`）的幂等作用域为 `(org_id, user_id)`（按成员隔离）：同一 Org 内不同成员使用相同 `Idempotency-Key` 互不影响，绝不会重放他人的响应（包括一次性明文密钥或 `request_id`）；同一成员仍按上述规则重放/冲突。
 - 不带 `Idempotency-Key` 则不去重（前端防重复提交自行处理）。
 - **v1 不做批量端点**。
 
@@ -178,10 +235,10 @@
 ## 9. 审计事件
 
 - `GET /audit-events`（Owner/Admin）支持 `from`/`to`/`actor`/`action`/`target` 过滤 + 游标分页；`GET /keys/:id/events` 返回该 Key 的审计子集。Developer/Viewer 调用返回 403 `forbidden`。
-- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、配额变更、Org 改名。
+- 覆盖 #8 列出的全部写操作与登录事件：登录成功/失败（不记密码）、登出、邀请创建/重发/接受/撤销、角色变更/成员移除/退出、账号停用、改密码、切换组织、Project 创建/归档/恢复/删除、Key 创建/重命名/禁用/启用/轮换/吊销、Personal API Key 创建/轮换（`personal_api_key.create` / `personal_api_key.rotate`，目标 `personal_api_key`）、个人额度设置（`personal_quota.update`，目标 `member`，before/after 仅 `monthly_pt_micro` 与 `source`）、提额申请（`quota_request.create` / `quota_request.cancel` / `quota_request.approve` / `quota_request.reject`，目标 `quota_request`，before/after 仅 `requested_pt_micro`、`monthly_pt_micro`、`source`、`status`、`reason`（截断至 200 字符摘要 + `…`）、`note`（截断同上））、配额变更、Org 改名。
 - 事件字段：`event_id`、`org_id`、`actor`（`usr_…` | `system` | `ops_admin:<opu_id>`）、`action`、`target`（类型+id）、`before`/`after`、`ip`、`user_agent`、`created_at`。
 - **查询返回字段**（Owner/Admin）：`event_id`、`actor`、`action`、`target`、`before`/`after`（脱敏后）、`ip`、`user_agent`（入库截断 ≤512 字节）、`created_at`；`ip`/`user_agent` 对 Owner/Admin 完整返回（本 Org 安全溯源）。客户端 IP 取 Higress `X-Forwarded-For` 最左有效项，缺失回退 `RemoteAddr`。
-- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
+- **`before`/`after` 按动作白名单脱敏**：只存安全字段（如 Key 的 `name`/`status`/`last4`/`expires_at`，Personal API Key 的 `last4`/`status`/`project_id`，成员的 `role`/`status`，项目的 `name`/`status`，配额四维度，个人额度的 `monthly_pt_micro`/`source`，提额申请的 `requested_pt_micro`/`monthly_pt_micro`/`source`/`status`/`reason`/`note`（理由与备注只存 ≤200 字符摘要），模型字段与价格分项，邀请的 `email` 掩码/`role`/`status`）；**永不写入**密码、会话令牌、邀请/重置令牌、API Key 明文、`Authorization`/`Cookie`/`X-CSRF-Token` 值、body、SSE 帧。邮箱一律掩码为 `a***@example.com`。详见 `docs/operations/audit-and-privacy.md` §1。
 - **append-only、不可修改**；保留期 **24 个月**，按 `created_at` 月度分区整分区 `DROP`；append-only 由 DB 权限（应用角色仅 `INSERT`/`SELECT`）+ `BEFORE UPDATE OR DELETE` 触发器双保证。
 - 审计写入与业务变更同事务；写入失败则业务回滚返回 500 `internal_error`（不静默丢审计）。
 

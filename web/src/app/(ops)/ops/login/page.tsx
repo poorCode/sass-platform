@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: "运维登录",
 };
 
+// Request-time page: the ops session cookie is read on every request, so
+// navigation blocks. A layout's `instant = false` does not cover child pages;
+// opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
 /**
  * `/ops/login` (docs/architecture/ops-console.md §5): minimal card without
  * the console shell. Already logged-in ops users are redirected to `/ops`.

@@ -4,29 +4,37 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 )
 
 // Member is one membership row joined with its user (GET /members,
-// PATCH /members/:id). LastLoginAt is only populated for Owner/Admin callers
-// (docs/operations/audit-and-privacy.md §2).
+// PATCH /members/:id). LastLoginAt, PersonalQuota and PendingQuotaRequest are
+// only populated for Owner/Admin callers
+// (docs/operations/audit-and-privacy.md §2; ADR-0023).
 type Member struct {
-	ID          string
-	UserID      string
-	Email       string
-	Role        string
-	Status      string
-	JoinedAt    time.Time
-	LastLoginAt *time.Time
+	ID                  string
+	UserID              string
+	Email               string
+	Role                string
+	Status              string
+	JoinedAt            time.Time
+	LastLoginAt         *time.Time
+	PersonalQuota       *personalquota.MemberQuota
+	PendingQuotaRequest *quotarequests.PendingSummary
 }
 
 // ListMembersInput is the input of ListMembers.
 type ListMembersInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -40,7 +48,8 @@ type MemberPage struct {
 // ListMembers returns the active memberships of the session's current org,
 // newest first (joined_at DESC, mem_id DESC), cursor-paginated
 // (docs/api/console-api.md §4). last_login_at is included only for
-// Owner/Admin callers (T-AUD-09).
+// Owner/Admin callers (T-AUD-09). A non-empty Q matches the member email as
+// a case-insensitive substring (ILIKE, wildcards escaped).
 func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMembersInput) (*MemberPage, error) {
 	_, role, err := s.requirePermission(ctx, sess, rbac.Read)
 	if err != nil {
@@ -62,6 +71,10 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 			return nil, pagination.CursorError()
 		}
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	scope, err := scopeFor(sess)
 	if err != nil {
 		return nil, err
@@ -77,9 +90,10 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 		JOIN users u ON u.user_id = m.user_id
 		WHERE m.org_id = $1 AND m.status = 'active' AND m.deleted_at IS NULL
 		  AND ($2::timestamptz IS NULL OR (m.joined_at, m.mem_id) < ($2, $3))
+		  AND ($4::text IS NULL OR u.email ILIKE $4)
 		ORDER BY m.joined_at DESC, m.mem_id DESC
-		LIMIT $4`,
-		nullableTime(cursorJoined), cursorID, limit+1)
+		LIMIT $5`,
+		nullableTime(cursorJoined), cursorID, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("org: list members: %w", err)
 	}
@@ -105,6 +119,35 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("org: list members rows: %w", err)
+	}
+	if seeLastLogin && len(items) > 0 {
+		// Owner/Admin also see each member's effective personal quota and
+		// this month's used pt (batch: one query per table for the page).
+		userIDs := make([]string, len(items))
+		for i := range items {
+			userIDs[i] = items[i].UserID
+		}
+		quotas, qerr := personalquota.BatchMemberQuotas(ctx, s.db, scope, userIDs, s.personalQuota.DefaultMicro(), s.clk.Now())
+		if qerr != nil {
+			return nil, qerr
+		}
+		for i := range items {
+			if qv, ok := quotas[items[i].UserID]; ok {
+				v := qv
+				items[i].PersonalQuota = &v
+			}
+		}
+		// Each member's currently pending Quota Request, if any (batch).
+		pending, perr := quotarequests.PendingByUser(ctx, s.db, scope, userIDs)
+		if perr != nil {
+			return nil, perr
+		}
+		for i := range items {
+			if pv, ok := pending[items[i].UserID]; ok {
+				v := pv
+				items[i].PendingQuotaRequest = &v
+			}
+		}
 	}
 	var next *string
 	if len(items) > limit {

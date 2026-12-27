@@ -8,6 +8,9 @@ import {
   buildPricePayload,
   buildQuotaPayload,
   isValidRfc3339,
+  modelFormFromModel,
+  parseMultiplierMicro,
+  ptMultiplierSummary,
   isOpsCsrfFailure,
   isOpsUnauthenticated,
   modelStatusLabel,
@@ -130,6 +133,7 @@ describe("model form validation", () => {
       modalities: ["text", "image"],
       context_window: "128000",
       max_output_tokens: "4096",
+      pt_multiplier: "1.000000",
     };
     expect(validateModelForm(values)).toEqual({});
     expect(buildModelPayload(values)).toEqual({
@@ -139,6 +143,7 @@ describe("model form validation", () => {
       modalities: ["text", "image"],
       context_window: 128000,
       max_output_tokens: 4096,
+      pt_multiplier_micro: 1_000_000,
     });
     expect(buildModelPatchPayload(values, 3)).toEqual({
       provider: "openai",
@@ -146,6 +151,7 @@ describe("model form validation", () => {
       modalities: ["text", "image"],
       context_window: 128000,
       max_output_tokens: 4096,
+      pt_multiplier_micro: 1_000_000,
       version: 3,
     });
     expect("model_name" in buildModelPatchPayload(values, 3)).toBe(false);
@@ -264,6 +270,108 @@ describe("ops error copy", () => {
       message: "网络异常，请检查网络连接后重试",
       code: null,
       requestId: null,
+    });
+  });
+});
+
+describe("pt multiplier input (ops)", () => {
+  it("formats micro-units as a 6-decimal multiplier and marks 0 as 不扣预算", () => {
+    expect(ptMultiplierSummary(1_000_000)).toBe("1.000000（原价）");
+    expect(ptMultiplierSummary(1_500_000)).toBe("1.500000（折后价）");
+    expect(ptMultiplierSummary(0)).toBe("不扣预算（0，费用由公司承担）");
+  });
+
+  it("parses a decimal multiplier (max 6 decimals, non-negative, bounded) to micro integer", () => {
+    expect(parseMultiplierMicro("1")).toBe(1_000_000);
+    expect(parseMultiplierMicro("1.5")).toBe(1_500_000);
+    expect(parseMultiplierMicro(" 0.375 ")).toBe(375_000);
+    expect(parseMultiplierMicro("0")).toBe(0);
+    expect(parseMultiplierMicro("1.234567")).toBe(1_234_567);
+    expect(parseMultiplierMicro("2.5")).toBe(2_500_000);
+    expect(parseMultiplierMicro("1000")).toBe(1_000_000_000);
+    expect(parseMultiplierMicro("1000.000001")).toBeNull();
+    expect(parseMultiplierMicro("1001")).toBeNull();
+    expect(parseMultiplierMicro("-1")).toBeNull();
+    expect(parseMultiplierMicro("1.1234567")).toBeNull();
+    expect(parseMultiplierMicro("1e3")).toBeNull();
+    expect(parseMultiplierMicro("abc")).toBeNull();
+    expect(parseMultiplierMicro("")).toBeNull();
+    expect(parseMultiplierMicro(".5")).toBeNull();
+  });
+
+  it("formats a model into the create/edit form with its current multiplier", () => {
+    const values = modelFormFromModel({
+      id: "mdl_1",
+      model_name: "gpt-x",
+      provider: "openai",
+      router_model_id: "openai/gpt-x",
+      modalities: ["text"],
+      context_window: 128000,
+      max_output_tokens: 4096,
+      status: "active",
+      deprecated_at: null,
+      pt_multiplier_micro: 1_500_000,
+      version: 3,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    });
+    expect(values.pt_multiplier).toBe("1.500000");
+    expect(values.model_name).toBe("gpt-x");
+    expect(values.provider).toBe("openai");
+  });
+
+  it("defaults the create form to 1.000000 and validates the multiplier field", () => {
+    expect(EMPTY_MODEL_FORM.pt_multiplier).toBe("1.000000");
+    const base = {
+      model_name: "m",
+      provider: "p",
+      router_model_id: "r",
+      modalities: ["text"],
+      context_window: "10",
+      max_output_tokens: "10",
+      pt_multiplier: "1.000000",
+    };
+    expect(validateModelForm(base)).toEqual({});
+    expect(validateModelForm({ ...base, pt_multiplier: "1.5" })).toEqual({});
+    expect(validateModelForm({ ...base, pt_multiplier: "0" })).toEqual({});
+    expect(Object.keys(validateModelForm({ ...base, pt_multiplier: "-1" }))).toEqual([
+      "pt_multiplier",
+    ]);
+    expect(Object.keys(validateModelForm({ ...base, pt_multiplier: "" }))).toEqual([
+      "pt_multiplier",
+    ]);
+    expect(Object.keys(validateModelForm({ ...base, pt_multiplier: "1.1234567" }))).toEqual([
+      "pt_multiplier",
+    ]);
+  });
+
+  it("includes pt_multiplier_micro in create and patch payloads", () => {
+    const values = {
+      model_name: " gpt-y ",
+      provider: "openai",
+      router_model_id: "openai/gpt-y",
+      modalities: ["text"],
+      context_window: "128000",
+      max_output_tokens: "4096",
+      pt_multiplier: "1.25",
+    };
+    expect(buildModelPayload(values)).toEqual({
+      model_name: "gpt-y",
+      provider: "openai",
+      router_model_id: "openai/gpt-y",
+      modalities: ["text"],
+      context_window: 128000,
+      max_output_tokens: 4096,
+      pt_multiplier_micro: 1_250_000,
+    });
+    expect(buildModelPatchPayload(values, 4)).toEqual({
+      provider: "openai",
+      router_model_id: "openai/gpt-y",
+      modalities: ["text"],
+      context_window: 128000,
+      max_output_tokens: 4096,
+      pt_multiplier_micro: 1_250_000,
+      version: 4,
     });
   });
 });

@@ -23,6 +23,11 @@ export const metadata: Metadata = {
   title: getRouteById("usage")?.title,
 };
 
+// Request-time page (session cookie + URL query): opted out of instant
+// navigation validation. A layout's `instant = false` does not cover child
+// pages (Next.js 16 cacheComponents semantics).
+export const instant = false;
+
 /**
  * `/usage` — 用量查询 (console-ia §5.3): filters (time range presets
  * 24h/7d/30d/90d/custom ≤366d, hour/day granularity, Key, Model; project from

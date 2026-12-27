@@ -36,12 +36,13 @@ func (l *CreateModelLogic) CreateModel(req *types.CreateModelReq) (resp *types.M
 		return nil, err
 	}
 	m, err := l.svcCtx.Ops.CreateModel(l.ctx, actor, ops.CreateModelInput{
-		ModelName:       req.ModelName,
-		Provider:        req.Provider,
-		RouterModelID:   req.RouterModelID,
-		Modalities:      req.Modalities,
-		ContextWindow:   req.ContextWindow,
-		MaxOutputTokens: req.MaxOutputTokens,
+		ModelName:         req.ModelName,
+		Provider:          req.Provider,
+		RouterModelID:     req.RouterModelID,
+		Modalities:        req.Modalities,
+		ContextWindow:     req.ContextWindow,
+		MaxOutputTokens:   req.MaxOutputTokens,
+		PTMultiplierMicro: req.PTMultiplierMicro,
 	})
 	if err != nil {
 		return nil, err

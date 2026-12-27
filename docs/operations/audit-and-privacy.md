@@ -31,13 +31,17 @@
 |---|---|
 | `api_key.created` / `api_key.rotated` | `name`、`status`、`last4`、`expires_at`（**绝不含明文 `sk-…`**） |
 | `api_key.renamed` / `disabled` / `enabled` / `revoked` | `name`、`status`、`last4`、`expires_at` |
+| `personal_api_key.create` / `personal_api_key.rotate` | `last4`、`status`、`project_id`（**绝不含明文 `sk-…` 或哈希**） |
 | `member.role_changed` / `removed` / `left` | `role`、`status` |
 | `invitation.created` / `resent` / `accepted` / `revoked` | `email`（掩码）、`role`、`status`、`expires_at`（**绝不含令牌明文/哈希**） |
 | `project.created` / `renamed` / `archived` / `unarchived` / `deleted` | `name`、`status` |
 | `quota.updated` | `rpm`、`tpm`、`concurrency`、`monthly_token_quota` |
+| `personal_quota.update` | `monthly_pt_micro`、`source`（`set` / `default`；不含其他成员信息） |
+| `quota_request.create` / `quota_request.cancel` | `requested_pt_micro`、`status`、`reason`（理由截断为 ≤200 字符摘要 + `…`） |
+| `quota_request.approve` / `quota_request.reject` | `requested_pt_micro`、`monthly_pt_micro`、`source`、`status`、`reason`、`note`（理由与备注截断为 ≤200 字符摘要 + `…`；不含申请人邮箱/ID 等其它字段） |
 | `org.created` / `renamed` / `suspended` / `resumed` | `name`、`status` |
 | `user.disabled` / `enabled` / `password_reset` | `status`（`password_reset` 不含任何密码/令牌） |
-| `model.created` / `updated` / `status_changed` / `price_added` | `model_name`、`provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`status`、`deprecated_at`、`effective_from`、`effective_to`、各价格分项（**绝不含价格之外的凭据**） |
+| `model.created` / `updated` / `status_changed` / `price_added` | `model_name`、`provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`status`、`deprecated_at`、`pt_multiplier_micro`、`effective_from`、`effective_to`、各价格分项（**绝不含价格之外的凭据**） |
 | `price` 新增 / `quota` 修改（ops） | 同上字段 |
 | `login.succeeded` / `login.failed` / `logout` / `password.changed` / `session.org_switched` | 无（仅动作与目标） |
 | `ops_admin.created` / `disabled` / `enabled` / `password_reset`（`opsctl`） | `email`（掩码）、`status` |
@@ -54,7 +58,7 @@
 
 ## 2. `last_login_at` 可见性（#9 悬挂点定稿）
 
-- `GET /console/api/members`：**Owner/Admin** 返回 `last_login_at`；**Developer/Viewer** 响应中该字段省略（不返回 `null`，字段不存在）。
+- `GET /console/api/members`：**Owner/Admin** 返回 `last_login_at`、`personal_quota`（`monthly_pt_micro`、`used_pt_micro`、`source`）与 `pending_quota_request`（`request_id`、`requested_pt_micro`、`created_at`，仅当该成员有待审批提额申请时出现）；**Developer/Viewer** 响应中这些字段省略（不返回 `null`，字段不存在）。
 - `GET /ops/api/users`（ops 跨 Org 查询）不受此限，返回 `last_login_at`。
 - 前端成员表对无该字段的角色不渲染「最后登录」列。
 
@@ -109,7 +113,7 @@
 | `users.email` 等用户元数据 | 用户软删 30 天后硬删（ADR-0002） | 清理任务 |
 | `audit_events` / `ops_audit_events` | 24 个月 | 月度分区 `DROP`（§3.1） |
 | `call_records` | 90 天 | 月度分区 `DROP`（#5 §7） |
-| `usage_events` / `usage_aggregates` | 24 个月 | 月度分区 `DROP`（#5 §7） |
+| `usage_events` / `usage_aggregates` / `usage_costs` | 24 个月 | 月度分区 `DROP`（#5 §7） |
 | 应用日志 / OTel trace | 30 天 / 14 天 | 采集与 Tempo 保留策略（#18 §4） |
 
 - 清理任务与 #5 §7 的清理作业同一实现（`usage` 部署单元定时任务）；记录清理结果到运维日志。

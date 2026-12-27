@@ -49,10 +49,12 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	}
 	est := estimator.New()
 	defQuota := quotaFromConfig(c)
+	personalQuota := config.EffectivePersonalQuotaMicro(c.PersonalQuota)
 	snapCfg := catalog.Config{
 		RefreshInterval:     c.Catalog.RefreshInterval,
 		VersionPollInterval: c.Catalog.VersionPollInterval,
 		DefaultQuota:        defQuota,
+		Clock:               clk,
 	}
 	snap := catalog.NewSnapshotterWithConfig(db, rds, snapCfg)
 	s := &service{
@@ -104,7 +106,17 @@ func newService(c config.Config, db *sql.DB, rds *redis.Redis, clk clock.Clock) 
 	// The rate limiter reads per-project quotas and the default quota from
 	// the in-process snapshot (ADR-0012): no PG round trip on the hot path,
 	// and a missing snapshot fails with 503 service_unavailable.
-	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{DefaultQuota: defQuota},
+	// Personal Quota (ADR-0023): the effective monthly quota per member is
+	// read from PG with a short Redis cache (quota:personal:cfg:<org>:<user>),
+	// invalidated by console-api after quota writes. A db-less gateway
+	// (tests) has no personal keys; the source returns an error only when a
+	// personal request is actually evaluated without a database.
+	personalSource := ratelimit.NewPGPersonalQuotaSource(db, rds, personalQuota, c.PersonalQuota.CacheTTL)
+	s.limiter = ratelimit.New(rds, snap, ratelimit.Config{
+		DefaultQuota:              defQuota,
+		DefaultPersonalQuotaMicro: personalQuota,
+	},
+		ratelimit.WithPersonalQuotaSource(personalSource),
 		ratelimit.WithObserver(ratelimit.ObserverFunc(func(e ratelimit.Event) {
 			// Fail-open is an availability-first degradation (ADR-0007): count
 			// it so GatewayRateLimitFailOpen alerts when Redis is down.

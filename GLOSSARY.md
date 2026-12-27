@@ -46,6 +46,10 @@ _Avoid_: Token, Secret, 密钥
 对 **API Key** 的原子操作：创建新 Key（返回明文）并立即吊销旧 Key，无宽限期。
 _Avoid_: 刷新, 重生成
 
+**Personal API Key**（个人 API Key）:
+归属 **Membership**（**Organization** 内的 **User**）的调用凭据，每个成员至多一把，格式与哈希存储同 **API Key**；仅能由本人查看与重置（**Key Rotation**），任何 active 成员（含 **Viewer**）均可拥有。不归属 **Project**，其调用落在绑定的 **Project** 上，并同时受该 **Project** 的 **Quota** 与本人的 **Personal Quota** 约束；**Membership** 被移除或 **User** 被停用后鉴权失败（不自动 `revoked`）。
+_Avoid_: 个人密钥, 用户 Token
+
 ### 模型目录与定价
 
 **Model**（模型）:
@@ -56,11 +60,31 @@ _Avoid_: 模型配置, 模型信息
 **Model** 下带生效区间 `[effective_from, effective_to)` 的不可变版本价格，按输入/输出/缓存 token 分项、每 1M token 以整数微单位计价；**UsageEvent** 按其事件时间匹配价格版本。
 _Avoid_: 费率, 定价表
 
+**pt**（积分）:
+预算与花费的计量单位：1 pt = 1 USD 的整数微单位精度。一次调用的 pt 花费 = 按 **ModelPrice** 算出的 USD 列表成本 × 该 **Model** 的 **pt 倍率**，在事件发生时定格（倍率调整不追溯历史）；当月累计后用于 **Personal Quota** 判定。
+_Avoid_: 点数, 积分余额, 代币
+
+**pt 倍率**（Multiplier）:
+**Model** 的非负目录属性（默认 1），表示该模型相对列表价的折扣系数；`0` 即 **不扣预算模型**（费用由公司承担，不计入 **Personal Quota** 消耗）。
+_Avoid_: 折扣率, 系数
+
+**不扣预算模型**:
+**pt 倍率** 为 0 的 **Model**，其调用不扣个人预算；按 **Model** 显式配置，不按名称/provider 前缀隐式匹配。
+_Avoid_: 免费模型, 公费模型
+
 ### 配额与计量
 
 **Quota**（配额）:
 挂在 **Project** 上的硬限制集合：RPM、TPM、并发数、月度 token 额度；未设置时取平台默认值。Redis 中的计数只是执行态派生数据，不是事实源。
 _Avoid_: 限额, Limit
+
+**Personal Quota**（个人额度）:
+挂在 **Membership** 上的个人月度 **pt** 额度，由 **Owner/Admin** 设置、可被覆盖，未设置时继承平台默认个人额度；周期为 **Quota Period**，硬限制，耗尽即拒绝后续调用（**不扣预算模型**不受限）。`0` 表示禁止调用。
+_Avoid_: 用户配额, 个人限额, 预算
+
+**Quota Request**（提额申请）:
+**User** 在 **Personal Quota** 耗尽或需要更多额度时提交的申请（期望额度 + 理由）；由同 **Organization** 的 **Owner/Admin** 审批（不能审批自己的申请），批准后把该成员的 **Personal Quota** 设为申请额度，拒绝则保留原额度；待审批期间可取消，每位成员同时至多一条 `pending`。
+_Avoid_: 申请工单, 提额单
 
 **RPM / TPM**:
 每分钟请求数 / 每分钟 token 数的滑动窗口限制；并发数为同时进行中的请求数上限。
@@ -71,7 +95,7 @@ _Avoid_: QPS, 速率
 _Avoid_: 账单月, 计费周期
 
 **UsageEvent**（用量事件）:
-一次请求的计量事实：以 **Request ID** 幂等，含 **Organization** / **Project** / **API Key** / **Model**、输入/输出/缓存 token 数、`status`（`success` / `interrupted`）、**Estimated** 标记与上游原始 usage；平台侧拒绝与首 token 前失败不产生，append-only，保留 24 个月。
+一次请求的计量事实：以 **Request ID** 幂等，含 **Organization** / **Project** / **API Key**（或 **Personal API Key**）/ **Model**、输入/输出/缓存 token 数、`status`（`success` / `interrupted`）、**Estimated** 标记与上游原始 usage；平台侧拒绝与首 token 前失败不产生，append-only，保留 24 个月。
 _Avoid_: 用量明细, 用量日志
 
 **UsageAggregate**（用量汇总）:
@@ -103,12 +127,15 @@ _Avoid_: 模型网关, 推理网关
 ## Relationships
 
 - **Organization** 1—N **Project** 1—N **API Key**；**User** 0..N **Organization**（经 **Membership**，每组织一个 **Role**）
+- **Membership** 1—0..1 **Personal API Key**、1—1 **Personal Quota**（未设置时继承默认值）、1—N **Quota Request**
 - **Project** 1—1 **Quota**；**Project** *—N **UsageEvent** / **CallRecord** / **UsageAggregate**
-- **Model** 1—N **ModelPrice**（按生效区间）；**UsageEvent** 引用 **Model** 并按事件时间匹配价格版本
+- **Model** 1—N **ModelPrice**（按生效区间）、1—1 **pt 倍率**；**UsageEvent** 引用 **Model** 并按事件时间匹配价格版本
 
 ## Lifecycle
 
 - **Organization**: `active` → `suspended`（禁止控制台登录与全部 API 调用，可恢复）→ `active`；`deleted`（终态）
 - **Project**: `active` → `archived`（只读；其下 API Key 一律鉴权失败，可恢复）→ `active`；`deleted`（终态）
 - **API Key**: `active` ↔ `disabled`；`revoked`（终态）；`expires_at` 到期后鉴权失败但不改状态字段
+- **Personal API Key**: `active` → `revoked`（终态）（无 `disabled`、无过期）；每个 **Membership** 至多一把未吊销的
+- **Quota Request**: `pending` → `approved`（更新 **Personal Quota**）或 `rejected`；`pending` → `cancelled`
 - 删除均为软删（`deleted_at`），30 天后由清理任务硬删；**UsageEvent** / **UsageAggregate** / **CallRecord** 不随租户删除，只受保留期约束（90 天 / 24 个月）

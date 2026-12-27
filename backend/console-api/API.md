@@ -11,11 +11,14 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - All endpoints act on the session's current Organization; `org_id` never
   appears in URLs or parameters (ADR-0014).
 - Cursor pagination: `limit` default 50 max 100, opaque base64url `cursor`,
-  response `{"items":[...],"next_cursor":"..."|null}`.
+  response `{"items":[...],"next_cursor":"..."|null}`. List endpoints
+  (`/members`, `/invitations`, `/projects`, `/models`) accept `q`: a
+  case-insensitive literal substring match (`ILIKE`, wildcards escaped) on
+  email / email / name / model_name.
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (46 API endpoints + 2 health probes)
+## Endpoints (59 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -34,15 +37,16 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | auth | GET | `/console/api/auth/reset-password/:token` | `auth.ValidateResetTokenHandler` | unauthenticated reset token validation `{valid}` (no token-state distinction) |
 | org | GET | `/console/api/org` | `org.GetOrgHandler` | current org |
 | org | PATCH | `/console/api/org` | `org.PatchOrgHandler` | rename current org |
-| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor) |
+| org | GET | `/console/api/members` | `org.ListMembersHandler` | members (cursor, `q` email search; Owner/Admin also `personal_quota` + `pending_quota_request`) |
 | org | PATCH | `/console/api/members/:id` | `org.PatchMemberHandler` | role change |
+| org | PATCH | `/console/api/members/:id/personal-quota` | `org.PatchMemberPersonalQuotaHandler` | set member personal quota (Owner/Admin; audited; instant) |
 | org | DELETE | `/console/api/members/:id` | `org.RemoveMemberHandler` | remove member (last owner rejected) |
 | org | POST | `/console/api/members/leave` | `org.LeaveOrgHandler` | leave current org |
-| org | GET | `/console/api/invitations` | `org.ListInvitationsHandler` | invitations (cursor) |
+| org | GET | `/console/api/invitations` | `org.ListInvitationsHandler` | invitations (cursor, `q` email search) |
 | org | POST | `/console/api/invitations` | `org.CreateInvitationHandler` | create invite → link + one-time token |
 | org | POST | `/console/api/invitations/:id/resend` | `org.ResendInvitationHandler` | rotate token (max 3 resends) |
 | org | DELETE | `/console/api/invitations/:id` | `org.RevokeInvitationHandler` | revoke invite |
-| projects | GET | `/console/api/projects` | `projects.ListProjectsHandler` | project list (cursor) |
+| projects | GET | `/console/api/projects` | `projects.ListProjectsHandler` | project list (cursor, `q` name search) |
 | projects | POST | `/console/api/projects` | `projects.CreateProjectHandler` | create project |
 | projects | GET | `/console/api/projects/:id` | `projects.GetProjectHandler` | project detail |
 | projects | PATCH | `/console/api/projects/:id` | `projects.PatchProjectHandler` | rename project |
@@ -65,8 +69,20 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | usage | GET | `/console/api/usage/exports/:id/download` | `usage.DownloadUsageExportHandler` | stream completed CSV export |
 | callrecords | GET | `/console/api/call-records` | `callrecords.ListCallRecordsHandler` | call records (filters, cursor, default 24h) |
 | callrecords | GET | `/console/api/call-records/:request_id` | `callrecords.GetCallRecordHandler` | call record detail (+ UsageEvent link) |
-| models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price (no `router_model_id`) |
+| models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price + pt multiplier/discounted pt prices (`sort`, `budget`, `q`; no `router_model_id`) |
+| models | GET | `/console/api/models/summary` | `models.GetModelSummaryHandler` | callable / non-budget counts + max/min current input price |
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
+| personal | GET | `/console/api/personal/api-key` | `personal.GetPersonalAPIKeyHandler` | own Personal API Key metadata (masked; never plaintext) + `has_active_project` |
+| personal | POST | `/console/api/personal/api-key` | `personal.CreatePersonalAPIKeyHandler` | create own key bound to earliest active Project (201; plaintext once; 409 if exists/no active project) |
+| personal | POST | `/console/api/personal/api-key/rotate` | `personal.RotatePersonalAPIKeyHandler` | rotate: new key + revoke old (200; plaintext once; 409) |
+| personal | GET | `/console/api/personal/quota` | `personal.GetPersonalQuotaHandler` | own effective personal quota, used/remaining, source, period, month KPI |
+| personal | GET | `/console/api/personal/usage` | `personal.GetPersonalUsageHandler` | own usage + pt spend (hour/day buckets, totals, by_model; `model`, ≤30 days) |
+| personal | POST | `/console/api/personal/quota-requests` | `personal.CreatePersonalQuotaRequestHandler` | submit own Quota Request (201; 409 if pending; Idempotency-Key) |
+| personal | GET | `/console/api/personal/quota-requests` | `personal.ListPersonalQuotaRequestsHandler` | own Quota Requests (all statuses, cursor) |
+| personal | POST | `/console/api/personal/quota-requests/:id/cancel` | `personal.CancelPersonalQuotaRequestHandler` | cancel own pending request |
+| quotarequests | GET | `/console/api/quota-requests` | `quotarequests.ListQuotaRequestsHandler` | org Quota Requests (Owner/Admin; `status` filter default pending; cursor) |
+| quotarequests | POST | `/console/api/quota-requests/:id/approve` | `quotarequests.ApproveQuotaRequestHandler` | approve (sets member quota; audited; instant; not own request) |
+| quotarequests | POST | `/console/api/quota-requests/:id/reject` | `quotarequests.RejectQuotaRequestHandler` | reject with optional note (quota unchanged; not own request) |
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
 > is implemented in IMP-05..IMP-08 (IMP-05 auth/session, IMP-06 org/members/
@@ -125,7 +141,8 @@ Redis:
 Auth:
   SiteOrigin: "${SITE_ORIGIN}"
   SessionSecret: "${SESSION_SECRET}"
-Usage:
+PersonalQuota:
+  DefaultMonthlyPTMicro: 200000000   # optional; 200 pt default
 DevServer:
   Port: 6060
   EnableMetrics: true
@@ -213,17 +230,90 @@ events and client-errors (`internal/quota`, `internal/usage`,
   `usage_note`, `upstream_error`) plus `usage_event_found` and the
   `usage_event` locator (`request_id`, `found`, `status` from `usage_events`);
   cross-org/unknown → 404.
-- `GET /models`: `active` + `deprecated` models (ordered by `model_name`,
-  cursor-paginated) with the price version effective now
-  (`effective_from <= now < effective_to`) and `billing_unit=per_1m_tokens`;
+- `GET /models`: `active` + `deprecated` models with the price version effective now
+  (`effective_from <= now < effective_to`), `billing_unit=per_1m_tokens`,
+  `pt_multiplier_micro`, and discounted pt unit prices (`pt_input_price`,
+  `pt_output_price`, `pt_cache_read_price` — current
+  price × multiplier half-up; null when the source price or current version is
+  null). `q` is a case-insensitive substring on `model_name`; `sort=name|price`
+  (default `name`; `price` = current input price ascending, ties by
+  `model_name`, no-price models last; cursor tagged with the sort key);
+  `budget=all|non_budget|budget` (`non_budget` = multiplier 0). Invalid
+  `sort`/`budget`/mismatched cursor → 400 `validation_failed`.
   `router_model_id` is never exposed; `disabled`/`retired` are hidden.
+- `GET /models/summary`: `available_count`, `non_budget_count`,
+  `max_input_price` / `min_input_price` (`{model_name, input_price}` or null;
+  counts cover all callable models, extremes only those with a current price).
+  RBAC: any active member (`Read`).
 - `GET /audit-events`: Owner/Admin only (Developer/Viewer 403 `forbidden`);
   filters `from`/`to`/`actor`/`action`/`target` (`type:id` or bare id), cursor
   pagination (`created_at DESC, event_id DESC`); returns `before`/`after` as
   stored (already whitelisted + email-masked at write time) and full `ip` /
   `user_agent`.
 - `GET /members`: `last_login_at` is returned to Owner/Admin and omitted for
-  Developer/Viewer (T-AUD-09).
+  Developer/Viewer (T-AUD-09). Owner/Admin also receive each member's
+  `personal_quota: {monthly_pt_micro, used_pt_micro, source}` (effective quota
+  for the current UTC month, used pt from the `usage_costs` ledger, source
+  `set` | `default`) and `pending_quota_request: {request_id,
+  requested_pt_micro, created_at}` when the member has a pending Quota
+  Request; Developer/Viewer omit both entirely (not null).
+- Quota Requests (PQ-07; GLOSSARY.md Quota Request, ADR-0023):
+  `POST /personal/quota-requests` `{requested_pt_micro (> 0 integer), reason
+  (trimmed 1..500)}` → 201, 409 `conflict` when the caller already has a
+  pending request (partial unique index), 400 `validation_failed` param
+  `requested_pt_micro` | `reason`, optional `Idempotency-Key`, audit
+  `quota_request.create`; `GET /personal/quota-requests` own rows all statuses
+  created_at DESC cursor; `POST /personal/quota-requests/:id/cancel` own
+  pending only (409 `conflict` otherwise, 404 for others/cross-org), audit
+  `quota_request.cancel`. Owner/Admin: `GET /quota-requests` (`status` =
+  pending (default) | approved | rejected | cancelled | all, invalid 400
+  `validation_failed` param `status`; items include applicant `user_id` +
+  `email`), `POST /quota-requests/:id/approve` (pending only else 409; own
+  request 403; sets `personal_quotas.monthly_pt_micro = requested_pt_micro` +
+  `updated_by` in the same transaction, audit `quota_request.approve` with
+  before/after `monthly_pt_micro`/`source`/`requested_pt_micro`/`status`/
+  `reason`, deletes `quota:personal:cfg:<org_id>:<user_id>` after commit),
+  `POST /quota-requests/:id/reject` `{note? (≤500)}` (pending only else 409;
+  own request 403; quota unchanged, audit `quota_request.reject`)." 
+- `PATCH /members/:id/personal-quota` (Owner/Admin; `:id` = `mem_id`): body
+  `{monthly_pt_micro}` integer ≥ 0 in micro-pt (`0` = 禁止调用). Missing /
+  non-numeric / non-integer / null / negative values → 400 `validation_failed`
+  param `monthly_pt_micro`; cross-org, removed or unknown members → 404
+  `not_found`; Developer/Viewer → 403 `forbidden`. Upserts `personal_quotas`
+  (`updated_by` = caller) and writes audit `personal_quota.update`
+  (`before`/`after` whitelisted to `monthly_pt_micro` + `source`) in one
+  transaction; after commit deletes the personal quota config cache key
+  `quota:personal:cfg:<org_id>:<user_id>` (`ratelimit.InvalidatePersonalQuota`)
+  so the change takes effect immediately; lowering the quota does not
+  interrupt in-flight requests. Returns the updated member summary.
+- `GET /personal/quota` (any active role, own quota only): effective quota
+  view for the current UTC calendar month (Quota Period) —
+  `monthly_pt_micro` (row value, else platform default 200 pt =
+  `200_000_000`), `used_pt_micro` (current month `usage_costs` sum),
+  `remaining_pt_micro` (= quota − used, negative when overspent), `source`
+  (`set` | `default`), `default_monthly_pt_micro`, `period_start`,
+  `period_end`, `reset_at` (= `period_end`), `exhausted` (`used >= quota`;
+  explicit 0 quota is exhausted) and `month` KPI
+  `{requests, total_tokens, pt_micro, covered_models}` (from
+  `usage_aggregates` day buckets with the `user_id` dimension and
+  `usage_costs`). Personal quota config: `PersonalQuota.DefaultMonthlyPTMicro`
+  (default `200000000` micro-pt; code fallback 200 pt when omitted).
+- `GET /personal/usage` (any active role, own usage only): input
+  `from`/`to` (RFC 3339 UTC, default `to` = now, `from` = `to − 24h`; `from < to`
+  and span ≤ 30 days, else 400 `validation_failed` with `param=from`/`to` and
+  message `time range must be at most 30 days`), `granularity=hour|day`
+  (default `day`), optional `model` (internal `model_id` or public
+  `model_name`; response `model` echoes the resolved internal id). Response
+  `{granularity, from, to, model, totals, buckets, by_model}`: `totals` =
+  `{requests, total_tokens, pt_micro, covered_models}`; `buckets` ascending by
+  `bucket_start` with `{bucket_start, requests, total_tokens, pt_micro,
+  models: [{model_id, model_name, requests, total_tokens, pt_micro}]}`;
+  `by_model` = `[{model_id, model_name, requests, input_tokens,
+  cache_read_tokens, total_tokens, cache_hit_rate, pt_micro, share}]`
+  (`cache_hit_rate` = cache_read / (input + cache_read), `null` when the
+  denominator is 0; `share` = model pt / range pt, 0 when range pt is 0).
+  Requests/tokens come from `usage_aggregates` filtered by `user_id`; pt from
+  the `usage_costs` ledger. Other members' and other orgs' rows never appear.
 - `POST /client-errors`: unauthenticated, no CSRF, JSON only; whitelists
   `{route, message ≤1KB, stack ≤8KB, request_id?, user_agent ≤512}`, ignores
   extra keys, `route` must be a relative path starting with `/` (absolute

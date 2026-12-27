@@ -12,6 +12,11 @@ export const metadata: Metadata = {
   title: getRouteById("docs")?.title,
 };
 
+// Request-time page: the model catalog is fetched on every request, so
+// navigation blocks. A layout's `instant = false` does not cover child pages;
+// opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
 /** Public API base URL placeholder (docs/api/v1-contract.md §1). */
 const API_BASE_URL = "https://api.<domain>/v1";
 

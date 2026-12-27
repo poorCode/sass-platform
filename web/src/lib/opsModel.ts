@@ -5,7 +5,7 @@
  * ops error-copy mapping. No React/Next imports.
  */
 import { ApiError, isApiError, type ErrorEnvelope } from "./errors";
-import { formatMoney } from "./format";
+import { formatMoney, formatMultiplier } from "./format";
 
 export type { ErrorEnvelope };
 export { ApiError, isApiError };
@@ -59,6 +59,8 @@ export type OpsModelItem = {
   max_output_tokens: number;
   status: ModelStatus;
   deprecated_at: string | null;
+  /** pt 倍率 in integer micro-units (1_000_000 = 1.000000; 0 = 不扣预算). */
+  pt_multiplier_micro: number;
   version: number;
   created_at: string;
   updated_at: string;
@@ -313,6 +315,34 @@ export function parseNonNegativeInt(raw: string): number | null {
   return Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
+/** Maximum pt multiplier accepted by the ops form: 1000 (1_000_000_000 micro). */
+export const MAX_MULTIPLIER_MICRO = 1_000_000_000;
+
+/** Formats an integer micro-unit multiplier as a 6-decimal number (0 → 0.000000). */
+/** Ops-facing one-line explanation of a pt multiplier value. */
+export function ptMultiplierSummary(multiplierMicro: number): string {
+  if (multiplierMicro === 0) return "不扣预算（0，费用由公司承担）";
+  if (multiplierMicro === 1_000_000) return `${formatMultiplier(multiplierMicro)}（原价）`;
+  return `${formatMultiplier(multiplierMicro)}（折后价）`;
+}
+
+/**
+ * Parses a decimal pt multiplier (non-negative, up to 6 decimal places,
+ * up to 1000) into integer micro-units (1.000000 → 1_000_000). Returns null
+ * for invalid input.
+ */
+export function parseMultiplierMicro(raw: string): number | null {
+  const t = raw.trim();
+  const m = /^(\d+)(?:\.(\d{1,6}))?$/.exec(t);
+  if (!m) return null;
+  const whole = Number(m[1]);
+  const frac = Number((m[2] ?? "").padEnd(6, "0"));
+  if (!Number.isSafeInteger(whole)) return null;
+  const micro = whole * 1_000_000 + frac;
+  if (!Number.isSafeInteger(micro) || micro < 0 || micro > MAX_MULTIPLIER_MICRO) return null;
+  return micro;
+}
+
 export type ModelFormValues = {
   model_name: string;
   provider: string;
@@ -320,6 +350,7 @@ export type ModelFormValues = {
   modalities: string[];
   context_window: string;
   max_output_tokens: string;
+  pt_multiplier: string;
 };
 
 export type ModelFormPayload = {
@@ -329,6 +360,7 @@ export type ModelFormPayload = {
   modalities: string[];
   context_window: number;
   max_output_tokens: number;
+  pt_multiplier_micro: number;
 };
 
 export const EMPTY_MODEL_FORM: ModelFormValues = {
@@ -338,7 +370,21 @@ export const EMPTY_MODEL_FORM: ModelFormValues = {
   modalities: ["text"],
   context_window: "",
   max_output_tokens: "",
+  pt_multiplier: "1.000000",
 };
+
+/** Seeds the edit form from an existing model (multiplier as a 6-decimal string). */
+export function modelFormFromModel(model: OpsModelItem): ModelFormValues {
+  return {
+    model_name: model.model_name,
+    provider: model.provider,
+    router_model_id: model.router_model_id,
+    modalities: model.modalities ?? [],
+    context_window: String(model.context_window),
+    max_output_tokens: String(model.max_output_tokens),
+    pt_multiplier: formatMultiplier(model.pt_multiplier_micro),
+  };
+}
 
 /** Validates the create/edit model form; returns param → Chinese message. */
 export function validateModelForm(values: ModelFormValues): Record<string, string> {
@@ -353,6 +399,9 @@ export function validateModelForm(values: ModelFormValues): Record<string, strin
   if (parsePositiveInt(values.max_output_tokens) === null) {
     errors.max_output_tokens = "输出上限必须为正整数";
   }
+  if (parseMultiplierMicro(values.pt_multiplier) === null) {
+    errors.pt_multiplier = "pt 倍率需为 0 到 1000 之间、最多 6 位小数的非负数";
+  }
   return errors;
 }
 
@@ -365,6 +414,7 @@ export function buildModelPayload(values: ModelFormValues): ModelFormPayload {
     modalities: values.modalities,
     context_window: Number(values.context_window.trim()),
     max_output_tokens: Number(values.max_output_tokens.trim()),
+    pt_multiplier_micro: parseMultiplierMicro(values.pt_multiplier) ?? 1_000_000,
   };
 }
 
@@ -380,6 +430,7 @@ export function buildModelPatchPayload(
     modalities: payload.modalities,
     context_window: payload.context_window,
     max_output_tokens: payload.max_output_tokens,
+    pt_multiplier_micro: payload.pt_multiplier_micro,
     version,
   };
 }

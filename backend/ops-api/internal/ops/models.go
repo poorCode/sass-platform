@@ -13,6 +13,8 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/catalog"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 )
 
 // Model is the ops view of a catalog model (docs/data/model-catalog.md §1).
@@ -26,9 +28,12 @@ type Model struct {
 	MaxOutputTokens int
 	Status          string
 	DeprecatedAt    *time.Time
-	Version         int64
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// PTMultiplierMicro is the pt 倍率 in integer micro-units (1_000_000 =
+	// 1.000000 list price; 0 = 不扣预算模型, docs/data/model-catalog.md §1).
+	PTMultiplierMicro int64
+	Version           int64
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 	// CurrentPrice is the price version covering now (list/details); nil when
 	// no price version is active at the current time.
 	CurrentPrice *Price
@@ -76,6 +81,9 @@ type CreateModelInput struct {
 	Modalities      []string
 	ContextWindow   int
 	MaxOutputTokens int
+	// PTMultiplierMicro defaults to ptcalc.DefaultMultiplierMicro (1_000_000)
+	// when nil.
+	PTMultiplierMicro *int64
 }
 
 // PatchModelInput is PATCH /ops/api/models/:id. Nil/empty fields are unchanged;
@@ -89,6 +97,8 @@ type PatchModelInput struct {
 	MaxOutputTokens *int
 	Version         int64
 	ModelName       *string
+	// PTMultiplierMicro is the optional new pt 倍率 (non-negative micro-units).
+	PTMultiplierMicro *int64
 }
 
 // SetStatusInput is POST /ops/api/models/:id/status.
@@ -117,13 +127,13 @@ type AddPriceInput struct {
 }
 
 const modelColumns = `id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens,
-	status, deprecated_at, version, created_at, updated_at`
+	status, deprecated_at, pt_multiplier_micro, version, created_at, updated_at`
 
 func scanModel(scan func(...any) error) (*Model, error) {
 	var m Model
 	var modalities string
 	if err := scan(&m.ID, &m.ModelName, &m.Provider, &m.RouterModelID, &modalities,
-		&m.ContextWindow, &m.MaxOutputTokens, &m.Status, &m.DeprecatedAt, &m.Version,
+		&m.ContextWindow, &m.MaxOutputTokens, &m.Status, &m.DeprecatedAt, &m.PTMultiplierMicro, &m.Version,
 		&m.CreatedAt, &m.UpdatedAt); err != nil {
 		return nil, err
 	}
@@ -180,14 +190,15 @@ func validateModalities(mods []string) error {
 
 func modelAuditFields(m *Model) map[string]any {
 	return map[string]any{
-		"model_name":        m.ModelName,
-		"provider":          m.Provider,
-		"router_model_id":   m.RouterModelID,
-		"modalities":        m.Modalities,
-		"context_window":    m.ContextWindow,
-		"max_output_tokens": m.MaxOutputTokens,
-		"status":            m.Status,
-		"deprecated_at":     formatTimePtr(m.DeprecatedAt),
+		"model_name":          m.ModelName,
+		"provider":            m.Provider,
+		"router_model_id":     m.RouterModelID,
+		"modalities":          m.Modalities,
+		"context_window":      m.ContextWindow,
+		"max_output_tokens":   m.MaxOutputTokens,
+		"status":              m.Status,
+		"deprecated_at":       formatTimePtr(m.DeprecatedAt),
+		"pt_multiplier_micro": m.PTMultiplierMicro,
 	}
 }
 
@@ -238,7 +249,7 @@ func (s *Service) ListModels(ctx context.Context, in ListModelsInput) (*ModelPag
 	}
 	if q := strings.TrimSpace(in.Q); q != "" {
 		where = append(where, fmt.Sprintf("model_name ILIKE $%d", n))
-		args = append(args, "%"+escapeLike(q)+"%")
+		args = append(args, sqllike.Contains(q))
 		n++
 	}
 	cursorTS, cursorID, hasCursor, err := decodeIDCursor(in.Cursor)
@@ -402,21 +413,29 @@ func (s *Service) CreateModel(ctx context.Context, actor Actor, in CreateModelIn
 	if in.MaxOutputTokens <= 0 {
 		return nil, apperror.ValidationFailed("max_output_tokens", "max_output_tokens must be greater than 0")
 	}
+	multiplier := ptcalc.DefaultMultiplierMicro
+	if in.PTMultiplierMicro != nil {
+		if *in.PTMultiplierMicro < 0 {
+			return nil, apperror.ValidationFailed("pt_multiplier_micro", "pt_multiplier_micro must be greater than or equal to 0")
+		}
+		multiplier = *in.PTMultiplierMicro
+	}
 
 	now := s.clk.Now()
 	id := ids.Real("mdl_")
 	m := &Model{
-		ID:              id,
-		ModelName:       name,
-		Provider:        strings.TrimSpace(in.Provider),
-		RouterModelID:   strings.TrimSpace(in.RouterModelID),
-		Modalities:      in.Modalities,
-		ContextWindow:   in.ContextWindow,
-		MaxOutputTokens: in.MaxOutputTokens,
-		Status:          "active",
-		Version:         1,
-		CreatedAt:       now,
-		UpdatedAt:       now,
+		ID:                id,
+		ModelName:         name,
+		Provider:          strings.TrimSpace(in.Provider),
+		RouterModelID:     strings.TrimSpace(in.RouterModelID),
+		Modalities:        in.Modalities,
+		ContextWindow:     in.ContextWindow,
+		MaxOutputTokens:   in.MaxOutputTokens,
+		Status:            "active",
+		PTMultiplierMicro: multiplier,
+		Version:           1,
+		CreatedAt:         now,
+		UpdatedAt:         now,
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -426,9 +445,9 @@ func (s *Service) CreateModel(ctx context.Context, actor Actor, in CreateModelIn
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO models
-		(id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', 1, $8, $8)`,
-		m.ID, m.ModelName, m.Provider, m.RouterModelID, m.Modalities, m.ContextWindow, m.MaxOutputTokens, now); err != nil {
+		(id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, pt_multiplier_micro, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'active', $8, 1, $9, $9)`,
+		m.ID, m.ModelName, m.Provider, m.RouterModelID, m.Modalities, m.ContextWindow, m.MaxOutputTokens, m.PTMultiplierMicro, now); err != nil {
 		if isUniqueViolation(err, "models_model_name_key") || isUniqueViolation(err, "") {
 			return nil, apperror.Conflict("A model with this model_name already exists.")
 		}
@@ -470,6 +489,9 @@ func (s *Service) PatchModel(ctx context.Context, actor Actor, in PatchModelInpu
 	if in.MaxOutputTokens != nil && *in.MaxOutputTokens <= 0 {
 		return nil, apperror.ValidationFailed("max_output_tokens", "max_output_tokens must be greater than 0")
 	}
+	if in.PTMultiplierMicro != nil && *in.PTMultiplierMicro < 0 {
+		return nil, apperror.ValidationFailed("pt_multiplier_micro", "pt_multiplier_micro must be greater than or equal to 0")
+	}
 	if in.Version <= 0 {
 		return nil, apperror.ValidationFailed("version", "version is required")
 	}
@@ -504,15 +526,18 @@ func (s *Service) PatchModel(ctx context.Context, actor Actor, in PatchModelInpu
 	if in.MaxOutputTokens != nil {
 		after.MaxOutputTokens = *in.MaxOutputTokens
 	}
+	if in.PTMultiplierMicro != nil {
+		after.PTMultiplierMicro = *in.PTMultiplierMicro
+	}
 	now := s.clk.Now()
 	after.Version = before.Version + 1
 	after.UpdatedAt = now
 
 	res, err := tx.ExecContext(ctx, `UPDATE models SET provider = $1, router_model_id = $2, modalities = $3,
-		context_window = $4, max_output_tokens = $5, version = $6, updated_at = $7
-		WHERE id = $8 AND version = $9`,
+		context_window = $4, max_output_tokens = $5, pt_multiplier_micro = $6, version = $7, updated_at = $8
+		WHERE id = $9 AND version = $10`,
 		after.Provider, after.RouterModelID, after.Modalities, after.ContextWindow, after.MaxOutputTokens,
-		after.Version, now, in.ID, in.Version)
+		after.PTMultiplierMicro, after.Version, now, in.ID, in.Version)
 	if err != nil {
 		return nil, fmt.Errorf("ops patch model: update: %w", err)
 	}
@@ -820,12 +845,6 @@ func (s *Service) AddModelPrice(ctx context.Context, actor Actor, in AddPriceInp
 	}
 	s.bumpCatalogVersion(ctx)
 	return newRow, nil
-}
-
-// escapeLike escapes LIKE/ILIKE wildcards so user input matches literally.
-func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
 }
 
 // sameTimePtr reports whether two optional timestamps are both nil or equal.

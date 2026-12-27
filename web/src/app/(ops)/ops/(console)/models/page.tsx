@@ -1,24 +1,36 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Card, Table } from "@heroui/react";
-import { EmptyState, TitledCard } from "@/components/ui";
+import { Table } from "@heroui/react";
+import { EmptyState, Pagination } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
   modelStatusLabel,
   modelStatusTone,
   priceSummary,
+  ptMultiplierSummary,
   type OpsModelItem,
   type OpsModelListResponse,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
 import { buildQueryString } from "@/lib/query";
-import { formatTime } from "@/lib/format";
+import {
+  activeCursor,
+  cursorPaginationState,
+  parseCursorTrail,
+  serializeCursorTrail,
+} from "@/lib/cursorPagination";
+import { formatMultiplier, formatTime } from "@/lib/format";
 import { ModelsFilterForm } from "./ModelsFilterForm";
 
 export const metadata: Metadata = {
   title: "模型目录",
 };
+
+// Request-time page: ops session cookie and URL query are read on every
+// request, so navigation blocks. A layout's `instant = false` does not cover
+// child pages; opt this segment out of instant-navigation validation itself.
+export const instant = false;
 
 type ModelsPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -40,20 +52,28 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
   const params = await searchParams;
   const status = first(params.status);
   const q = first(params.q);
-  const cursor = first(params.cursor);
+  const trail = parseCursorTrail(first(params.cursor));
 
   const validStatus = MODEL_STATUSES.includes(status as (typeof MODEL_STATUSES)[number])
     ? status
     : "";
-  const query = buildQueryString({ status: validStatus, q: q.trim(), limit: PAGE_LIMIT, cursor });
-  const data = await opsPageFetch<OpsModelListResponse>(`/models?${query}`);
-  const nextQuery = buildQueryString({
+  const query = buildQueryString({
     status: validStatus,
     q: q.trim(),
-    cursor: data.next_cursor ?? "",
+    limit: PAGE_LIMIT,
+    cursor: activeCursor(trail),
   });
-  const nextHref = data.next_cursor ? `/ops/models?${nextQuery}` : null;
-  const filterQuery = buildQueryString({ status: validStatus, q: q.trim() });
+  const data = await opsPageFetch<OpsModelListResponse>(`/models?${query}`);
+  const pager = cursorPaginationState(trail, data.next_cursor);
+  // Page 1 has no cursor; page N carries the cursor trail c1,…,c(N−1).
+  const pageHrefs = pager.pageTrails.map((pageTrail) => {
+    const pageQuery = buildQueryString({
+      status: validStatus,
+      q: q.trim(),
+      cursor: serializeCursorTrail(pageTrail),
+    });
+    return pageQuery ? `/ops/models?${pageQuery}` : "/ops/models";
+  });
 
   return (
     <div className="flex flex-col gap-4">
@@ -69,67 +89,50 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
         </OpsNavButton>
       </div>
 
-      <ModelsFilterForm key={`${status}:${q}`} status={status} q={q} />
+      <ModelsFilterForm status={status} q={q} />
 
-      <TitledCard title={`模型列表${data.items.length > 0 ? `（${data.items.length}）` : ""}`}>
-        {data.items.length === 0 ? (
-          <Card.Content>
-            <EmptyState
-              title="没有找到模型"
-              description={
-                q.trim() || status
-                  ? "没有符合当前筛选条件的模型，请调整状态筛选或搜索关键词。"
-                  : "模型目录为空，点击「新建模型」添加第一个模型。"
-              }
-              action={<OpsNavButton href="/ops/models/new" size="sm">新建模型</OpsNavButton>}
-            />
-          </Card.Content>
-        ) : (
-          <Card.Content className="px-0 pb-0">
-            <Table>
-              <Table.ScrollContainer>
-                <Table.Content aria-label="模型列表" className="min-w-[1040px]">
-                  <Table.Header>
-                    <Table.Column isRowHeader>模型名称</Table.Column>
-                    <Table.Column>提供方</Table.Column>
-                    <Table.Column>状态</Table.Column>
-                    <Table.Column>上下文窗口</Table.Column>
-                    <Table.Column>输出上限</Table.Column>
-                    <Table.Column>当前生效价格</Table.Column>
-                    <Table.Column>更新时间</Table.Column>
-                  </Table.Header>
-                  <Table.Body>
-                    {data.items.map((model) => (
-                      <ModelRow key={model.id} model={model} />
-                    ))}
-                  </Table.Body>
-                </Table.Content>
-              </Table.ScrollContainer>
-            </Table>
-          </Card.Content>
-        )}
-      </TitledCard>
+      {data.items.length === 0 ? (
+        <div className="rounded-2xl bg-surface">
+          <EmptyState
+            title="没有找到模型"
+            description={
+              q.trim() || status
+                ? "没有符合当前筛选条件的模型，请调整状态筛选或搜索关键词。"
+                : "模型目录为空，点击「新建模型」添加第一个模型。"
+            }
+            action={<OpsNavButton href="/ops/models/new" size="sm">新建模型</OpsNavButton>}
+          />
+        </div>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="模型列表" className="min-w-[1160px]">
+              <Table.Header>
+                <Table.Column isRowHeader>模型名称</Table.Column>
+                <Table.Column>提供方</Table.Column>
+                <Table.Column>状态</Table.Column>
+                <Table.Column>pt 倍率</Table.Column>
+                <Table.Column>上下文窗口</Table.Column>
+                <Table.Column>输出上限</Table.Column>
+                <Table.Column>当前生效价格</Table.Column>
+                <Table.Column>更新时间</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {data.items.map((model) => (
+                  <ModelRow key={model.id} model={model} />
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
-      {nextHref ? (
-        <div className="flex justify-end">
-          <Link
-            href={nextHref}
-            className="inline-flex h-9 items-center rounded-xl border border-separator bg-surface px-3 text-sm font-medium text-foreground outline-none hover:bg-default focus-visible:ring-2 focus-visible:ring-focus"
-          >
-            下一页
-          </Link>
-        </div>
-      ) : null}
-      {cursor ? (
-        <div className="flex justify-start">
-          <Link
-            href={`/ops/models${filterQuery ? `?${filterQuery}` : ""}`}
-            className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-          >
-            返回第一页
-          </Link>
-        </div>
-      ) : null}
+      <Pagination
+        totalPages={pager.totalPages}
+        page={pager.page}
+        pageHrefs={pageHrefs}
+        ariaLabel="模型列表分页"
+      />
     </div>
   );
 }
@@ -148,6 +151,17 @@ function ModelRow({ model }: { model: OpsModelItem }) {
       <Table.Cell>{model.provider}</Table.Cell>
       <Table.Cell>
         <OpsStatusChip label={modelStatusLabel(model.status)} tone={modelStatusTone(model.status)} />
+      </Table.Cell>
+      <Table.Cell>
+        <span
+          className="text-sm text-muted"
+          title={ptMultiplierSummary(model.pt_multiplier_micro)}
+          data-testid="pt-multiplier"
+        >
+          {model.pt_multiplier_micro === 0
+            ? "不扣预算"
+            : formatMultiplier(model.pt_multiplier_micro)}
+        </span>
       </Table.Cell>
       <Table.Cell>{model.context_window.toLocaleString("en-US")}</Table.Cell>
       <Table.Cell>{model.max_output_tokens.toLocaleString("en-US")}</Table.Cell>

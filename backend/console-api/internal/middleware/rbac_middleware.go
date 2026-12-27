@@ -37,16 +37,18 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/session"}:               rbac.Read,
 	{http.MethodPost, "/console/api/session/org"}:          rbac.SelfManage,
 	// Organization / members / invitations.
-	{http.MethodGet, "/console/api/org"}:                     rbac.Read,
-	{http.MethodPatch, "/console/api/org"}:                   rbac.OrgManage,
-	{http.MethodGet, "/console/api/members"}:                 rbac.Read,
-	{http.MethodPatch, "/console/api/members/:id"}:           rbac.MemberManage,
-	{http.MethodDelete, "/console/api/members/:id"}:          rbac.MemberManage,
-	{http.MethodPost, "/console/api/members/leave"}:          rbac.SelfManage,
-	{http.MethodGet, "/console/api/invitations"}:             rbac.Read,
-	{http.MethodPost, "/console/api/invitations"}:            rbac.MemberManage,
-	{http.MethodPost, "/console/api/invitations/:id/resend"}: rbac.MemberManage,
-	{http.MethodDelete, "/console/api/invitations/:id"}:      rbac.MemberManage,
+	{http.MethodGet, "/console/api/org"}:            rbac.Read,
+	{http.MethodPatch, "/console/api/org"}:          rbac.OrgManage,
+	{http.MethodGet, "/console/api/members"}:        rbac.Read,
+	{http.MethodPatch, "/console/api/members/:id"}:  rbac.MemberManage,
+	{http.MethodDelete, "/console/api/members/:id"}: rbac.MemberManage,
+	// Personal quota set (Owner/Admin only; docs/api/console-api.md §3).
+	{http.MethodPatch, "/console/api/members/:id/personal-quota"}: rbac.MemberManage,
+	{http.MethodPost, "/console/api/members/leave"}:               rbac.SelfManage,
+	{http.MethodGet, "/console/api/invitations"}:                  rbac.Read,
+	{http.MethodPost, "/console/api/invitations"}:                 rbac.MemberManage,
+	{http.MethodPost, "/console/api/invitations/:id/resend"}:      rbac.MemberManage,
+	{http.MethodDelete, "/console/api/invitations/:id"}:           rbac.MemberManage,
 	// Projects.
 	{http.MethodGet, "/console/api/projects"}:                rbac.Read,
 	{http.MethodPost, "/console/api/projects"}:               rbac.ProjectManage,
@@ -76,9 +78,27 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/call-records"}:             rbac.Read,
 	{http.MethodGet, "/console/api/call-records/:request_id"}: rbac.Read,
 	// Model catalog.
-	{http.MethodGet, "/console/api/models"}: rbac.Read,
+	{http.MethodGet, "/console/api/models"}:         rbac.Read,
+	{http.MethodGet, "/console/api/models/summary"}: rbac.Read,
 	// Audit events.
 	{http.MethodGet, "/console/api/audit-events"}: rbac.AuditRead,
+	// Personal API Key (all active roles; own key only — SelfManage for
+	// writes, Read for the metadata read).
+	{http.MethodGet, "/console/api/personal/api-key"}:         rbac.Read,
+	{http.MethodPost, "/console/api/personal/api-key"}:        rbac.SelfManage,
+	{http.MethodPost, "/console/api/personal/api-key/rotate"}: rbac.SelfManage,
+	// Personal quota / usage read (all active roles; own data only).
+	{http.MethodGet, "/console/api/personal/quota"}: rbac.Read,
+	{http.MethodGet, "/console/api/personal/usage"}: rbac.Read,
+	// Quota Requests (all active roles; own requests only — SelfManage for
+	// writes, Read for the list).
+	{http.MethodPost, "/console/api/personal/quota-requests"}:            rbac.SelfManage,
+	{http.MethodGet, "/console/api/personal/quota-requests"}:             rbac.Read,
+	{http.MethodPost, "/console/api/personal/quota-requests/:id/cancel"}: rbac.SelfManage,
+	// Owner/Admin Quota Request review.
+	{http.MethodGet, "/console/api/quota-requests"}:              rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/approve"}: rbac.MemberManage,
+	{http.MethodPost, "/console/api/quota-requests/:id/reject"}:  rbac.MemberManage,
 }
 
 // routePattern is a compiled path pattern of literal and parameter segments.

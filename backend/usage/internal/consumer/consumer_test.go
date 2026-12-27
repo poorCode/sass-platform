@@ -38,7 +38,7 @@ func newTestEnv(t *testing.T, opts ...func(*consumer.Config)) *testEnv {
 	dead := "metering:dead:test:" + suffix
 	group := "usage_" + suffix
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatalf("EnsureMonth(%s): %v", tb, err)
 		}
@@ -597,5 +597,71 @@ func TestConsumer_RunBacksOffOnProcessError(t *testing.T) {
 	defer cancel()
 	if err := e.consumer.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Run err = %v, want context deadline", err)
+	}
+}
+
+// T-PQ-04: the stream consumer writes the usage_costs pt ledger row in the
+// same transaction as the usage event, attributing the owning user; a
+// redelivered stream message does not duplicate the ledger row.
+func TestConsumer_WritesPtLedgerOnceWithAttribution(t *testing.T) {
+	e := newTestEnv(t)
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if _, err := e.db.Exec(`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, pt_multiplier_micro)
+		VALUES ('mdl_1', 'gpt-x', 'openai', 'openai/gpt-x', '{text}', 128000, 4096, 'active', 2000000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.db.Exec(`INSERT INTO model_prices (id, model_id, input_price, output_price, cache_read_price, effective_from, effective_to)
+		VALUES ('mpr_c1', 'mdl_1', 1000000, 0, NULL, '2026-01-01T00:00:00Z', NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	e.ensureGroup(t)
+	ev := mkEvent(at, "req_ledger_c", 1_000_005) // input 1,000,000 tokens, output 5
+	ev.CallRecord.UserID = "usr_personal"
+	ev.UsageEvent.UserID = "usr_personal"
+	e.xadd(t, ev)
+	rep, err := e.consumer.ProcessOnce(context.Background())
+	if err != nil {
+		t.Fatalf("ProcessOnce: %v", err)
+	}
+	if rep.Processed != 1 {
+		t.Fatalf("report = %+v", rep)
+	}
+	// list cost = 1,000,000 tokens @ $1/1M = 1,000,000 micro (output price 0);
+	// multiplier 2.0 => pt 2,000,000 micro.
+	var user string
+	var listCost, multiplier, pt int64
+	var version string
+	if err := e.db.QueryRow(`SELECT user_id, list_cost_micro, multiplier_micro, pt_micro, price_version_id
+		FROM usage_costs WHERE request_id = 'req_ledger_c'`).Scan(&user, &listCost, &multiplier, &pt, &version); err != nil {
+		t.Fatalf("read usage_costs: %v", err)
+	}
+	if user != "usr_personal" || listCost != 1_000_000 || multiplier != 2_000_000 || pt != 2_000_000 || version != "mpr_c1" {
+		t.Fatalf("ledger = user %q list %d mult %d pt %d version %q", user, listCost, multiplier, pt, version)
+	}
+	// usage_events / call_records / aggregates carry the user dimension.
+	if got := e.count(t, `SELECT count(*) FROM usage_events WHERE request_id = 'req_ledger_c' AND user_id = 'usr_personal'`); got != 1 {
+		t.Fatalf("usage_events attribution = %d, want 1", got)
+	}
+	if got := e.count(t, `SELECT count(*) FROM call_records WHERE request_id = 'req_ledger_c' AND user_id = 'usr_personal'`); got != 1 {
+		t.Fatalf("call_records attribution = %d, want 1", got)
+	}
+	if got := e.count(t, `SELECT count(*) FROM usage_aggregates WHERE user_id = 'usr_personal'`); got != 2 {
+		t.Fatalf("aggregate user rows = %d, want 2 (hour+day)", got)
+	}
+	// Redelivery: duplicate processed, ledger stays single, aggregates not double-counted.
+	e.xadd(t, ev)
+	rep, err = e.consumer.ProcessOnce(context.Background())
+	if err != nil {
+		t.Fatalf("ProcessOnce duplicate: %v", err)
+	}
+	if rep.Processed != 1 || rep.Duplicates != 1 {
+		t.Fatalf("duplicate report = %+v", rep)
+	}
+	if got := e.count(t, `SELECT count(*) FROM usage_costs WHERE request_id = 'req_ledger_c'`); got != 1 {
+		t.Fatalf("usage_costs after duplicate = %d, want 1", got)
+	}
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	if got := e.count(t, `SELECT total_tokens FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1 AND user_id='usr_personal'`, day); got != 1_000_005 {
+		t.Fatalf("user day aggregate = %d, want 1000005", got)
 	}
 }

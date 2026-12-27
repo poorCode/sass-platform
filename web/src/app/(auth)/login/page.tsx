@@ -7,6 +7,11 @@ export const metadata: Metadata = {
   title: "登录",
 };
 
+// Request-time page: session cookie and URL query are read on every request,
+// so navigation blocks. A layout's `instant = false` does not cover child
+// pages; opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
 type LoginPageProps = {
   searchParams: Promise<{ next?: string | string[] }>;
 };

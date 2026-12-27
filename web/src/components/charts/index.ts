@@ -29,6 +29,7 @@ export {
 export {
   ChartTooltipContent,
   type ChartTooltipContentProps,
+  type ChartTooltipFooter,
   type ChartTooltipRow,
 } from "./ChartTooltip";
 export {

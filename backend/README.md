@@ -4,7 +4,7 @@ Go module (Go 1.25.0 + `toolchain go1.26.12`, go-zero / goctl v1.11.0 — ADR-00
 
 ```
 backend/
-  console-api/    control-plane API (/console/api): 46-endpoint .api contract + goctl skeletons + API.md
+  console-api/    control-plane API (/console/api): 59-endpoint .api contract + goctl skeletons + API.md
   gateway/        data-plane /v1 API gateway (stateless rest.Server, port 8080)
   ops-api/        internal ops API (/ops/api): 22-endpoint .api contract + goctl skeletons + API.md
   usage/          G4 metering consumer + daily jobs deployable (no public ingress; /healthz,/readyz)
@@ -34,6 +34,7 @@ backend/
     partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
     redact/       redact.Scrub / Sensitive / ScrubMap / ScrubHeader (T-OBS-01)
     reqid/        request_id (`req_` + ULID) context/header helpers
+    sqllike/      literal `%q%` ILIKE patterns (escapes `\`, `%`, `_`) for list `q` search
     tenant/       tenant-scoped repository base (Scope + Scoped handle; org_id/project_id injected)
     testutil/fakerouter/  shared fake Router scenarios (single source of truth)
     token/        API key (`sk-` + 43 base62) + token generation and SHA-256 hashing
@@ -73,7 +74,7 @@ go run ./cmd/migrate partition                            # ensure next month, d
 
 Schema notes for later tickets:
 
-- 19 tables; tenant tables carry `org_id` (ADR-0001). Project-level tables (`api_keys`, `quotas`)
+- 22 tables; tenant tables carry `org_id` (ADR-0001). Project-level tables (`api_keys`, `quotas`)
   use the composite FK `(org_id, project_id) -> projects(org_id, id)`.
 - `usage_events`, `call_records`, `usage_aggregates`, `audit_events`, `ops_audit_events` are
   monthly `RANGE` partitioned by time. Partitions are provisioned by the migration for the current
@@ -124,7 +125,7 @@ Shared-library conventions (IMP-03):
 
 Contract workflow (IMP-04):
 
-- `console-api/console-api.api` (46 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
+- `console-api/console-api.api` (59 endpoints) and `ops-api/ops-api.api` (22 endpoints) are the
   route/type contracts; `backend/internal/contract` checks they match
   `docs/api/console-api.md` §2 and `docs/architecture/ops-console.md` §4.2 one-to-one, and
   loads the golden fixtures under `backend/testdata/golden/`. Contract changes update the
@@ -138,3 +139,9 @@ goctl api go -api backend/console-api/console-api.api -dir backend/console-api -
 goctl api validate -api backend/ops-api/ops-api.api
 goctl api go -api backend/ops-api/ops-api.api -dir backend/ops-api --style go_zero
 ```
+
+- The `.api` files declare `CSRFMiddleware` but its real implementation lives
+  in `internal/httpmw` (wired in `svc/service_context.go`); goctl scaffolds an
+  unused `internal/middleware/csrf_middleware.go` stub in both services on
+  every regeneration. Delete that untracked stub (`git status` / `git clean`
+  it) — never wire or keep it.

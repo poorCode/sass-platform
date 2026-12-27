@@ -338,6 +338,8 @@ func (r *SpoolReplayer) observe(ctx context.Context, s Signal) {
 //   - CallRecord.TokenSnapshot mirrors the paired UsageEvent.
 //   - An absent Status defaults to success.
 //   - An event without a UsageEvent has Metered=false.
+//   - the owning user id (personal API key calls) is mirrored between the
+//     CallRecord and its UsageEvent.
 //   - upstream_error is whitelisted + scrubbed; error_message is scrubbed.
 func NormalizeEvent(ev Event) Event {
 	cr := &ev.CallRecord
@@ -356,6 +358,15 @@ func NormalizeEvent(ev Event) Event {
 		}
 		if ue.EventTime.IsZero() {
 			ue.EventTime = cr.RecordedAt
+		}
+		// Attribution: personal API key calls carry the owning user on both
+		// records; mirror it when only one side has it (project key calls
+		// leave both empty).
+		if ue.UserID == "" && cr.UserID != "" {
+			ue.UserID = cr.UserID
+		}
+		if cr.UserID == "" && ue.UserID != "" {
+			cr.UserID = ue.UserID
 		}
 	} else {
 		cr.Metered = false

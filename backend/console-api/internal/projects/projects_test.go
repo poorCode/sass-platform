@@ -313,6 +313,57 @@ func TestListAndGetProject_CursorCrossOrgAndDeletedHidden(t *testing.T) {
 	wantAppErr(t, err, 404, "not_found")
 }
 
+func TestListProjects_QSubstringCaseInsensitiveAndEscaped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	for i, name := range []string{"Prod-API", "prod-ml", "Staging 100%", "staging_100x", `back\slash`} {
+		f.seedProject("prj_q_"+string(rune('a'+i)), testOrgID, name, "active", f.now.Add(time.Duration(i)*time.Minute))
+	}
+	f.seedProject("prj_q_other", otherOrgID, "Prod-Other", "active", f.now)
+	sess := f.sess(ownerUserID)
+
+	// Case-insensitive substring, newest first, cross-org excluded.
+	page, err := f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "  PROD "})
+	if err != nil {
+		t.Fatalf("ListProjects(q=PROD): %v", err)
+	}
+	if len(page.Items) != 2 || page.Items[0].Name != "prod-ml" || page.Items[1].Name != "Prod-API" || page.NextCursor != nil {
+		t.Fatalf("q=PROD items = %+v", page.Items)
+	}
+	// Wildcards match literally: % and _ do not expand.
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "100%"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "Staging 100%" {
+		t.Fatalf("q=100%% items = %+v err=%v", page, err)
+	}
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "staging_1"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "staging_100x" {
+		t.Fatalf("q=staging_1 items = %+v err=%v", page, err)
+	}
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: `BACK\SLASH`})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != `back\slash` {
+		t.Fatalf("q=back\\slash items = %+v err=%v", page, err)
+	}
+	// Search composes with cursor pagination: each matching page is stable.
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "prod", Limit: 1})
+	if err != nil || len(page.Items) != 1 || page.NextCursor == nil || page.Items[0].Name != "prod-ml" {
+		t.Fatalf("q=prod page1 = %+v err=%v", page, err)
+	}
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "prod", Limit: 1, Cursor: *page.NextCursor})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Name != "Prod-API" || page.NextCursor != nil {
+		t.Fatalf("q=prod page2 = %+v err=%v", page, err)
+	}
+	// Whitespace-only q matches everything; unknown q matches nothing.
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "   "})
+	if err != nil || len(page.Items) != 5 {
+		t.Fatalf("blank q = %+v err=%v", page, err)
+	}
+	page, err = f.svc.ListProjects(ctx, sess, projects.ListInput{Q: "no-such-project"})
+	if err != nil || len(page.Items) != 0 || page.NextCursor != nil || page.Items == nil {
+		t.Fatalf("no-match q = %+v err=%v", page, err)
+	}
+}
+
 func TestPatchProject_RenameConflictArchivedAndNoOp(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

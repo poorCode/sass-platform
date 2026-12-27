@@ -483,3 +483,50 @@ func TestCreateInvitation_AdminCannotOverwritePendingOwnerInvitation(t *testing.
 		t.Fatalf("role = %q (err %v), want owner", role, err)
 	}
 }
+
+func TestListInvitations_QSubstringEmailCaseInsensitiveAndEscaped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	sess := f.sess(ownerUserID, rbac.RoleOwner)
+	for _, email := range []string{"inv-alice-" + f.suffix + "@example.com", "inv-a_b-" + f.suffix + "@Example.com", "inv-axb-" + f.suffix + "@example.com"} {
+		f.clk.Advance(time.Minute)
+		if _, err := f.svc.CreateInvitation(ctx, sess, org.CreateInvitationInput{Email: email, Role: rbac.RoleViewer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another org's invitation with a matching email is excluded.
+	f.mustExec(`INSERT INTO invitations (inv_id, org_id, email, role, token_hash, invited_by, status, expires_at)
+		VALUES ('inv_other_q', $1, 'inv-alice-other-' || $2, 'viewer', $3, 'system', 'pending', $4)`,
+		otherOrgID, f.suffix, token.HashSecret("q-other-"+f.suffix), f.now.Add(24*time.Hour))
+
+	page, err := f.svc.ListInvitations(ctx, sess, org.ListInvitationsInput{Q: " ALICE "})
+	if err != nil {
+		t.Fatalf("ListInvitations(q=ALICE): %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Email != "inv-alice-"+f.suffix+"@example.com" {
+		t.Fatalf("q=ALICE items = %+v", page.Items)
+	}
+	// "_" matches literally (does not match the "x" in inv-axb).
+	page, err = f.svc.ListInvitations(ctx, sess, org.ListInvitationsInput{Q: "a_b-"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Email != "inv-a_b-"+f.suffix+"@example.com" {
+		t.Fatalf("q=a_b- items = %+v err=%v", page, err)
+	}
+	// Search composes with cursor pagination (newest first).
+	first, err := f.svc.ListInvitations(ctx, sess, org.ListInvitationsInput{Q: "inv-", Limit: 2})
+	if err != nil || len(first.Items) != 2 || first.NextCursor == nil {
+		t.Fatalf("q page1 = %+v err=%v", first, err)
+	}
+	if first.Items[0].Email != "inv-axb-"+f.suffix+"@example.com" {
+		t.Fatalf("q page1 order = %+v", first.Items)
+	}
+	second, err := f.svc.ListInvitations(ctx, sess, org.ListInvitationsInput{Q: "inv-", Limit: 2, Cursor: *first.NextCursor})
+	if err != nil || len(second.Items) != 1 || second.NextCursor != nil {
+		t.Fatalf("q page2 = %+v err=%v", second, err)
+	}
+	// Unknown q -> empty page, non-nil slice.
+	page, err = f.svc.ListInvitations(ctx, sess, org.ListInvitationsInput{Q: "no-such-invite"})
+	if err != nil || len(page.Items) != 0 || page.Items == nil || page.NextCursor != nil {
+		t.Fatalf("no-match q = %+v err=%v", page, err)
+	}
+}

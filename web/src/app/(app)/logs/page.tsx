@@ -6,6 +6,8 @@ import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
 import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { buildQueryString } from "@/lib/query";
+import { CONSOLE_LIST_LIMIT, logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
+import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
 import { LogsManager, type DetailState } from "./LogsManager";
 import type {
   APIKeyListResp,
@@ -19,7 +21,12 @@ export const metadata: Metadata = {
   title: getRouteById("logs")?.title,
 };
 
-const LOG_LIMIT = 50;
+// Request-time page: session cookie and URL query are read on every request,
+// so navigation blocks. A layout's `instant = false` does not cover child
+// pages; opt this segment out of instant-navigation validation itself.
+export const instant = false;
+
+const LOG_LIMIT = CONSOLE_LIST_LIMIT;
 const STATUS_CLASSES = ["2xx", "4xx", "5xx"];
 
 /**
@@ -67,9 +74,9 @@ export default async function LogsPage({
   const status = STATUS_CLASSES.includes(rawStatus) ? rawStatus : "";
   const errorCode = param(params, "error_code");
   const requestIdFilter = param(params, "request_id_filter");
-  const from = param(params, "from");
-  const to = param(params, "to");
-  const cursor = param(params, "cursor");
+  const parsedRange = parseLogsRange(param(params, "range"), param(params, "from"), param(params, "to"));
+  const { from, to } = logsRangeBounds(parsedRange);
+  const cursorTrail = parseCursorTrail(param(params, "cursor"));
   const sort = param(params, "sort");
   const detailRequestId = param(params, "request_id");
 
@@ -84,7 +91,7 @@ export default async function LogsPage({
     to,
     sort,
     limit: LOG_LIMIT,
-    cursor,
+    cursor: activeCursor(cursorTrail),
   });
 
   const [recordsRes, keysRes, modelsRes, detailRes] = await Promise.all([
@@ -133,10 +140,11 @@ export default async function LogsPage({
         status={status}
         errorCode={errorCode}
         requestIdFilter={requestIdFilter}
+        range={parsedRange.range}
         from={from}
         to={to}
         sort={sort}
-        cursor={cursor}
+        cursorTrail={cursorTrail}
         records={recordsRes.ok ? recordsRes.data.items : []}
         nextCursor={recordsRes.ok ? recordsRes.data.next_cursor : null}
         listError={recordsRes.ok ? null : { message: recordsRes.message, requestId: recordsRes.requestId }}

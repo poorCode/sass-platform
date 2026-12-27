@@ -43,7 +43,7 @@ func (r *recordingObserver) kinds() map[metering.SignalKind]int {
 
 func ensureMeteringMonths(t *testing.T, db *sql.DB, at time.Time) {
 	t.Helper()
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(context.Background(), db, tb, at); err != nil {
 			t.Fatalf("EnsureMonth(%s): %v", tb, err)
 		}

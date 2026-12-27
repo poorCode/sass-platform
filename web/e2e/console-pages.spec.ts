@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { test, expect } from "@playwright/test";
-import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectOption } from "./helpers";
+import { gotoAuthenticated, isDesktop, loadSeed, login, loginAsOwner, selectCapsuleOption } from "./helpers";
 
 /**
  * T-WEB-04 (read-only pages): overview KPIs + usage curve + recent anomalies
@@ -134,8 +135,10 @@ test.describe("usage page", () => {
     // Granularity hour writes ?granularity=hour and shows hour buckets.
     await page.getByRole("tab", { name: "近 7 天" }).click();
     await expect(page).not.toHaveURL(/range=30d/);
-    const granularity = page.getByLabel("粒度");
-    await selectOption(granularity, page.getByRole("option", { name: "小时" }));
+    await selectCapsuleOption(
+      page.locator("[aria-label='粒度']"),
+      page.getByRole("menuitemradio", { name: "小时" }),
+    );
     await expect(page).toHaveURL(/granularity=hour/);
 
     // Custom range applies from/to.
@@ -146,28 +149,27 @@ test.describe("usage page", () => {
 
     // Key filter writes ?key=.
     await page.getByRole("tab", { name: "近 7 天" }).click();
-    await selectOption(page.getByLabel("API Key"), page.getByRole("option", { name: "E2E 主 Key" }));
+    await selectCapsuleOption(
+      page.locator("[aria-label='Key 筛选']"),
+      page.getByRole("menuitemradio", { name: "E2E 主 Key" }),
+    );
     await expect(page).toHaveURL(/key=/);
   });
 
-  test("exports CSV asynchronously and exposes a download link when completed", async ({ page }) => {
+  test("exports CSV and downloads it directly when the job completes", async ({ page }) => {
     await gotoAuthenticated(page, "/usage");
     const exportBox = page.getByTestId("usage-export");
     await expect(exportBox).toBeVisible();
+    // The button submits the async job, polls until done and triggers the
+    // download itself (no job id, no link: a file download starts directly).
+    const downloadPromise = page.waitForEvent("download", { timeout: 20_000 });
     await exportBox.getByRole("button", { name: "导出 CSV" }).click();
-
-    const status = page.getByTestId("usage-export-status");
-    await expect(status).toBeVisible();
-    await expect(status).toContainText("已完成", { timeout: 20_000 });
-    const download = page.getByTestId("usage-export-download");
-    await expect(download).toBeVisible();
-    await expect(download).toContainText("下载 CSV");
-    // The download endpoint streams the CSV with an attachment disposition.
-    const href = await download.getAttribute("href");
-    expect(href).toMatch(/\/console\/api\/usage\/exports\/[^/]+\/download$/);
-    const response = await page.request.get(href!);
-    expect(response.status()).toBe(200);
-    expect(await response.text()).toContain("request_id");
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(/^exp_[A-Z0-9]+\.csv$/);
+    const filePath = await download.path();
+    const csv = filePath ? readFileSync(filePath, "utf8") : "";
+    expect(csv).toContain("request_id");
+    await expect(exportBox.getByRole("button", { name: "导出中…" })).toHaveCount(0, { timeout: 20_000 });
   });
 });
 
@@ -185,10 +187,17 @@ test.describe("logs page", () => {
     await expect(table).toContainText(seed.estimated_request_id);
     await expect(table).toContainText(seed.error_detail_request_id);
 
-    // Status filter writes ?status=4xx and narrows to the 400 call.
-    await selectOption(
+    // Search capsule commits on its own 300ms after typing stops (no button).
+    await page.getByRole("searchbox", { name: "error_code", exact: true }).fill("upstream_error");
+    await expect(page).toHaveURL(/error_code=upstream_error/);
+    await expect(page).not.toHaveURL(/request_id_filter/);
+    await page.getByRole("button", { name: "清除筛选" }).first().click();
+    await expect(page).not.toHaveURL(/error_code/);
+
+    // Status filter capsule writes ?status=4xx and narrows to the 400 call.
+    await selectCapsuleOption(
       page.locator("[aria-label='状态码类']"),
-      page.getByRole("option", { name: "4xx 客户端错误" }),
+      page.getByRole("menuitemradio", { name: "4xx 客户端错误" }),
     );
     await expect(page).toHaveURL(/status=4xx/);
     await expect(table).toContainText(seed.error_detail_request_id);
@@ -198,9 +207,9 @@ test.describe("logs page", () => {
     await page.getByRole("button", { name: "清除筛选" }).first().click();
     await expect(table).toContainText(seed.detail_request_id);
 
-    // request_id search box writes ?request_id_filter=.
+    // request_id search capsule writes ?request_id_filter= on Enter.
     await page.getByRole("searchbox", { name: "request_id", exact: true }).fill(seed.estimated_request_id);
-    await page.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.getByRole("searchbox", { name: "request_id", exact: true }).press("Enter");
     await expect(page).toHaveURL(/request_id_filter=/);
     await expect(table).toContainText(seed.estimated_request_id);
     await expect(table).not.toContainText(seed.detail_request_id);
@@ -268,6 +277,52 @@ test.describe("logs page", () => {
     await expect(sheet).toBeVisible();
     await expect(sheet).toContainText("未找到该调用记录");
     await expect(sheet).toContainText(seed.unknown_request_id);
+  });
+});
+
+test.describe("console list pagination", () => {
+  test("members and invitations paginate 20 per page with independent cursors", async ({ page }) => {
+    const seed = loadSeed();
+    await gotoAuthenticated(page, "/members");
+
+    // The seeded main Org has 23+ active members → 20 on page 1, the rest
+    // (including the developer, who sorts last) on the final page. Other
+    // specs may accept seeded invitations in parallel, so page 2's exact
+    // size is not pinned.
+    const membersTable = page.getByRole("grid", { name: "成员列表" });
+    await expect(membersTable).toContainText(seed.owner.email);
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+    const memberPager = page.getByRole("navigation", { name: "成员列表分页" });
+    await expect(memberPager.getByRole("button", { name: "第 1 页" })).toHaveAttribute("aria-current", "page");
+    await expect(memberPager.getByRole("button", { name: "上一页" })).toBeDisabled();
+    await expect(memberPager.getByRole("button", { name: "第 2 页" })).toBeVisible();
+    await memberPager.getByRole("button", { name: "第 2 页" }).click();
+    await expect(page).toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: /^成员（[1-9]\d*）$/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toHaveCount(0);
+    await expect(membersTable).toContainText(seed.developer.email);
+    const memberPager2 = page.getByRole("navigation", { name: "成员列表分页" });
+    await expect(memberPager2.getByRole("button", { name: "第 2 页" })).toHaveAttribute("aria-current", "page");
+    await expect(memberPager2.getByRole("button", { name: "下一页" })).toBeDisabled();
+    await memberPager2.getByRole("button", { name: "第 1 页" }).click();
+    await expect(page).not.toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+
+    // Invitations (39 seeded) paginate with their own cursor (?icursor=) and
+    // do not disturb the member list: page 1 = 20, page 2 = 19. The main
+    // Org is shared with tests that accept invitations concurrently, so the
+    // exact page-2 size is not pinned (it is smaller than page 1's 20).
+    const invitePager = page.getByRole("navigation", { name: "邀请列表分页" });
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
+    await invitePager.getByRole("button", { name: "第 2 页" }).click();
+    await expect(page).toHaveURL(/icursor=/);
+    await expect(page).not.toHaveURL(/mcursor=/);
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^邀请（[1-9]\d*）$/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "成员（20）" })).toBeVisible();
+    await page.getByRole("navigation", { name: "邀请列表分页" }).getByRole("button", { name: "第 1 页" }).click();
+    await expect(page).not.toHaveURL(/icursor=/);
+    await expect(page.getByRole("heading", { name: "邀请（20）" })).toBeVisible();
   });
 });
 

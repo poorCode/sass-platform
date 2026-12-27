@@ -2,6 +2,7 @@ package org_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -342,5 +343,69 @@ func TestPatchMember_ConcurrentDemotionsCannotRemoveLastOwner(t *testing.T) {
 	}
 	if owners != 1 {
 		t.Fatalf("active owners = %d, want 1", owners)
+	}
+}
+
+func TestListMembers_QSubstringEmailCaseInsensitiveAndEscaped(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for i, email := range []string{"alice-dev-" + f.suffix + "@example.com", "bob-ops-" + f.suffix + "@example.com", "a_b-" + f.suffix + "@example.com", "axb-" + f.suffix + "@example.com"} {
+		userID := "usr_q" + string(rune('a'+i))
+		f.addUser(userID, email, testPW, nil)
+		f.addMembership("mem_q"+string(rune('a'+i)), userID, testOrgID, rbac.RoleViewer)
+	}
+	otherID := "usr_q_other"
+	f.addUser(otherID, "alice-other-"+f.suffix+"@example.com", testPW, nil)
+	f.addMembership("mem_q_other", otherID, otherOrgID, rbac.RoleOwner)
+	ctx := context.Background()
+	sess := f.sess(ownerUserID, rbac.RoleOwner)
+
+	// Case-insensitive substring on email, cross-org excluded.
+	page, err := f.svc.ListMembers(ctx, sess, org.ListMembersInput{Q: " ALICE "})
+	if err != nil {
+		t.Fatalf("ListMembers(q=ALICE): %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].Email != "alice-dev-"+f.suffix+"@example.com" {
+		t.Fatalf("q=ALICE items = %+v", page.Items)
+	}
+	// Wildcards match literally: "_" must not match "x".
+	page, err = f.svc.ListMembers(ctx, sess, org.ListMembersInput{Q: "a_b-"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Email != "a_b-"+f.suffix+"@example.com" {
+		t.Fatalf("q=a_b- items = %+v err=%v", page, err)
+	}
+	// Search composes with cursor pagination.
+	page, err = f.svc.ListMembers(ctx, sess, org.ListMembersInput{Q: "example.com", Limit: 2})
+	if err != nil || len(page.Items) != 2 || page.NextCursor == nil {
+		t.Fatalf("q paged = %+v err=%v", page, err)
+	}
+	seen := map[string]bool{}
+	for {
+		for _, it := range page.Items {
+			if it.Email == "alice-other-"+f.suffix+"@example.com" {
+				t.Fatal("cross-org member leaked into search")
+			}
+			if !strings.Contains(it.Email, "example.com") {
+				t.Fatalf("unexpected item %q", it.Email)
+			}
+			if seen[it.ID] {
+				t.Fatalf("duplicate item across pages: %s", it.ID)
+			}
+			seen[it.ID] = true
+		}
+		if page.NextCursor == nil {
+			break
+		}
+		page, err = f.svc.ListMembers(ctx, sess, org.ListMembersInput{Q: "example.com", Limit: 2, Cursor: *page.NextCursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(seen) != 5 {
+		t.Fatalf("searched members = %d, want 5 (owner + 4 seeded)", len(seen))
+	}
+	// Unknown q -> empty page, non-nil slice.
+	page, err = f.svc.ListMembers(ctx, sess, org.ListMembersInput{Q: "no-such-member"})
+	if err != nil || len(page.Items) != 0 || page.Items == nil || page.NextCursor != nil {
+		t.Fatalf("no-match q = %+v err=%v", page, err)
 	}
 }

@@ -8,6 +8,7 @@ import { formatTime } from "@/lib/format";
 import {
   modelStatusLabel,
   modelStatusTone,
+  ptMultiplierSummary,
   type OpsModelItem,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
@@ -33,6 +34,12 @@ export async function generateMetadata({ params }: ModelDetailPageProps): Promis
   const model = await loadModel(id);
   return { title: model === "not_found" ? "模型不存在" : model.model_name };
 }
+
+// Request-time page: route params, ops session cookie and the model detail
+// are read on every request, so navigation blocks. A layout's `instant = false`
+// does not cover child pages; opt this segment out of instant-navigation
+// validation itself.
+export const instant = false;
 
 /**
  * `/ops/models/[id]` (ops-console §5): basic info edit (model_name read-only),
@@ -87,6 +94,12 @@ export default async function OpsModelDetailPage({ params }: ModelDetailPageProp
         <p className="text-sm text-muted">
           创建于 {formatTime(model.created_at)} · 更新于 {formatTime(model.updated_at)}
           {model.deprecated_at ? ` · 弃用时间 ${formatTime(model.deprecated_at)}` : ""}
+        </p>
+        <p className="text-sm text-muted" data-testid="model-pt-multiplier">
+          pt 倍率：
+          <span className="font-medium text-foreground">
+            {ptMultiplierSummary(model.pt_multiplier_micro)}
+          </span>
         </p>
       </div>
 

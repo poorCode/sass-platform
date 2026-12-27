@@ -32,7 +32,7 @@ func NewListInvitationsLogic(ctx context.Context, svcCtx *svc.ServiceContext) *L
 // cursor-paginated, newest first.
 func (l *ListInvitationsLogic) ListInvitations(req *types.ListQuery) (resp *types.InvitationListResp, err error) {
 	page, err := l.svcCtx.Org.ListInvitations(l.ctx, sessionauth.SessionFromContext(l.ctx), org.ListInvitationsInput{
-		Limit: req.Limit, Cursor: req.Cursor,
+		Q: req.Q, Limit: req.Limit, Cursor: req.Cursor,
 	})
 	if err != nil {
 		return nil, err

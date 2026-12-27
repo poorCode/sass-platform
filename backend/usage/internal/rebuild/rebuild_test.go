@@ -18,7 +18,7 @@ func TestRebuildDay_ReplacesDayBucketsFromUsageEvents(t *testing.T) {
 	// Two months so the day partition exists; use the current month of the
 	// event time and ensure partitions for it.
 	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(ctx, db, tb, at); err != nil {
 			t.Fatal(err)
 		}
@@ -120,7 +120,7 @@ func TestBeforeAndEarlier_SkipsToday(t *testing.T) {
 	day1 := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
 	day2 := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	today := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
-	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates"} {
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
 		if _, err := partition.EnsureMonth(ctx, db, tb, now); err != nil {
 			t.Fatal(err)
 		}
@@ -191,5 +191,108 @@ func TestRebuild_ErrorsAndClamping(t *testing.T) {
 	}
 	if len(rep.Days) != 1 || !rep.Days[0].Equal(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("clamped days = %v", rep.Days)
+	}
+}
+
+// T-PQ-04: daily rebuild groups by the user_id dimension (project key calls
+// have ”), matching the incremental aggregates exactly; personal and project
+// key calls that share every other dimension stay separate rows.
+func TestRebuildDay_UserDimensionMatchesIncremental(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	ctx := context.Background()
+	at := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	for _, tb := range []string{"usage_events", "call_records", "usage_aggregates", "usage_costs"} {
+		if _, err := partition.EnsureMonth(ctx, db, tb, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := metering.NewPGWriter()
+	mk := func(reqID string, ts time.Time, in, out int64, userID string) metering.Event {
+		return metering.Event{
+			CallRecord: metering.CallRecord{
+				RequestID: reqID, OrgID: "org_1", ProjectID: "prj_1", APIKeyID: "key_1", UserID: userID,
+				Endpoint: "/v1/chat/completions", HTTPStatus: 200, Metered: true, RecordedAt: ts,
+			},
+			UsageEvent: &metering.UsageEvent{
+				RequestID: reqID, OrgID: "org_1", ProjectID: "prj_1", APIKeyID: "key_1", UserID: userID,
+				ModelID: "mdl_1", ModelName: "m", InputTokens: in, OutputTokens: out,
+				TotalTokens: in + out, Status: metering.StatusSuccess, EventTime: ts,
+			},
+		}
+	}
+	events := []metering.Event{
+		// Two personal calls for usr_a (same dimensions except user_id -> one row).
+		mk("p1", at, 10, 5, "usr_a"),
+		mk("p2", at.Add(time.Minute), 7, 3, "usr_a"),
+		// One personal call for usr_b.
+		mk("p3", at.Add(2*time.Minute), 20, 10, "usr_b"),
+		// One project key call ('' user).
+		mk("k1", at.Add(3*time.Minute), 1, 1, ""),
+	}
+	for _, ev := range events {
+		if _, err := w.Write(ctx, db, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+	// Capture the incremental day buckets before the rebuild.
+	type row struct {
+		user          string
+		requests      int64
+		input, output int64
+		total         int64
+	}
+	readDay := func() map[string]row {
+		t.Helper()
+		rows, err := db.Query(`SELECT user_id, requests, input_tokens, output_tokens, total_tokens
+			FROM usage_aggregates WHERE granularity='day' AND bucket_start=$1 AND project_id='prj_1'`, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[string]row{}
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.user, &r.requests, &r.input, &r.output, &r.total); err != nil {
+				t.Fatal(err)
+			}
+			out[r.user] = r
+		}
+		return out
+	}
+	incr := readDay()
+	if len(incr) != 3 {
+		t.Fatalf("incremental day rows = %+v, want 3 (usr_a, usr_b, '')", incr)
+	}
+	if r := incr["usr_a"]; r.requests != 2 || r.input != 17 || r.output != 8 || r.total != 25 {
+		t.Fatalf("incremental usr_a = %+v", r)
+	}
+	if r := incr["usr_b"]; r.requests != 1 || r.total != 30 {
+		t.Fatalf("incremental usr_b = %+v", r)
+	}
+	if r := incr[""]; r.requests != 1 || r.total != 2 {
+		t.Fatalf("incremental project-key row = %+v", r)
+	}
+
+	// Corrupt the incremental rows, rebuild, and assert the rebuilt rows match
+	// the incremental ones exactly.
+	if _, err := db.Exec(`UPDATE usage_aggregates SET requests = 0, total_tokens = 0 WHERE granularity='day'`); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := rebuild.Day(ctx, db, day)
+	if err != nil {
+		t.Fatalf("rebuild.Day: %v", err)
+	}
+	if rep.Rows != 3 {
+		t.Fatalf("rebuilt rows = %d, want 3", rep.Rows)
+	}
+	rebuilt := readDay()
+	if len(rebuilt) != len(incr) {
+		t.Fatalf("rebuilt rows = %+v, want %+v", rebuilt, incr)
+	}
+	for user, want := range incr {
+		if got := rebuilt[user]; got != want {
+			t.Errorf("rebuilt %q = %+v, want incremental %+v", user, got, want)
+		}
 	}
 }

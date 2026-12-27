@@ -529,3 +529,38 @@ func TestDefaultsAndSummaryRanges(t *testing.T) {
 		}
 	}
 }
+
+// T-PQ-04 regression: existing GET /usage queries (project / key / model
+// dimensions) sum across the user_id dimension without change — a personal
+// call and a project key call sharing every other dimension add up in the
+// project bucket.
+func TestQueryUsage_SumsAcrossUserDimension(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	now := time.Now().UTC().Truncate(time.Hour)
+	svc := usage.NewService(db, clock.NewFake(now), usage.Config{})
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO organizations (id, name) VALUES ($1, 'A')`, []any{orgID}},
+		{`INSERT INTO users (user_id, email, password_hash, status) VALUES ('usr_o', 'o@x.com', 'x', 'active')`, nil},
+		{`INSERT INTO memberships (mem_id, user_id, org_id, role, status) VALUES ('mem_o', 'usr_o', $1, 'owner', 'active')`, []any{orgID}},
+		{`INSERT INTO usage_aggregates (granularity, bucket_start, org_id, project_id, api_key_id, model_id, user_id, requests, total_tokens)
+			VALUES ('hour', $1, $2, 'prj_a', 'pky_1', 'mdl_x', 'usr_a', 2, 20),
+			       ('hour', $1, $2, 'prj_a', 'key_a', 'mdl_x', '', 3, 30)`, []any{now.Add(-time.Hour), orgID}},
+	} {
+		if _, err := db.Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	res, err := svc.QueryUsage(context.Background(), sess(), usage.QueryInput{
+		Granularity: "hour", Dimension: "project",
+		From: now.Add(-2 * time.Hour).Format(time.RFC3339), To: now.Add(time.Hour).Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Buckets) != 1 || res.Buckets[0].Requests != 5 || res.Buckets[0].TotalTokens != 50 {
+		t.Fatalf("project bucket = %+v, want 5 requests / 50 tokens summed across users", res.Buckets)
+	}
+}

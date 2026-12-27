@@ -72,4 +72,8 @@ type JobsConf struct {
 	// projects (empty = every project; tests use it to isolate the shared
 	// Redis counters).
 	ReconcileProjectIDs []string `json:",optional"`
+	// ReconcilePersonal restricts personal-quota reconciliation to these
+	// "org_id:user_id" members (empty = every member; tests use it to isolate
+	// the shared Redis counters).
+	ReconcilePersonal []string `json:",optional"`
 }

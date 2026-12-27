@@ -31,8 +31,10 @@ type StatusResp {
 }
 
 // ListQuery is the cursor pagination query shared by list endpoints
-// (docs/api/console-api.md §4: limit default 50 max 100, opaque cursor).
+// (docs/api/console-api.md §4: limit default 50 max 100, opaque cursor,
+// optional case-insensitive `q` substring search).
 type ListQuery {
+	Q      string `form:"q,optional"`
 	Limit  int    `form:"limit,optional"`
 	Cursor string `form:"cursor,optional"`
 }
@@ -152,19 +154,173 @@ type PatchOrgReq {
 	Name string `json:"name" validate:"required"`
 }
 
+// PersonalQuotaItem is a member's effective Personal Quota view
+// (docs/api/console-api.md §2.2, ADR-0023): monthly_pt_micro is the effective
+// quota (personal_quotas row value, else the platform default),
+// used_pt_micro the current UTC calendar month's usage_costs pt total (0 when
+// the ledger is empty), and source "set" (admin-set row) or "default"
+// (inherited platform default; a missing row). An explicit row with 0 forbids
+// calls and still reports source "set".
+type PersonalQuotaItem {
+	MonthlyPTMicro int64  `json:"monthly_pt_micro"`
+	UsedPTMicro    int64  `json:"used_pt_micro"`
+	Source         string `json:"source"`
+}
+
+// PendingQuotaRequestItem is the summary of a member's currently pending
+// Quota Request embedded in GET /members for Owner/Admin callers
+// (docs/api/console-api.md §2.2, §2.11).
+type PendingQuotaRequestItem {
+	RequestID        string `json:"request_id"`
+	RequestedPTMicro int64  `json:"requested_pt_micro"`
+	CreatedAt        string `json:"created_at"`
+}
+
+// MemberItem is one active member of the session's current org. last_login_at
+// and personal_quota are returned only to Owner/Admin callers; Developer and
+// Viewer responses omit them entirely (not null), matching ADR-0022.
+// pending_quota_request (present only when the member has a pending Quota
+// Request) is likewise Owner/Admin only.
 type MemberItem {
-	ID          string  `json:"id"`
-	UserID      string  `json:"user_id"`
-	Email       string  `json:"email"`
-	Role        string  `json:"role"`
-	Status      string  `json:"status"`
-	JoinedAt    string  `json:"joined_at"`
-	LastLoginAt *string `json:"last_login_at,omitempty"`
+	ID                  string                   `json:"id"`
+	UserID              string                   `json:"user_id"`
+	Email               string                   `json:"email"`
+	Role                string                   `json:"role"`
+	Status              string                   `json:"status"`
+	JoinedAt            string                   `json:"joined_at"`
+	LastLoginAt         *string                  `json:"last_login_at,omitempty"`
+	PersonalQuota       *PersonalQuotaItem       `json:"personal_quota,omitempty"`
+	PendingQuotaRequest *PendingQuotaRequestItem `json:"pending_quota_request,omitempty"`
+}
+
+// PatchMemberPersonalQuotaReq is PATCH /members/:id/personal-quota: :id is the
+// mem_id (same as PATCH /members/:id). monthly_pt_micro is an integer >= 0 in
+// micro-pt (0 = 禁止调用); a missing, non-integer, negative or non-numeric
+// value is 400 validation_failed param monthly_pt_micro.
+type PatchMemberPersonalQuotaReq {
+	ID             string `path:"id"`
+	MonthlyPTMicro int64  `json:"monthly_pt_micro" validate:"gte=0"`
+}
+
+// PersonalQuotaPeriodKPI is the current UTC Quota Period's KPI for the
+// session user: requests / total_tokens from usage_aggregates (user dimension)
+// and pt_micro from the usage_costs ledger, with covered_models the number of
+// distinct models with activity in the period.
+type PersonalQuotaPeriodKPI {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
+// PersonalQuotaResp is GET /personal/quota: the session user's effective
+// Personal Quota for the current UTC calendar month (Quota Period).
+// monthly_pt_micro is the effective quota (row value, else the platform
+// default); used_pt_micro the month's usage_costs pt total; remaining_pt_micro
+// = monthly_pt_micro - used_pt_micro (negative when overspent);
+// exhausted = used_pt_micro >= monthly_pt_micro (true for a 0 quota);
+// period_start / period_end / reset_at are the UTC month boundaries (reset_at
+// == period_end); source is "set" | "default".
+type PersonalQuotaResp {
+	MonthlyPTMicro        int64                  `json:"monthly_pt_micro"`
+	UsedPTMicro           int64                  `json:"used_pt_micro"`
+	RemainingPTMicro      int64                  `json:"remaining_pt_micro"`
+	Source                string                 `json:"source"`
+	DefaultMonthlyPTMicro int64                  `json:"default_monthly_pt_micro"`
+	PeriodStart           string                 `json:"period_start"`
+	PeriodEnd             string                 `json:"period_end"`
+	ResetAt               string                 `json:"reset_at"`
+	Exhausted             bool                   `json:"exhausted"`
+	Month                 PersonalQuotaPeriodKPI `json:"month"`
 }
 
 type MemberListResp {
 	Items      []MemberItem `json:"items"`
 	NextCursor *string      `json:"next_cursor"`
+}
+
+// ---------------------------------------------------------------------------
+// Quota Requests (docs/api/console-api.md §2.11, ADR-0023, GLOSSARY.md)
+// ---------------------------------------------------------------------------
+// QuotaRequestItem is one Quota Request of the session user (personal create /
+// list / cancel responses). requested_pt_micro is the desired monthly Personal
+// Quota in micro-pt (> 0); reason is 1..500 characters; status is one of
+// pending | approved | rejected | cancelled. decision_note / decided_at stay
+// null until the request is decided (cancel sets decided_at / updated_at to
+// the cancel time).
+type QuotaRequestItem {
+	RequestID        string  `json:"request_id"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+// AdminQuotaRequestItem is a Quota Request in the Owner/Admin list and
+// approve/reject responses; it additionally carries the applicant's user_id
+// and email (Owner/Admin see member emails, like GET /members).
+type AdminQuotaRequestItem {
+	RequestID        string  `json:"request_id"`
+	UserID           string  `json:"user_id"`
+	Email            string  `json:"email"`
+	RequestedPTMicro int64   `json:"requested_pt_micro"`
+	Reason           string  `json:"reason"`
+	Status           string  `json:"status"`
+	DecisionNote     *string `json:"decision_note"`
+	DecidedBy        *string `json:"decided_by"`
+	DecidedAt        *string `json:"decided_at"`
+	CreatedAt        string  `json:"created_at"`
+	UpdatedAt        string  `json:"updated_at"`
+}
+
+type QuotaRequestListResp {
+	Items      []QuotaRequestItem `json:"items"`
+	NextCursor *string            `json:"next_cursor"`
+}
+
+type AdminQuotaRequestListResp {
+	Items      []AdminQuotaRequestItem `json:"items"`
+	NextCursor *string                 `json:"next_cursor"`
+}
+
+// CreateQuotaRequestReq is POST /personal/quota-requests: requested_pt_micro
+// is an integer > 0 in micro-pt and reason is 1..500 characters after
+// trimming. Invalid values are 400 validation_failed param
+// requested_pt_micro | reason.
+type CreateQuotaRequestReq {
+	RequestedPTMicro int64  `json:"requested_pt_micro" validate:"gt=0"`
+	Reason           string `json:"reason" validate:"required,max=500"`
+}
+
+// QuotaRequestIDReq addresses one Quota Request by request_id (qtr_ + ULID).
+type QuotaRequestIDReq {
+	ID string `path:"id"`
+}
+
+// PersonalQuotaRequestsQuery is GET /personal/quota-requests: cursor
+// pagination (limit default 50 max 100, created_at DESC).
+type PersonalQuotaRequestsQuery {
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// QuotaRequestsQuery is GET /quota-requests (Owner/Admin): status filters by
+// pending (default) | approved | rejected | cancelled | all; cursor paging
+// created_at DESC.
+type QuotaRequestsQuery {
+	Status string `form:"status,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+}
+
+// RejectQuotaRequestReq is POST /quota-requests/:id/reject: optional note
+// (at most 500 characters after trimming; empty or omitted means no note).
+type RejectQuotaRequestReq {
+	ID   string `path:"id"`
+	Note string `json:"note,optional" validate:"max=500"`
 }
 
 type PatchMemberReq {
@@ -464,23 +620,56 @@ type ModelPriceItem {
 
 // ModelItem is the public catalog view; router_model_id is never exposed.
 // ID is the public model name (model_name), matching GET /v1/models id.
+// PTMultiplierMicro is the pt 倍率 (1_000_000 = 1.000000; 0 = 不扣预算模型);
+// the pt_*_price fields are the discounted pt unit prices (current price ×
+// multiplier, half-up integer micro-units), null when the source price
+// component or the current price version is null.
 type ModelItem {
-	ID              string         `json:"id"`
-	ModelName       string         `json:"model_name"`
-	Provider        string         `json:"provider"`
-	Modalities      []string       `json:"modalities"`
-	ContextWindow   int            `json:"context_window"`
-	MaxOutputTokens int            `json:"max_output_tokens"`
-	Status          string         `json:"status"`
-	DeprecatedAt    *string        `json:"deprecated_at"`
-	Price           ModelPriceItem `json:"price"`
-	BillingUnit     string         `json:"billing_unit"`
-	Created         int64          `json:"created"`
+	ID                string         `json:"id"`
+	ModelName         string         `json:"model_name"`
+	Provider          string         `json:"provider"`
+	Modalities        []string       `json:"modalities"`
+	ContextWindow     int            `json:"context_window"`
+	MaxOutputTokens   int            `json:"max_output_tokens"`
+	Status            string         `json:"status"`
+	DeprecatedAt      *string        `json:"deprecated_at"`
+	Price             ModelPriceItem `json:"price"`
+	PTMultiplierMicro int64          `json:"pt_multiplier_micro"`
+	PTInputPrice      *int64         `json:"pt_input_price"`
+	PTOutputPrice     *int64         `json:"pt_output_price"`
+	PTCacheReadPrice  *int64         `json:"pt_cache_read_price"`
+	BillingUnit       string         `json:"billing_unit"`
+	Created           int64          `json:"created"`
 }
 
 type ModelListResp {
 	Items      []ModelItem `json:"items"`
 	NextCursor *string     `json:"next_cursor"`
+}
+
+// ModelsQuery extends the shared cursor pagination query with the model
+// catalog sort and budget filters (docs/api/console-api.md §2.8).
+type ModelsQuery {
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+	Sort   string `form:"sort,optional"` // name (default) | price
+	Budget string `form:"budget,optional"` // all (default) | non_budget | budget
+}
+
+type ModelPriceExtreme {
+	ModelName  string `json:"model_name"`
+	InputPrice int64  `json:"input_price"`
+}
+
+// ModelSummaryResp is GET /models/summary: callable model counts and the
+// highest / lowest current input price (null when no callable model has a
+// current price version).
+type ModelSummaryResp {
+	AvailableCount int64              `json:"available_count"`
+	NonBudgetCount int64              `json:"non_budget_count"`
+	MaxInputPrice  *ModelPriceExtreme `json:"max_input_price"`
+	MinInputPrice  *ModelPriceExtreme `json:"min_input_price"`
 }
 
 type AuditEventsQuery {
@@ -509,6 +698,103 @@ type AuditEventItem {
 type AuditEventListResp {
 	Items      []AuditEventItem `json:"items"`
 	NextCursor *string          `json:"next_cursor"`
+}
+
+// ---------------------------------------------------------------------------
+// Personal API Key (docs/api/console-api.md §2.9, ADR-0023)
+// ---------------------------------------------------------------------------
+// PersonalAPIKeyItem is the metadata view of the session user's current
+// non-revoked Personal API Key. It never carries the plaintext or hash.
+type PersonalAPIKeyItem {
+	KeyID       string  `json:"key_id"`
+	Last4       string  `json:"last4"`
+	Masked      string  `json:"masked"`
+	Status      string  `json:"status"`
+	CreatedAt   string  `json:"created_at"`
+	LastUsedAt  *string `json:"last_used_at"`
+	ProjectID   string  `json:"project_id"`
+	ProjectName string  `json:"project_name"`
+}
+
+// PersonalAPIKeyResp is GET /personal/api-key: the caller's own key metadata
+// (null when none) and whether the org has an active Project to bind to.
+type PersonalAPIKeyResp {
+	Key              *PersonalAPIKeyItem `json:"key"`
+	HasActiveProject bool                `json:"has_active_project"`
+}
+
+// PersonalAPIKeySecretResp carries the one-time plaintext on create/rotate.
+type PersonalAPIKeySecretResp {
+	Key    PersonalAPIKeyItem `json:"key"`
+	Secret string             `json:"secret"`
+}
+
+// ---------------------------------------------------------------------------
+// Personal usage (docs/api/console-api.md §2.11, ADR-0023)
+// ---------------------------------------------------------------------------
+// PersonalUsageQuery is GET /personal/usage: the caller's own usage over an
+// RFC 3339 UTC range of at most 30 days (default: last 24h), hour/day buckets
+// and an optional model filter (internal model_id or public model_name).
+type PersonalUsageQuery {
+	Granularity string `form:"granularity,optional"`
+	Model       string `form:"model,optional"`
+	From        string `form:"from,optional"`
+	To          string `form:"to,optional"`
+}
+
+// PersonalUsageModelSlice is one model's share of a bucket (「总量 / 按模型」).
+type PersonalUsageModelSlice {
+	ModelID     string `json:"model_id"`
+	ModelName   string `json:"model_name"`
+	Requests    int64  `json:"requests"`
+	TotalTokens int64  `json:"total_tokens"`
+	PTMicro     int64  `json:"pt_micro"`
+}
+
+// PersonalUsageBucket is one ascending UTC hour/day bucket.
+type PersonalUsageBucket {
+	BucketStart string                    `json:"bucket_start"`
+	Requests    int64                     `json:"requests"`
+	TotalTokens int64                     `json:"total_tokens"`
+	PTMicro     int64                     `json:"pt_micro"`
+	Models      []PersonalUsageModelSlice `json:"models"`
+}
+
+// PersonalUsageTotals is the caller's range total.
+type PersonalUsageTotals {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
+// PersonalUsageModelRow is one row of the range's 按模型细分 breakdown.
+// CacheHitRate is cache_read / (input + cache_read), null when the
+// denominator is 0; Share is the fraction of the range's pt_micro (0 when
+// the range total is 0).
+type PersonalUsageModelRow {
+	ModelID         string   `json:"model_id"`
+	ModelName       string   `json:"model_name"`
+	Requests        int64    `json:"requests"`
+	InputTokens     int64    `json:"input_tokens"`
+	CacheReadTokens int64    `json:"cache_read_tokens"`
+	TotalTokens     int64    `json:"total_tokens"`
+	CacheHitRate    *float64 `json:"cache_hit_rate"`
+	PTMicro         int64    `json:"pt_micro"`
+	Share           float64  `json:"share"`
+}
+
+// PersonalUsageResp is GET /personal/usage: the caller's own totals, ascending
+// hour/day buckets with per-model slices and the range's by-model breakdown.
+// Model echoes the resolved internal model id when a model filter is applied.
+type PersonalUsageResp {
+	Granularity string                  `json:"granularity"`
+	From        string                  `json:"from"`
+	To          string                  `json:"to"`
+	Model       string                  `json:"model"`
+	Totals      PersonalUsageTotals     `json:"totals"`
+	Buckets     []PersonalUsageBucket   `json:"buckets"`
+	ByModel     []PersonalUsageModelRow `json:"by_model"`
 }
 
 // ---------------------------------------------------------------------------
@@ -599,6 +885,9 @@ service console-api {
 
 	@handler PatchMember
 	patch /members/:id (PatchMemberReq) returns (MemberItem)
+
+	@handler PatchMemberPersonalQuota
+	patch /members/:id/personal-quota (PatchMemberPersonalQuotaReq) returns (MemberItem)
 
 	@handler RemoveMember
 	delete /members/:id (MemberIDReq) returns (StatusResp)
@@ -730,7 +1019,10 @@ service console-api {
 )
 service console-api {
 	@handler ListModels
-	get /models (ListQuery) returns (ModelListResp)
+	get /models (ModelsQuery) returns (ModelListResp)
+
+	@handler GetModelSummary
+	get /models/summary returns (ModelSummaryResp)
 }
 
 @server (
@@ -741,5 +1033,59 @@ service console-api {
 service console-api {
 	@handler ListAuditEvents
 	get /audit-events (AuditEventsQuery) returns (AuditEventListResp)
+}
+
+// Personal endpoints act only on the session user in the session's current
+// Organization (all active roles, including Viewer; docs/api/console-api.md §3).
+@server (
+	group:      personal
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
+)
+service console-api {
+	@handler GetPersonalAPIKey
+	get /personal/api-key returns (PersonalAPIKeyResp)
+
+	@handler CreatePersonalAPIKey
+	post /personal/api-key returns (PersonalAPIKeySecretResp)
+
+	@handler RotatePersonalAPIKey
+	post /personal/api-key/rotate returns (PersonalAPIKeySecretResp)
+
+	@handler GetPersonalQuota
+	get /personal/quota returns (PersonalQuotaResp)
+
+	@handler GetPersonalUsage
+	get /personal/usage (PersonalUsageQuery) returns (PersonalUsageResp)
+
+	@handler CreatePersonalQuotaRequest
+	post /personal/quota-requests (CreateQuotaRequestReq) returns (QuotaRequestItem)
+
+	@handler ListPersonalQuotaRequests
+	get /personal/quota-requests (PersonalQuotaRequestsQuery) returns (QuotaRequestListResp)
+
+	@handler CancelPersonalQuotaRequest
+	post /personal/quota-requests/:id/cancel (QuotaRequestIDReq) returns (QuotaRequestItem)
+}
+
+// Owner/Admin Quota Request review (docs/api/console-api.md §2.11, §3):
+// pending (default) / approved / rejected / cancelled / all filter, approve
+// (sets the member's Personal Quota to the requested value in the same
+// transaction) and reject (optional note). A member cannot approve or reject
+// their own request (403).
+@server (
+	group:      quotarequests
+	prefix:     /console/api
+	middleware: AuthMiddleware,CSRFMiddleware,RBACMiddleware
+)
+service console-api {
+	@handler ListQuotaRequests
+	get /quota-requests (QuotaRequestsQuery) returns (AdminQuotaRequestListResp)
+
+	@handler ApproveQuotaRequest
+	post /quota-requests/:id/approve (QuotaRequestIDReq) returns (AdminQuotaRequestItem)
+
+	@handler RejectQuotaRequest
+	post /quota-requests/:id/reject (RejectQuotaRequestReq) returns (AdminQuotaRequestItem)
 }
 

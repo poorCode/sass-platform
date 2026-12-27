@@ -1,22 +1,22 @@
 /**
- * Shared Recharts styling for the chart primitives: grid stroke `#ccc` (drawn
- * lighter than opaque), tick text `#666`, chart ramp from globals.css
- * (`--chart-2` `#005fce`, `--chart-3` accent blue, `--chart-4` `#42acff`),
- * and the hover cursor colours.
+ * Shared Recharts styling for the chart primitives. Colours come from the
+ * theme-aware CSS variables in globals.css (`--chart-grid`, `--chart-tick`,
+ * `--chart-bar-cursor`, `--chart-line-cursor`, `--chart-*`) so charts follow
+ * the light / dark theme.
  */
-export const CHART_GRID_STROKE = "#ccc";
-/** The grid lines paint at roughly 40% strength over white. */
+export const CHART_GRID_STROKE = "var(--chart-grid)";
+/** The grid lines paint at roughly 40% strength over the surface. */
 export const CHART_GRID_STROKE_OPACITY = 0.4;
-export const CHART_TICK_FILL = "#666";
+export const CHART_TICK_FILL = "var(--chart-tick)";
 /** Axis tick labels measure 10px. */
 export const CHART_TICK_FONT_SIZE = 10;
 
-/** Bar chart hover cursor band fill (light grey column). */
-export const CHART_BAR_CURSOR_FILL = "#f3f3f4";
+/** Bar chart hover cursor band fill. */
+export const CHART_BAR_CURSOR_FILL = "var(--chart-bar-cursor)";
 /** Line chart hover cursor stroke (dashed vertical line). */
-export const CHART_LINE_CURSOR_STROKE = "#94949c";
+export const CHART_LINE_CURSOR_STROKE = "var(--chart-line-cursor)";
 
-/** Recharts axis tick props: 10px, `#666`. */
+/** Recharts axis tick props: 10px, theme tick colour. */
 export const CHART_TICK_PROPS = {
   fill: CHART_TICK_FILL,
   fontSize: CHART_TICK_FONT_SIZE,

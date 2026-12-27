@@ -9,13 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
+	"github.com/poorCode/sass-platform/backend/internal/pgerr"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
+	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 )
@@ -72,6 +73,7 @@ type RevokeInvitationInput struct {
 
 // ListInvitationsInput is the input of ListInvitations.
 type ListInvitationsInput struct {
+	Q      string
 	Limit  int
 	Cursor string
 }
@@ -233,7 +235,7 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *auth.Session, in C
 			(org_id, inv_id, email, role, token_hash, invited_by, status, expires_at, resend_count, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, 0, $8, $8)`,
 		invID, email, in.Role, hash, sess.UserID, expiresAt, now); err != nil {
-		if isUniqueViolation(err) {
+		if pgerr.IsUniqueViolation(err) {
 			return nil, apperror.Conflict("")
 		}
 		return nil, fmt.Errorf("org: create invitation insert: %w", err)
@@ -434,6 +436,10 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 			return nil, pagination.CursorError()
 		}
 	}
+	var qPattern any
+	if q := strings.TrimSpace(in.Q); q != "" {
+		qPattern = sqllike.Contains(q)
+	}
 	scope, err := scopeFor(sess)
 	if err != nil {
 		return nil, err
@@ -445,9 +451,10 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 		FROM invitations
 		WHERE org_id = $1
 		  AND ($2::timestamptz IS NULL OR (created_at, inv_id) < ($2, $3))
+		  AND ($4::text IS NULL OR email ILIKE $4)
 		ORDER BY created_at DESC, inv_id DESC
-		LIMIT $4`,
-		nullableTime(cursorCreated), cursorID, limit+1)
+		LIMIT $5`,
+		nullableTime(cursorCreated), cursorID, qPattern, limit+1)
 	if err != nil {
 		return nil, fmt.Errorf("org: list invitations: %w", err)
 	}
@@ -483,11 +490,4 @@ func encodeTimeIDCursor(t time.Time, id string) string {
 // decodeTimeIDCursor decodes a cursor produced by encodeTimeIDCursor.
 func decodeTimeIDCursor(raw string) (time.Time, string, error) {
 	return pagination.DecodeTimeIDCursorRaw(raw)
-}
-
-// isUniqueViolation reports whether err is a PostgreSQL unique_violation
-// (SQLSTATE 23505).
-func isUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }

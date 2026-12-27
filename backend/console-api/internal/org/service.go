@@ -20,11 +20,14 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
+	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
+	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 // Config is the org service configuration.
@@ -32,6 +35,9 @@ type Config struct {
 	// SiteOrigin is the console web origin used to build invitation links
 	// (e.g. https://console.example.com/invite/<token>).
 	SiteOrigin string
+	// DefaultPersonalQuotaMicro is the platform default personal quota in
+	// micro-pt; non-positive falls back to 200 pt (ADR-0023).
+	DefaultPersonalQuotaMicro int64
 }
 
 // Org is the organization view (GET/PATCH /org).
@@ -51,19 +57,35 @@ type RenameOrgInput struct {
 
 // Service implements the org / member / invitation use cases.
 type Service struct {
-	db    *sql.DB
-	clk   clock.Clock
-	cfg   Config
-	audit *audit.Writer
+	db            *sql.DB
+	rds           *redis.Redis
+	clk           clock.Clock
+	cfg           Config
+	audit         *audit.Writer
+	personalQuota *personalquota.Service
 }
 
-// NewService creates the org Service.
-func NewService(db *sql.DB, clk clock.Clock, cfg Config) *Service {
+// NewService creates the org Service. rds may be nil (gateway auth-cache
+// invalidation on membership removal/leave becomes a no-op).
+func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
 	cfg.SiteOrigin = strings.TrimRight(cfg.SiteOrigin, "/")
-	return &Service{db: db, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{
+		db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now),
+		personalQuota: personalquota.NewService(db, clk, personalquota.Config{DefaultMonthlyPTMicro: cfg.DefaultPersonalQuotaMicro}),
+	}
+}
+
+// invalidateMemberPersonalKeyAuthCache deletes the gateway auth-cache entries
+// of every Personal API Key of (orgID, userID) after the commit. Membership
+// status is part of the gateway's cached auth decision for personal keys
+// (ADR-0023, data-plane-gateway §2), so a removed/left member's key must fail
+// immediately rather than after the 60s positive TTL. Delegates to the shared
+// apikey helper (tenant-scoped query; errors logged).
+func (s *Service) invalidateMemberPersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
+	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, userID)
 }
 
 // callerMembership loads the caller's live active membership in the session's

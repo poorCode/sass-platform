@@ -156,7 +156,7 @@ func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 		if ok, err := le.Heartbeat(ctx); err != nil || !ok {
 			t.Errorf("in-flight heartbeat after quota decrease = %v, %v", ok, err)
 		}
-		if _, err := le.Release(ctx, 50); err != nil {
+		if _, err := le.Release(ctx, ratelimit.ReleaseUsage{Tokens: 50}); err != nil {
 			t.Errorf("in-flight release after quota decrease: %v", err)
 		}
 	}
@@ -169,7 +169,7 @@ func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 	if !next.Allowed {
 		t.Fatalf("new request after in-flight finished rejected: %s", next.Dimension)
 	}
-	if _, err := next.Lease.Release(ctx, 10); err != nil {
+	if _, err := next.Lease.Release(ctx, ratelimit.ReleaseUsage{Tokens: 10}); err != nil {
 		t.Fatal(err)
 	}
 }
