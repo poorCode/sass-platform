@@ -4,7 +4,7 @@ import { gotoAuthenticated, isDesktop, loadSeed, login, tint } from "./helpers";
 // The desktop sidebar only exists at >768px (Tailwind `md`).
 test.skip(({ viewport }) => !isDesktop({ viewport }), "desktop sidebar");
 
-const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员"];
+const MAIN_NAV_LABELS = ["概览", "APIKey", "用量", "调用记录", "项目", "成员", "模型价格"];
 
 test.describe("sidebar (desktop)", () => {
   test("is 240px wide with the same #f5f5f5 background as the page", async ({

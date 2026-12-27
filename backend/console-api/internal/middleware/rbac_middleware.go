@@ -76,7 +76,8 @@ var routePermissions = map[routeKey]rbac.Permission{
 	{http.MethodGet, "/console/api/call-records"}:             rbac.Read,
 	{http.MethodGet, "/console/api/call-records/:request_id"}: rbac.Read,
 	// Model catalog.
-	{http.MethodGet, "/console/api/models"}: rbac.Read,
+	{http.MethodGet, "/console/api/models"}:         rbac.Read,
+	{http.MethodGet, "/console/api/models/summary"}: rbac.Read,
 	// Audit events.
 	{http.MethodGet, "/console/api/audit-events"}: rbac.AuditRead,
 }

@@ -37,7 +37,7 @@
 | `quota.updated` | `rpm`、`tpm`、`concurrency`、`monthly_token_quota` |
 | `org.created` / `renamed` / `suspended` / `resumed` | `name`、`status` |
 | `user.disabled` / `enabled` / `password_reset` | `status`（`password_reset` 不含任何密码/令牌） |
-| `model.created` / `updated` / `status_changed` / `price_added` | `model_name`、`provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`status`、`deprecated_at`、`effective_from`、`effective_to`、各价格分项（**绝不含价格之外的凭据**） |
+| `model.created` / `updated` / `status_changed` / `price_added` | `model_name`、`provider`、`router_model_id`、`modalities`、`context_window`、`max_output_tokens`、`status`、`deprecated_at`、`pt_multiplier_micro`、`effective_from`、`effective_to`、各价格分项（**绝不含价格之外的凭据**） |
 | `price` 新增 / `quota` 修改（ops） | 同上字段 |
 | `login.succeeded` / `login.failed` / `logout` / `password.changed` / `session.org_switched` | 无（仅动作与目标） |
 | `ops_admin.created` / `disabled` / `enabled` / `password_reset`（`opsctl`） | `email`（掩码）、`status` |

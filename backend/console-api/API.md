@@ -18,7 +18,7 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 - Errors: `{"error":{"message","type","param","code","request_id"}}`
   (`docs/api/console-api.md` §5).
 
-## Endpoints (46 API endpoints + 2 health probes)
+## Endpoints (47 API endpoints + 2 health probes)
 
 | Group | Method | Path | Handler | Logic |
 |---|---|---|---|---|
@@ -68,7 +68,8 @@ Design source: `docs/api/console-api.md` (§2 endpoints, §4 pagination,
 | usage | GET | `/console/api/usage/exports/:id/download` | `usage.DownloadUsageExportHandler` | stream completed CSV export |
 | callrecords | GET | `/console/api/call-records` | `callrecords.ListCallRecordsHandler` | call records (filters, cursor, default 24h) |
 | callrecords | GET | `/console/api/call-records/:request_id` | `callrecords.GetCallRecordHandler` | call record detail (+ UsageEvent link) |
-| models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price (no `router_model_id`) |
+| models | GET | `/console/api/models` | `models.ListModelsHandler` | callable models + current price + pt multiplier/discounted pt prices (`sort`, `budget`, `q`; no `router_model_id`) |
+| models | GET | `/console/api/models/summary` | `models.GetModelSummaryHandler` | callable / non-budget counts + max/min current input price |
 | audit | GET | `/console/api/audit-events` | `audit.ListAuditEventsHandler` | audit events (Owner/Admin), filters + cursor |
 
 > IMP-04 generates the handler/logic skeletons and types. The business logic
@@ -216,10 +217,21 @@ events and client-errors (`internal/quota`, `internal/usage`,
   `usage_note`, `upstream_error`) plus `usage_event_found` and the
   `usage_event` locator (`request_id`, `found`, `status` from `usage_events`);
   cross-org/unknown → 404.
-- `GET /models`: `active` + `deprecated` models (ordered by `model_name`,
-  cursor-paginated; `q` case-insensitive substring on `model_name`) with the price version effective now
-  (`effective_from <= now < effective_to`) and `billing_unit=per_1m_tokens`;
+- `GET /models`: `active` + `deprecated` models with the price version effective now
+  (`effective_from <= now < effective_to`), `billing_unit=per_1m_tokens`,
+  `pt_multiplier_micro`, and discounted pt unit prices (`pt_input_price`,
+  `pt_output_price`, `pt_cache_read_price`, `pt_cache_write_price` — current
+  price × multiplier half-up; null when the source price or current version is
+  null). `q` is a case-insensitive substring on `model_name`; `sort=name|price`
+  (default `name`; `price` = current input price ascending, ties by
+  `model_name`, no-price models last; cursor tagged with the sort key);
+  `budget=all|non_budget|budget` (`non_budget` = multiplier 0). Invalid
+  `sort`/`budget`/mismatched cursor → 400 `validation_failed`.
   `router_model_id` is never exposed; `disabled`/`retired` are hidden.
+- `GET /models/summary`: `available_count`, `non_budget_count`,
+  `max_input_price` / `min_input_price` (`{model_name, input_price}` or null;
+  counts cover all callable models, extremes only those with a current price).
+  RBAC: any active member (`Read`).
 - `GET /audit-events`: Owner/Admin only (Developer/Viewer 403 `forbidden`);
   filters `from`/`to`/`actor`/`action`/`target` (`type:id` or bare id), cursor
   pagination (`created_at DESC, event_id DESC`); returns `before`/`after` as

@@ -4,7 +4,9 @@ import {
   formatDate,
   formatDuration,
   formatMoney,
+  formatMultiplier,
   formatPercent,
+  formatPt,
   formatRole,
   formatTime,
   formatTokens,
@@ -119,5 +121,31 @@ describe("formatRole", () => {
   it("falls back to the raw value for unknown roles", () => {
     expect(formatRole("custom")).toBe("custom");
     expect(formatRole("")).toBe("—");
+  });
+});
+
+describe("formatPt / formatMultiplier (pt budget)", () => {
+  it("formats integer micro-pt as pt with 2 to 6 decimals", () => {
+    expect(formatPt(0)).toBe("0.00");
+    expect(formatPt(1_000_000)).toBe("1.00");
+    expect(formatPt(1_500_000)).toBe("1.50");
+    expect(formatPt(250_000)).toBe("0.25");
+    expect(formatPt(375_000)).toBe("0.375");
+    expect(formatPt(1_234_567)).toBe("1.234567");
+    expect(formatPt(12_345)).toBe("0.012345");
+    expect(formatPt(123_456_789_000)).toBe("123,456.789");
+    expect(formatPt(-1_500_000)).toBe("-1.50");
+    expect(formatPt(Number.NaN)).toBe("—");
+    expect(formatPt(null)).toBe("—");
+  });
+
+  it("formats an integer micro-unit multiplier as a 6-decimal number", () => {
+    expect(formatMultiplier(1_000_000)).toBe("1.000000");
+    expect(formatMultiplier(0)).toBe("0.000000");
+    expect(formatMultiplier(1_500_000)).toBe("1.500000");
+    expect(formatMultiplier(375_000)).toBe("0.375000");
+    expect(formatMultiplier(2_500_000)).toBe("2.500000");
+    expect(formatMultiplier(Number.NaN)).toBe("—");
+    expect(formatMultiplier(null)).toBe("—");
   });
 });

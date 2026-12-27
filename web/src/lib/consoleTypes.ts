@@ -149,6 +149,7 @@ export type ModelPriceItem = {
   input_price: number;
   output_price: number;
   cache_read_price: number | null;
+  cache_write_price: number | null;
   effective_from: string;
   effective_to: string | null;
 };
@@ -163,6 +164,13 @@ export type ModelItem = {
   status: string;
   deprecated_at: string | null;
   price: ModelPriceItem;
+  /** pt 倍率 (1_000_000 = 1.000000; 0 = 不扣预算模型). */
+  pt_multiplier_micro: number;
+  /** Discounted pt unit prices; null when the source price / current price is null. */
+  pt_input_price: number | null;
+  pt_output_price: number | null;
+  pt_cache_read_price: number | null;
+  pt_cache_write_price: number | null;
   billing_unit: string;
   created: number;
 };
@@ -170,6 +178,18 @@ export type ModelItem = {
 export type ModelListResp = {
   items: ModelItem[];
   next_cursor: string | null;
+};
+
+export type ModelPriceExtreme = {
+  model_name: string;
+  input_price: number;
+};
+
+export type ModelSummaryResp = {
+  available_count: number;
+  non_budget_count: number;
+  max_input_price: ModelPriceExtreme | null;
+  min_input_price: ModelPriceExtreme | null;
 };
 
 export type AuditEventItem = {

@@ -16,6 +16,8 @@ export type KpiProps = {
   title: string;
   /** 24px semibold value. */
   value: string;
+  /** Optional supporting copy under the value (e.g. a model name or hint). */
+  description?: ReactNode;
   /** Optional trend chip beside the value. */
   trend?: KpiTrend;
   /**
@@ -34,16 +36,21 @@ export type KpiProps = {
  * - Standalone KPI card: default.
  * - Stats ribbon: render `bare` KPIs inside `KpiGroup`.
  */
-export function Kpi({ title, value, trend, bare = false, className }: KpiProps) {
+export function Kpi({ title, value, description, trend, bare = false, className }: KpiProps) {
   const valueRow = (
-    <dd className="flex items-center justify-between gap-2">
-      <span className="text-2xl font-semibold leading-8 tracking-tight text-foreground">
-        {value}
+    <dd className="flex flex-col gap-1">
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-2xl font-semibold leading-8 tracking-tight text-foreground">
+          {value}
+        </span>
+        {trend ? (
+          <TrendChip color={trend.color} variant={trend.variant}>
+            {trend.value}
+          </TrendChip>
+        ) : null}
       </span>
-      {trend ? (
-        <TrendChip color={trend.color} variant={trend.variant}>
-          {trend.value}
-        </TrendChip>
+      {description ? (
+        <span className="truncate text-xs leading-4 text-muted">{description}</span>
       ) : null}
     </dd>
   );

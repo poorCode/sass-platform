@@ -107,12 +107,22 @@ func TestWhitelist_DropsDisallowedKeysAndNeverEmitsSecrets(t *testing.T) {
 			in: map[string]any{
 				"model_name": "gpt-x", "provider": "openai", "router_model_id": "openai/gpt-x",
 				"modalities": []string{"text"}, "context_window": 128000, "max_output_tokens": 4096,
-				"status": "active", "api_key": "sk-nope",
+				"status": "active", "pt_multiplier_micro": int64(1500000), "api_key": "sk-nope",
 			},
 			want: map[string]any{
 				"model_name": "gpt-x", "provider": "openai", "router_model_id": "openai/gpt-x",
 				"modalities": []string{"text"}, "context_window": 128000, "max_output_tokens": 4096,
-				"status": "active",
+				"status": "active", "pt_multiplier_micro": int64(1500000),
+			},
+		},
+		{
+			action: "model.updated",
+			in: map[string]any{
+				"model_name": "gpt-x", "provider": "openai", "pt_multiplier_micro": int64(0),
+				"api_key": "sk-nope", "password": "hunter2",
+			},
+			want: map[string]any{
+				"model_name": "gpt-x", "provider": "openai", "pt_multiplier_micro": int64(0),
 			},
 		},
 		{
@@ -465,7 +475,8 @@ func TestWhitelist_EveryContractActionIsListed(t *testing.T) {
 		"concurrency": 50, "monthly_token_quota": 10000000, "model_name": "gpt-x",
 		"provider": "openai", "router_model_id": "openai/gpt-x", "modalities": []string{"text"},
 		"context_window": 128000, "max_output_tokens": 4096, "deprecated_at": nil,
-		"effective_from": "2026-01-01T00:00:00Z", "effective_to": nil,
+		"pt_multiplier_micro": 1500000,
+		"effective_from":      "2026-01-01T00:00:00Z", "effective_to": nil,
 		"input_price": 1000000, "output_price": 2000000, "cache_read_price": 250000,
 		"cache_write_price": nil, "reasoning_price": nil, "user_id": "usr_1",
 	}

@@ -63,3 +63,37 @@ func TestCatalog_ModelNameUniqueAndPricesNonOverlapping(t *testing.T) {
 		VALUES ('mpx_empty', 'mdl_1', 1, 1, '2027-01-01 00:00:00+00', '2027-01-01 00:00:00+00')`)
 	assertPgError(t, err, "23514", "")
 }
+
+// T-PQ-08 / T-PQ-10 (schema): models.pt_multiplier_micro is a non-negative
+// integer micro-unit multiplier defaulting to 1_000_000 (1.000000); existing
+// rows default to list price and 0 is allowed (不扣预算模型).
+func TestCatalog_ModelPTMultiplierDefaultAndCheck(t *testing.T) {
+	t.Parallel()
+	db, _ := dbtest.TempDB(t)
+
+	mustExec(t, db, `INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens)
+		VALUES ('mdl_pt1', 'pt-default', 'openai', 'router-pt-1', ARRAY['text'], 128000, 4096)`)
+
+	var mult int64
+	if err := db.QueryRow(`SELECT pt_multiplier_micro FROM models WHERE id = 'mdl_pt1'`).Scan(&mult); err != nil {
+		t.Fatalf("select default pt_multiplier_micro: %v", err)
+	}
+	if mult != 1000000 {
+		t.Fatalf("default pt_multiplier_micro = %d, want 1000000", mult)
+	}
+
+	// 0 = 不扣预算模型 is valid; a fractional multiplier is stored exactly.
+	mustExec(t, db, `INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, pt_multiplier_micro)
+		VALUES ('mdl_pt0', 'pt-zero', 'internal', 'router-pt-0', ARRAY['text'], 8000, 1000, 0),
+		       ('mdl_ptf', 'pt-frac', 'openai', 'router-pt-f', ARRAY['text'], 8000, 1000, 1500000)`)
+	if err := db.QueryRow(`SELECT pt_multiplier_micro FROM models WHERE id = 'mdl_ptf'`).Scan(&mult); err != nil || mult != 1500000 {
+		t.Fatalf("pt_multiplier_micro = %d (%v), want 1500000", mult, err)
+	}
+
+	// Negative multipliers violate the CHECK constraint.
+	_, err := db.Exec(`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, pt_multiplier_micro)
+		VALUES ('mdl_ptneg', 'pt-neg', 'openai', 'router-pt-n', ARRAY['text'], 8000, 1000, -1)`)
+	assertPgError(t, err, "23514", "")
+	_, err = db.Exec(`UPDATE models SET pt_multiplier_micro = -5 WHERE id = 'mdl_pt1'`)
+	assertPgError(t, err, "23514", "")
+}

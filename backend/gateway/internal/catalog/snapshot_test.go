@@ -303,3 +303,134 @@ func TestSnapshot_ZeroMonthlyQuotaIsPreserved(t *testing.T) {
 		t.Fatalf("default quota = %+v err = %v", q, err)
 	}
 }
+
+// T-PQ-08 / T-PQ-10 (gateway snapshot): each callable model carries its
+// pt_multiplier_micro and the price version effective at load time
+// (half-open [effective_from, effective_to)); multiplier and price changes
+// refresh within 1s of a catalog:version bump.
+func TestSnapshot_LoadsPTMultiplierAndCurrentPrice(t *testing.T) {
+	db, _ := dbtest.TempDB(t)
+	now := time.Now().UTC()
+	rows := []struct {
+		id, name, status string
+		multiplier       int64
+	}{
+		{"mdl_pm_a", "alpha", "active", 1_000_000},
+		{"mdl_pm_b", "beta", "deprecated", 1_500_000},
+		{"mdl_pm_c", "gamma", "active", 0},
+		{"mdl_pm_d", "delta", "disabled", 2_000_000},
+	}
+	for _, r := range rows {
+		if _, err := db.Exec(`INSERT INTO models (id, model_name, provider, router_model_id, modalities, context_window, max_output_tokens, status, pt_multiplier_micro, created_at)
+			VALUES ($1, $2, 'openai', $3, $4, 128000, 4096, $5, $6, $7)`,
+			r.id, r.name, "openai/"+r.name, []string{"text"}, r.status, r.multiplier, now); err != nil {
+			t.Fatalf("seed model %s: %v", r.id, err)
+		}
+	}
+	// alpha: past version + current + future version; the current one wins.
+	if _, err := db.Exec(`INSERT INTO model_prices (id, model_id, input_price, output_price, cache_read_price, effective_from, effective_to) VALUES
+		('mpx_pm_a1', 'mdl_pm_a', 100, 200, NULL, $1, $2),
+		('mpx_pm_a2', 'mdl_pm_a', 1000000, 2000000, 250000, $2, $3),
+		('mpx_pm_a3', 'mdl_pm_a', 3000000, 4000000, NULL, $3, NULL)`,
+		now.Add(-72*time.Hour), now.Add(-time.Hour), now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// beta: deprecated callable model with a current price.
+	if _, err := db.Exec(`INSERT INTO model_prices (id, model_id, input_price, output_price, effective_from) VALUES
+		('mpx_pm_b1', 'mdl_pm_b', 500000, 1000000, $1)`, now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// gamma: non-budget model without any price version.
+	// delta: disabled model with a price — not callable, still present in the table.
+
+	s := catalog.NewSnapshotter(db)
+	if err := s.Refresh(context.Background()); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	m, appErr := s.Resolve("alpha")
+	if appErr != nil {
+		t.Fatalf("Resolve(alpha): %v", appErr)
+	}
+	if m.PTMultiplierMicro != 1_000_000 {
+		t.Errorf("alpha PTMultiplierMicro = %d, want 1000000", m.PTMultiplierMicro)
+	}
+	if m.Price == nil || m.Price.InputPrice != 1000000 || m.Price.OutputPrice != 2000000 {
+		t.Fatalf("alpha current price = %+v, want input 1000000 output 2000000", m.Price)
+	}
+	if m.Price.CacheReadPrice == nil || *m.Price.CacheReadPrice != 250000 {
+		t.Errorf("alpha cache_read_price = %v, want 250000", m.Price.CacheReadPrice)
+	}
+	if !m.Price.EffectiveFrom.Equal(now.Add(-time.Hour)) || m.Price.EffectiveTo == nil || !m.Price.EffectiveTo.Equal(now.Add(time.Hour)) {
+		t.Errorf("alpha price interval = [%v, %v)", m.Price.EffectiveFrom, m.Price.EffectiveTo)
+	}
+
+	beta, appErr := s.Resolve("beta")
+	if appErr != nil {
+		t.Fatalf("Resolve(beta): %v", appErr)
+	}
+	if beta.PTMultiplierMicro != 1_500_000 || beta.Price == nil || beta.Price.InputPrice != 500000 || beta.Price.OutputPrice != 1000000 {
+		t.Fatalf("beta = multiplier %d price %+v", beta.PTMultiplierMicro, beta.Price)
+	}
+	if beta.Price.EffectiveTo != nil {
+		t.Errorf("beta open-ended price effective_to = %v, want nil", beta.Price.EffectiveTo)
+	}
+
+	gamma, appErr := s.Resolve("gamma")
+	if appErr != nil {
+		t.Fatalf("Resolve(gamma): %v", appErr)
+	}
+	if gamma.PTMultiplierMicro != 0 || gamma.Price != nil {
+		t.Fatalf("gamma = multiplier %d price %+v, want 0 / nil", gamma.PTMultiplierMicro, gamma.Price)
+	}
+	if _, appErr := s.Resolve("delta"); appErr == nil || appErr.Code != "model_not_found" {
+		t.Fatalf("disabled delta resolved: %v", appErr)
+	}
+
+	// A multiplier write + catalog:version bump refreshes the snapshot within 1s.
+	rds := dbtest.Redis(t)
+	live := catalog.NewSnapshotterWithConfig(db, rds, catalog.Config{
+		RefreshInterval:     time.Hour,
+		VersionPollInterval: 20 * time.Millisecond,
+	})
+	if _, err := ratelimit.BumpCatalogVersion(context.Background(), rds); err != nil {
+		t.Fatal(err)
+	}
+	if err := live.Bootstrap(context.Background()); err != nil {
+		t.Fatalf("Bootstrap: %v", err)
+	}
+	live.Start()
+	defer live.Stop()
+
+	if _, err := db.Exec(`UPDATE models SET pt_multiplier_micro = 0 WHERE id = 'mdl_pm_a'`); err != nil {
+		t.Fatal(err)
+	}
+	// Bring the future pricing forward (a2 closes, a3 becomes current) inside
+	// one transaction so the deferred exclusion constraint sees the final state.
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE model_prices SET effective_to = $1 WHERE id = 'mpx_pm_a2'`, now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`UPDATE model_prices SET effective_from = $1 WHERE id = 'mpx_pm_a3'`, now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ratelimit.BumpCatalogVersion(context.Background(), rds); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m2, appErr := live.Resolve("alpha")
+		if appErr == nil && m2.PTMultiplierMicro == 0 && m2.Price != nil && m2.Price.InputPrice == 3000000 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("snapshot did not refresh multiplier/price within 1s of catalog:version bump")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

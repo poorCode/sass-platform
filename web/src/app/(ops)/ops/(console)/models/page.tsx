@@ -5,9 +5,11 @@ import { CursorPagination, EmptyState } from "@/components/ui";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import {
   MODEL_STATUSES,
+  formatModelMultiplier,
   modelStatusLabel,
   modelStatusTone,
   priceSummary,
+  ptMultiplierSummary,
   type OpsModelItem,
   type OpsModelListResponse,
 } from "@/lib/opsModel";
@@ -91,11 +93,12 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
       ) : (
         <Table>
           <Table.ScrollContainer>
-            <Table.Content aria-label="模型列表" className="min-w-[1040px]">
+            <Table.Content aria-label="模型列表" className="min-w-[1160px]">
               <Table.Header>
                 <Table.Column isRowHeader>模型名称</Table.Column>
                 <Table.Column>提供方</Table.Column>
                 <Table.Column>状态</Table.Column>
+                <Table.Column>pt 倍率</Table.Column>
                 <Table.Column>上下文窗口</Table.Column>
                 <Table.Column>输出上限</Table.Column>
                 <Table.Column>当前生效价格</Table.Column>
@@ -136,6 +139,17 @@ function ModelRow({ model }: { model: OpsModelItem }) {
       <Table.Cell>{model.provider}</Table.Cell>
       <Table.Cell>
         <OpsStatusChip label={modelStatusLabel(model.status)} tone={modelStatusTone(model.status)} />
+      </Table.Cell>
+      <Table.Cell>
+        <span
+          className="text-sm text-muted"
+          title={ptMultiplierSummary(model.pt_multiplier_micro)}
+          data-testid="pt-multiplier"
+        >
+          {model.pt_multiplier_micro === 0
+            ? "不扣预算"
+            : formatModelMultiplier(model.pt_multiplier_micro)}
+        </span>
       </Table.Cell>
       <Table.Cell>{model.context_window.toLocaleString("en-US")}</Table.Cell>
       <Table.Cell>{model.max_output_tokens.toLocaleString("en-US")}</Table.Cell>

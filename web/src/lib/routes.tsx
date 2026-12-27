@@ -7,6 +7,7 @@ import {
   KeyIcon,
   ListIcon,
   LogOutIcon,
+  TagIcon,
   UsersIcon,
   type IconProps,
 } from "@/components/icons";
@@ -54,7 +55,7 @@ export type ActionRoute = RouteEntryBase & {
 export type RouteEntry = LinkRoute | ActionRoute;
 
 /**
- * Route Config entries (docs/architecture/console-ia.md §2): six main routes
+ * Route Config entries (docs/architecture/console-ia.md §2): seven main routes
  * plus the footer group (接入文档 link and the 退出登录 action). The logout
  * action's `onSelect` is wired by the Sidebar to the console session logout
  * (`POST /console/api/auth/logout` via the app shell).
@@ -106,6 +107,14 @@ export const ROUTES: readonly RouteEntry[] = [
     href: "/members",
     title: "成员与组织",
     icon: UsersIcon,
+    group: "main",
+  },
+  {
+    id: "models",
+    label: "模型价格",
+    href: "/models",
+    title: "模型价格",
+    icon: TagIcon,
     group: "main",
   },
   {

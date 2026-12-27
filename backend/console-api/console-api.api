@@ -457,32 +457,67 @@ type CallRecordDetailResp {
 // Model catalog & audit (docs/api/console-api.md §2.8)
 // ---------------------------------------------------------------------------
 type ModelPriceItem {
-	InputPrice     int64   `json:"input_price"`
-	OutputPrice    int64   `json:"output_price"`
-	CacheReadPrice *int64  `json:"cache_read_price"`
-	EffectiveFrom  string  `json:"effective_from"`
-	EffectiveTo    *string `json:"effective_to"`
+	InputPrice      int64   `json:"input_price"`
+	OutputPrice     int64   `json:"output_price"`
+	CacheReadPrice  *int64  `json:"cache_read_price"`
+	CacheWritePrice *int64  `json:"cache_write_price"`
+	EffectiveFrom   string  `json:"effective_from"`
+	EffectiveTo     *string `json:"effective_to"`
 }
 
 // ModelItem is the public catalog view; router_model_id is never exposed.
 // ID is the public model name (model_name), matching GET /v1/models id.
+// PTMultiplierMicro is the pt 倍率 (1_000_000 = 1.000000; 0 = 不扣预算模型);
+// the pt_*_price fields are the discounted pt unit prices (current price ×
+// multiplier, half-up integer micro-units), null when the source price
+// component or the current price version is null.
 type ModelItem {
-	ID              string         `json:"id"`
-	ModelName       string         `json:"model_name"`
-	Provider        string         `json:"provider"`
-	Modalities      []string       `json:"modalities"`
-	ContextWindow   int            `json:"context_window"`
-	MaxOutputTokens int            `json:"max_output_tokens"`
-	Status          string         `json:"status"`
-	DeprecatedAt    *string        `json:"deprecated_at"`
-	Price           ModelPriceItem `json:"price"`
-	BillingUnit     string         `json:"billing_unit"`
-	Created         int64          `json:"created"`
+	ID                string         `json:"id"`
+	ModelName         string         `json:"model_name"`
+	Provider          string         `json:"provider"`
+	Modalities        []string       `json:"modalities"`
+	ContextWindow     int            `json:"context_window"`
+	MaxOutputTokens   int            `json:"max_output_tokens"`
+	Status            string         `json:"status"`
+	DeprecatedAt      *string        `json:"deprecated_at"`
+	Price             ModelPriceItem `json:"price"`
+	PTMultiplierMicro int64          `json:"pt_multiplier_micro"`
+	PTInputPrice      *int64         `json:"pt_input_price"`
+	PTOutputPrice     *int64         `json:"pt_output_price"`
+	PTCacheReadPrice  *int64         `json:"pt_cache_read_price"`
+	PTCacheWritePrice *int64         `json:"pt_cache_write_price"`
+	BillingUnit       string         `json:"billing_unit"`
+	Created           int64          `json:"created"`
 }
 
 type ModelListResp {
 	Items      []ModelItem `json:"items"`
 	NextCursor *string     `json:"next_cursor"`
+}
+
+// ModelsQuery extends the shared cursor pagination query with the model
+// catalog sort and budget filters (docs/api/console-api.md §2.8).
+type ModelsQuery {
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+	Sort   string `form:"sort,optional"` // name (default) | price
+	Budget string `form:"budget,optional"` // all (default) | non_budget | budget
+}
+
+type ModelPriceExtreme {
+	ModelName  string `json:"model_name"`
+	InputPrice int64  `json:"input_price"`
+}
+
+// ModelSummaryResp is GET /models/summary: callable model counts and the
+// highest / lowest current input price (null when no callable model has a
+// current price version).
+type ModelSummaryResp {
+	AvailableCount int64              `json:"available_count"`
+	NonBudgetCount int64              `json:"non_budget_count"`
+	MaxInputPrice  *ModelPriceExtreme `json:"max_input_price"`
+	MinInputPrice  *ModelPriceExtreme `json:"min_input_price"`
 }
 
 type AuditEventsQuery {
@@ -732,7 +767,10 @@ service console-api {
 )
 service console-api {
 	@handler ListModels
-	get /models (ListQuery) returns (ModelListResp)
+	get /models (ModelsQuery) returns (ModelListResp)
+
+	@handler GetModelSummary
+	get /models/summary returns (ModelSummaryResp)
 }
 
 @server (

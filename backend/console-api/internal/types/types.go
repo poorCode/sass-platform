@@ -275,17 +275,22 @@ type MemberListResp struct {
 }
 
 type ModelItem struct {
-	ID              string         `json:"id"`
-	ModelName       string         `json:"model_name"`
-	Provider        string         `json:"provider"`
-	Modalities      []string       `json:"modalities"`
-	ContextWindow   int            `json:"context_window"`
-	MaxOutputTokens int            `json:"max_output_tokens"`
-	Status          string         `json:"status"`
-	DeprecatedAt    *string        `json:"deprecated_at"`
-	Price           ModelPriceItem `json:"price"`
-	BillingUnit     string         `json:"billing_unit"`
-	Created         int64          `json:"created"`
+	ID                string         `json:"id"`
+	ModelName         string         `json:"model_name"`
+	Provider          string         `json:"provider"`
+	Modalities        []string       `json:"modalities"`
+	ContextWindow     int            `json:"context_window"`
+	MaxOutputTokens   int            `json:"max_output_tokens"`
+	Status            string         `json:"status"`
+	DeprecatedAt      *string        `json:"deprecated_at"`
+	Price             ModelPriceItem `json:"price"`
+	PTMultiplierMicro int64          `json:"pt_multiplier_micro"`
+	PTInputPrice      *int64         `json:"pt_input_price"`
+	PTOutputPrice     *int64         `json:"pt_output_price"`
+	PTCacheReadPrice  *int64         `json:"pt_cache_read_price"`
+	PTCacheWritePrice *int64         `json:"pt_cache_write_price"`
+	BillingUnit       string         `json:"billing_unit"`
+	Created           int64          `json:"created"`
 }
 
 type ModelListResp struct {
@@ -293,12 +298,33 @@ type ModelListResp struct {
 	NextCursor *string     `json:"next_cursor"`
 }
 
+type ModelPriceExtreme struct {
+	ModelName  string `json:"model_name"`
+	InputPrice int64  `json:"input_price"`
+}
+
 type ModelPriceItem struct {
-	InputPrice     int64   `json:"input_price"`
-	OutputPrice    int64   `json:"output_price"`
-	CacheReadPrice *int64  `json:"cache_read_price"`
-	EffectiveFrom  string  `json:"effective_from"`
-	EffectiveTo    *string `json:"effective_to"`
+	InputPrice      int64   `json:"input_price"`
+	OutputPrice     int64   `json:"output_price"`
+	CacheReadPrice  *int64  `json:"cache_read_price"`
+	CacheWritePrice *int64  `json:"cache_write_price"`
+	EffectiveFrom   string  `json:"effective_from"`
+	EffectiveTo     *string `json:"effective_to"`
+}
+
+type ModelSummaryResp struct {
+	AvailableCount int64              `json:"available_count"`
+	NonBudgetCount int64              `json:"non_budget_count"`
+	MaxInputPrice  *ModelPriceExtreme `json:"max_input_price"`
+	MinInputPrice  *ModelPriceExtreme `json:"min_input_price"`
+}
+
+type ModelsQuery struct {
+	Q      string `form:"q,optional"`
+	Limit  int    `form:"limit,optional"`
+	Cursor string `form:"cursor,optional"`
+	Sort   string `form:"sort,optional"`   // name (default) | price
+	Budget string `form:"budget,optional"` // all (default) | non_budget | budget
 }
 
 type OrgItem struct {

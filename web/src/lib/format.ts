@@ -143,6 +143,36 @@ export function formatPercent(
   return `${(ratio * 100).toFixed(digits)}%`;
 }
 
+/**
+ * Formats an integer micro-pt amount as pt (1 pt = 1 USD = 1,000,000
+ * micro-pt; documents/adr/0023): 2 to 6 decimals, trailing zeros trimmed
+ * below the 2nd decimal (e.g. 1.50, 0.375, 1.234567).
+ */
+export function formatPt(microPt: number | null | undefined): string {
+  if (microPt === null || microPt === undefined || !Number.isFinite(microPt)) {
+    return EM_DASH;
+  }
+  const negative = microPt < 0;
+  const abs = Math.abs(Math.round(microPt));
+  const whole = Math.floor(abs / 1_000_000);
+  let frac = (abs % 1_000_000).toString().padStart(6, "0").replace(/0+$/, "");
+  if (frac.length < 2) frac = frac.padEnd(2, "0");
+  const wholeStr = whole.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${negative ? "-" : ""}${wholeStr}.${frac}`;
+}
+
+/** Formats an integer micro-unit pt multiplier as a 6-decimal number (1_000_000 → 1.000000). */
+export function formatMultiplier(multiplierMicro: number | null | undefined): string {
+  if (multiplierMicro === null || multiplierMicro === undefined || !Number.isFinite(multiplierMicro)) {
+    return EM_DASH;
+  }
+  const negative = multiplierMicro < 0;
+  const abs = Math.abs(Math.round(multiplierMicro));
+  const whole = Math.floor(abs / 1_000_000);
+  const frac = (abs % 1_000_000).toString().padStart(6, "0");
+  return `${negative ? "-" : ""}${whole}.${frac}`;
+}
+
 const ROLE_LABELS: Record<string, string> = {
   owner: "所有者",
   admin: "管理员",

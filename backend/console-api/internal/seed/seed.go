@@ -653,6 +653,15 @@ func seedCatalog(ctx context.Context, db *sql.DB, catalogPath string) (gptID, cl
 	if claudeID, err = lookup("claude-x", "mdl_e2e_claudex"); err != nil {
 		return "", "", fmt.Errorf("seed: lookup model claude-x: %w", err)
 	}
+	// /models page fixtures: embed-x is a 不扣预算模型 (pt_multiplier_micro 0),
+	// claude-x carries a 1.5x discount (折后价) and gpt-x stays at 1.000000
+	// (原价), so the card badges, discounted pt prices, sort=price and budget
+	// filter all have deterministic fixtures. Idempotent UPDATEs.
+	for name, mult := range map[string]int64{"embed-x": 0, "claude-x": 1500000, "gpt-x": 1000000} {
+		if _, uerr := db.ExecContext(ctx, `UPDATE models SET pt_multiplier_micro = $1 WHERE model_name = $2`, mult, name); uerr != nil {
+			return "", "", fmt.Errorf("seed: set %s pt_multiplier_micro: %w", name, uerr)
+		}
+	}
 	return gptID, claudeID, nil
 }
 
