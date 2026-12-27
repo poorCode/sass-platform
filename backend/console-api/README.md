@@ -1,10 +1,10 @@
 # console-api
 
 Control-plane API service (`/console/api`), generated with goctl `--style go_zero`.
-The full contract lives in `console-api.api` (58 endpoints across auth/session,
+The full contract lives in `console-api.api` (59 endpoints across auth/session,
 org/members/invitations, projects, API keys, personal API key, personal quota,
-quota requests, quota, usage, call records, model catalog and audit); handlers,
-logic and types are generated from it.
+personal usage, quota requests, quota, usage, call records, model catalog and
+audit); handlers, logic and types are generated from it.
 Endpoint reference: `API.md`.
 
 IMP-04 defines the contract and generated skeletons. IMP-05 implements the

@@ -271,6 +271,11 @@ func RegisterHandlers(server *rest.Server, serverCtx *svc.ServiceContext) {
 					Handler: personal.GetPersonalQuotaHandler(serverCtx),
 				},
 				{
+					Method:  http.MethodGet,
+					Path:    "/personal/usage",
+					Handler: personal.GetPersonalUsageHandler(serverCtx),
+				},
+				{
 					Method:  http.MethodPost,
 					Path:    "/personal/quota-requests",
 					Handler: personal.CreatePersonalQuotaRequestHandler(serverCtx),

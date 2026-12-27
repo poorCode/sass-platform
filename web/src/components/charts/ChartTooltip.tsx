@@ -63,6 +63,8 @@ export type ChartTooltipSeries = {
   name: string;
   /** Dot colour (CSS colour or `var(--chart-*)`). */
   color: string;
+  /** Optional value formatter for the hovered numeric value (e.g. pt/tokens). */
+  valueFormatter?: (value: number | string) => string;
 };
 
 /**
@@ -79,12 +81,14 @@ export function buildSingleSeriesTooltip(
     name,
     color,
     preferLabel = true,
+    valueFormatter,
   }: {
     categoryKey: string;
     valueKey: string;
     name: string;
     color: string;
     preferLabel?: boolean;
+    valueFormatter?: (value: number | string) => string;
   },
 ): ReactElement | null {
   if (!active || !payload || payload.length === 0) return null;
@@ -92,10 +96,11 @@ export function buildSingleSeriesTooltip(
   const category = preferLabel
     ? String(label ?? row[categoryKey] ?? "")
     : String(row[categoryKey] ?? "");
+  const rawValue = (payload[0]?.value as number | string | undefined) ?? row[valueKey] ?? "";
   const rows: ChartTooltipRow[] = [
     {
       name,
-      value: (payload[0]?.value as number | string | undefined) ?? row[valueKey] ?? "",
+      value: valueFormatter ? valueFormatter(rawValue) : rawValue,
       color,
     },
   ];
@@ -109,14 +114,17 @@ export function buildSingleSeriesTooltip(
 export function buildSeriesTooltip(
   { active, label, payload }: TooltipPayloadProps,
   series: readonly ChartTooltipSeries[],
+  valueFormatter?: (value: number | string) => string,
 ): ReactElement | null {
   if (!active || !payload || payload.length === 0) return null;
   const category = String(label ?? "");
   const rows: ChartTooltipRow[] = series.map((s) => {
     const hit = payload.find((p) => p.dataKey === s.key);
+    const rawValue = (hit?.value as number | string | undefined) ?? "";
+    const format = s.valueFormatter ?? valueFormatter;
     return {
       name: s.name,
-      value: (hit?.value as number | string | undefined) ?? "",
+      value: format ? format(rawValue) : rawValue,
       color: s.color,
     };
   });

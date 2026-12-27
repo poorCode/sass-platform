@@ -59,6 +59,8 @@ export type MultiLineChartProps = {
   height?: number;
   /** Accessible label for the chart wrapper. */
   ariaLabel?: string;
+  /** Optional formatter for hovered values (e.g. pt or tokens). */
+  valueFormatter?: (value: number | string) => string;
 };
 
 /**
@@ -83,12 +85,13 @@ export function MultiLineChart({
   yAxisWidth = CHART_Y_AXIS_WIDTH,
   height = CHART_HEIGHT,
   ariaLabel,
+  valueFormatter,
 }: MultiLineChartProps) {
   const formatTick = (value: number) =>
     yTickFormatter ? yTickFormatter(value) : String(value);
 
   const tooltipContent = (props: TooltipContentProps) =>
-    buildSeriesTooltip(props, series);
+    buildSeriesTooltip(props, series, valueFormatter);
 
   return (
     <div

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { isDesktop, loadSeed, login, oneTimeSlot } from "./helpers";
+import { isDesktop, loadSeed, login, oneTimeSlot, selectCapsuleOption } from "./helpers";
 
 /**
  * T-PQ-09 (Key card part): `/personal` 「我的 API Key」 card — generate →
@@ -358,6 +358,276 @@ test.describe.serial("members personal quota column and set-quota dialog", () =>
     await expect(membersTable.getByRole("columnheader", { name: "个人额度" })).toHaveCount(0);
     await expect(membersTable.getByRole("columnheader", { name: "最后登录" })).toHaveCount(0);
     await expect(membersTable.getByRole("button", { name: "设置额度" })).toHaveCount(0);
+    await assertNoPageOverflow(page);
+  });
+});
+
+/**
+ * T-PQ-09 (usage & spend part): `/personal` 本月 KPI, the 用量与花费 section
+ * (range presets 今天/近 7 天/近 14 天/近 30 天/自定义, 开始/结束 picker, 粒度
+ * 小时/天), the two chart cards titled 今日花费（按小时）/ 今日 Tokens（按小时）
+ * with their independent 总量 / 按模型 toggles (legend per model), the 按模型
+ * 细分 table (dot, requests, tokens, cache hit rate, pt, share bar) and the
+ * `?model=` single-model daily trend deep link with 清除模型选择. Uses the
+ * isolated console-org Viewer of test index 12 whose deterministic fixture is
+ * 3 requests / 3,700 tokens / 6.00 pt on gpt-x (2,500 tokens, 25.0% cache
+ * hit, 3.50 pt, 58.3%) and claude-x (1,200 tokens, 20.0% cache hit, 2.50 pt,
+ * 41.7%), with an owner noise row that must stay invisible.
+ */
+test.describe.serial("personal usage and spend", () => {
+  test("viewer sees month KPIs, today hour charts with 总量/按模型 toggle, by-model table, range presets and the model trend deep link", async ({
+    page,
+  }, testInfo) => {
+    test.slow();
+    const seed = loadSeed();
+    // Slot index 12 is reserved for the /personal usage & spend flows.
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
+    await login(page, org.member);
+    await page.goto("/personal");
+
+    await expect(page).toHaveTitle("个人额度 · 模型开放平台");
+    await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("个人额度");
+    await assertNoPageOverflow(page);
+
+    // 本月 KPI row: 4 cards driven by the current Quota Period.
+    const kpiGrid = page.getByTestId("personal-kpi-grid");
+    await expect(kpiGrid).toBeVisible();
+    for (const [title, value] of [
+      ["本月请求", "3"],
+      ["本月 Tokens", "3,700"],
+      ["本月花费 pt", "6.00 pt"],
+      ["覆盖模型数", "2 个"],
+    ] as const) {
+      const card = kpiGrid.getByRole("group", { name: title });
+      await expect(card).toBeVisible();
+      await expect(card).toContainText(value);
+    }
+    await expect(kpiGrid.getByRole("group", { name: "本月请求" })).toContainText("起累计");
+    if (isDesktop({ viewport: page.viewportSize() })) {
+      const cols = await kpiGrid.evaluate(
+        (el) => getComputedStyle(el).gridTemplateColumns.split(" ").length,
+      );
+      expect(cols).toBe(4);
+    } else {
+      const cols = await kpiGrid.evaluate(
+        (el) => getComputedStyle(el).gridTemplateColumns.split(" ").length,
+      );
+      expect(cols).toBe(1);
+    }
+
+    // Default view: 今天 / 按小时 — two chart cards in a 2-col (desktop) grid.
+    const chartGrid = page.getByTestId("personal-chart-grid");
+    await expect(chartGrid).toBeVisible();
+    const chartCols = await chartGrid.evaluate(
+      (el) => getComputedStyle(el).gridTemplateColumns.split(" ").length,
+    );
+    expect(chartCols).toBe(isDesktop({ viewport: page.viewportSize() }) ? 2 : 1);
+
+    const ptChart = page.getByTestId("personal-pt-chart");
+    const tokensChart = page.getByTestId("personal-tokens-chart");
+    await expect(ptChart.getByRole("heading", { name: "今日花费（按小时）" })).toBeVisible();
+    await expect(tokensChart.getByRole("heading", { name: "今日 Tokens（按小时）" })).toBeVisible();
+    await expect(ptChart.getByTestId("personal-pt-chart-summary")).toContainText("本区间花费为 6.00 pt");
+    await expect(tokensChart.getByTestId("personal-tokens-chart-summary")).toContainText("区间合计 3,700 tokens");
+    // The default 总量 mode renders the single-series bar chart.
+    await expect(ptChart.locator("[data-slot='vertical-bar-chart']")).toBeVisible();
+
+    // 总量 / 按模型 toggle on the 花费 chart: the legend lists both models and
+    // the summary notes the per-model breakdown; the Tokens chart keeps its
+    // own independent toggle.
+    const ptModelToggle = ptChart.getByRole("button", { name: "按模型" });
+    await expect(ptModelToggle).toHaveAttribute("aria-pressed", "false");
+    await ptModelToggle.click();
+    await expect(ptModelToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(ptChart.getByTestId("personal-pt-chart-summary")).toContainText("按模型分组明细");
+    const legend = ptChart.locator("[data-slot='personal-pt-chart-legend']");
+    await expect(legend).toContainText("gpt-x");
+    await expect(legend).toContainText("claude-x");
+    await expect(ptChart.locator("[data-slot='multi-line-chart']")).toBeVisible();
+    await expect(tokensChart.getByRole("button", { name: "按模型" })).toHaveAttribute("aria-pressed", "false");
+    await ptChart.getByRole("button", { name: "总量" }).click();
+    await expect(ptModelToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(ptChart.locator("[data-slot='vertical-bar-chart']")).toBeVisible();
+    await tokensChart.getByRole("button", { name: "按模型" }).click();
+    await expect(tokensChart.locator("[data-slot='multi-line-chart']")).toBeVisible();
+    await expect(tokensChart.locator("[data-slot='personal-tokens-chart-legend']")).toContainText("gpt-x");
+    await tokensChart.getByRole("button", { name: "总量" }).click();
+
+    // 按模型细分 table: model dot, requests, tokens, cache hit rate, pt, share.
+    const table = page.getByRole("grid", { name: "按模型细分" });
+    await expect(table).toBeVisible();
+    for (const header of ["模型", "请求数", "TOKENS", "缓存命中", "花费 pt", "占比"]) {
+      await expect(table.getByRole("columnheader", { name: header })).toBeVisible();
+    }
+    const gptRow = table.getByRole("row").filter({ hasText: "gpt-x" });
+    await expect(gptRow).toContainText("25.0%");
+    await expect(gptRow).toContainText("3.50 pt");
+    await expect(gptRow).toContainText("58.3%");
+    await expect(gptRow).toContainText("2,500");
+    const claudeRow = table.getByRole("row").filter({ hasText: "claude-x" });
+    await expect(claudeRow).toContainText("20.0%");
+    await expect(claudeRow).toContainText("2.50 pt");
+    await expect(claudeRow).toContainText("41.7%");
+    await expect(claudeRow).toContainText("1,200");
+    // The model dot is coloured (not transparent) and the share bar is filled.
+    const dotColor = await table.locator("[data-testid^='personal-model-dot-']").first().evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    );
+    expect(dotColor).not.toBe("rgba(0, 0, 0, 0)");
+    const shareWidth = await table.locator("[data-testid^='personal-model-share-']").first().evaluate(
+      (el) => el.getBoundingClientRect().width,
+    );
+    expect(shareWidth).toBeGreaterThan(0);
+    // The owner's 99 pt noise row is never visible to the viewer.
+    await expect(table).not.toContainText("99");
+
+    // Range presets: 近 7 天 switches to day buckets (?range=7d) and the chart
+    // titles follow the granularity; 今天 restores the hour view.
+    await page.getByRole("tab", { name: "近 7 天" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d$/);
+    await expect(page.getByTestId("personal-pt-chart").getByRole("heading", { name: "花费（按天）" })).toBeVisible();
+    await expect(page.getByTestId("personal-tokens-chart").getByRole("heading", { name: "Tokens（按天）" })).toBeVisible();
+    await expect(page.getByTestId("personal-pt-chart").getByTestId("personal-pt-chart-summary")).toContainText("6.00 pt");
+    await assertNoPageOverflow(page);
+
+    for (const [label, query] of [
+      ["近 14 天", "range=14d"],
+      ["近 30 天", "range=30d"],
+    ] as const) {
+      await page.getByRole("tab", { name: label }).click();
+      await expect(page).toHaveURL(new RegExp(`\\?${query}$`));
+      await expect(page.getByTestId("personal-pt-chart").getByRole("heading", { name: "花费（按天）" })).toBeVisible();
+    }
+
+    await page.getByRole("tab", { name: "今天" }).click();
+    await expect(page).not.toHaveURL(/range=/);
+    await expect(page.getByTestId("personal-pt-chart").getByRole("heading", { name: "今日花费（按小时）" })).toBeVisible();
+    await expect(page.getByTestId("personal-tokens-chart").getByRole("heading", { name: "今日 Tokens（按小时）" })).toBeVisible();
+
+    // Custom range: selecting 自定义 reveals the start/end picker with the
+    // 30-day hint; the URL carries range=custom + UTC from/to.
+    await page.getByRole("tab", { name: "自定义" }).click();
+    await expect(page).toHaveURL(/range=custom/);
+    await expect(page.getByLabel("开始时间")).toBeVisible();
+    await expect(page.getByLabel("结束时间")).toBeVisible();
+    await expect(page.getByText("最多可查过去 30 天。", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "应用" })).toBeVisible();
+
+    // Granularity capsule switches hour/day explicitly.
+    await page.getByRole("tab", { name: "今天" }).click();
+    await selectCapsuleOption(
+      page.locator("[aria-label='用量粒度']"),
+      page.getByRole("menuitemradio", { name: "天" }),
+    );
+    await expect(page).toHaveURL(/granularity=day/);
+    await expect(page.getByTestId("personal-pt-chart").getByRole("heading", { name: "今日花费（按天）" })).toBeVisible();
+    await selectCapsuleOption(
+      page.locator("[aria-label='用量粒度']"),
+      page.getByRole("menuitemradio", { name: "小时" }),
+    );
+    await expect(page).not.toHaveURL(/granularity=/);
+
+    // Clicking the gpt-x model row navigates to the ?model= daily trend deep
+    // link (7d + day granularity for a meaningful trend from 今天).
+    await page.getByRole("grid", { name: "按模型细分" }).getByRole("button", { name: "gpt-x" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
+    const trend = page.getByTestId("personal-model-trend");
+    await expect(trend).toBeVisible();
+    await expect(trend.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("共 2 次请求");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("2,500 tokens");
+    await expect(trend.getByTestId("personal-model-trend-summary")).toContainText("3.50 pt");
+    await expect(trend.getByTestId("personal-trend-pt-card").locator("[data-slot='vertical-bar-chart']")).toBeVisible();
+    await expect(trend.getByTestId("personal-trend-tokens-card").locator("[data-slot='vertical-bar-chart']")).toBeVisible();
+    // The aggregate chart grid and table are replaced by the trend sub-view.
+    await expect(page.getByTestId("personal-chart-grid")).toHaveCount(0);
+    await expect(page.getByRole("grid", { name: "按模型细分" })).toHaveCount(0);
+    await assertNoPageOverflow(page);
+
+    // 清除模型选择 returns to the aggregate view for the same range.
+    await trend.getByRole("button", { name: "清除模型选择" }).click();
+    await expect(page).toHaveURL(/\/personal\?range=7d$/);
+    await expect(page.getByTestId("personal-model-trend")).toHaveCount(0);
+    await expect(page.getByTestId("personal-chart-grid")).toBeVisible();
+    await expect(page.getByRole("grid", { name: "按模型细分" })).toBeVisible();
+    await assertNoPageOverflow(page);
+  });
+
+  test("clicking a model row cell (not the name link) also opens the trend deep link", async ({
+    page,
+  }, testInfo) => {
+    const seed = loadSeed();
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
+    await login(page, org.member);
+    await page.goto("/personal");
+    const table = page.getByRole("grid", { name: "按模型细分" });
+    // Click a non-interactive cell of the claude-x row (the share percentage).
+    await table
+      .getByRole("row")
+      .filter({ hasText: "claude-x" })
+      .getByRole("gridcell")
+      .last()
+      .click();
+    await expect(page).toHaveURL(/\/personal\?range=7d&model=mdl_/);
+    await expect(page.getByTestId("personal-model-trend-title")).toHaveText("claude-x 趋势（按天）");
+    await expect(page.getByTestId("personal-model-trend-summary")).toContainText("共 1 次请求");
+    await expect(page.getByTestId("personal-model-trend-summary")).toContainText("1,200 tokens");
+    await expect(page.getByTestId("personal-model-trend-summary")).toContainText("2.50 pt");
+    await assertNoPageOverflow(page);
+  });
+
+  test("a direct ?model= deep link shows that model's daily trend without an explicit range", async ({
+    page,
+  }, testInfo) => {
+    const seed = loadSeed();
+    const org = oneTimeSlot(seed.console_orgs, testInfo, 12);
+    await login(page, org.member);
+    await page.goto("/personal?model=mdl_pu_gpt");
+    // Unknown ids fall back to the raw filter with an empty trend rather than
+    // breaking the page; find the seeded gpt-x id from the aggregate table.
+    await page.goto("/personal");
+    const table = page.getByRole("grid", { name: "按模型细分" });
+    await expect(table).toBeVisible();
+    const gptRow = table.getByRole("row").filter({ hasText: "gpt-x" });
+    // A click can land before React hydrates on a busy mobile worker: retry
+    // until the navigation writes the deep link.
+    await expect(async () => {
+      await gptRow.getByRole("button", { name: "gpt-x" }).click({ timeout: 1_000 });
+      await expect(page).toHaveURL(/\/personal\?range=7d&model=/, { timeout: 1_500 });
+    }).toPass({ timeout: 10_000 });
+    const modelId = new URL(page.url()).searchParams.get("model");
+    expect(modelId).toBeTruthy();
+    // Drop range= so only ?model=<id> remains: the trend still defaults to
+    // day granularity and the same figures.
+    await page.goto(`/personal?model=${encodeURIComponent(modelId!)}`);
+    await expect(page.getByTestId("personal-model-trend")).toBeVisible();
+    await expect(page.getByTestId("personal-model-trend-title")).toHaveText("gpt-x 趋势（按天）");
+    await expect(page.getByTestId("personal-model-trend-summary")).toContainText("共 2 次请求");
+    await expect(page.getByTestId("personal-model-trend-summary")).toContainText("3.50 pt");
+    await assertNoPageOverflow(page);
+  });
+
+  test("empty state: a fresh org owner sees zero KPIs, chart empty placeholders and an empty model table", async ({
+    page,
+  }, testInfo) => {
+    const seed = loadSeed();
+    const fresh = oneTimeSlot(seed.console_orgs, testInfo, 12).fresh_owner;
+    await login(page, fresh);
+    await page.goto("/personal");
+
+    await expect(page).toHaveTitle("个人额度 · 模型开放平台");
+    await assertNoPageOverflow(page);
+
+    const kpiGrid = page.getByTestId("personal-kpi-grid");
+    await expect(kpiGrid.getByRole("group", { name: "本月请求" })).toContainText("0");
+    await expect(kpiGrid.getByRole("group", { name: "本月 Tokens" })).toContainText("0");
+    await expect(kpiGrid.getByRole("group", { name: "本月花费 pt" })).toContainText("0.00 pt");
+    await expect(kpiGrid.getByRole("group", { name: "覆盖模型数" })).toContainText("0 个");
+
+    await expect(page.getByTestId("personal-pt-chart").getByText("所选范围内暂无用量")).toBeVisible();
+    await expect(page.getByTestId("personal-tokens-chart").getByText("所选范围内暂无用量")).toBeVisible();
+    await expect(page.getByRole("grid", { name: "按模型细分" })).toHaveCount(0);
+    await expect(page.getByText("暂无模型用量")).toBeVisible();
     await assertNoPageOverflow(page);
   });
 });

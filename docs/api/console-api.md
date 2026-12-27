@@ -139,6 +139,16 @@
 | POST | `/quota-requests/:id/approve` | 批准（仅 Owner/Admin；仅 `pending`，否则 409 `conflict`；**不能审批自己的申请** → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：同一事务把该成员 `personal_quotas.monthly_pt_micro` 设为 `requested_pt_micro`（`updated_by` = 审批人）、申请置 `approved`（`decided_by` / `decided_at` / `updated_at`）、写审计 `quota_request.approve`（before 含该成员原生效额度 `monthly_pt_micro` / `source` 与申请 `requested_pt_micro` / `status` / `reason`，after 含新 `monthly_pt_micro` / `source: "set"` 与 `requested_pt_micro` / `status: "approved"` / `reason`）；提交后删除个人额度配置缓存 `quota:personal:cfg:<org_id>:<user_id>` 即时生效；返回更新后的申请（含申请人 `user_id` / `email`） |
 | POST | `/quota-requests/:id/reject` | 拒绝（仅 Owner/Admin；仅 `pending` 否则 409 `conflict`；不能拒绝自己的申请 → 403 `forbidden`；跨 Org / 不存在 → 404 `not_found`）：body `{note?}`（可选，去除首尾空白后 ≤ 500 字符，超长 → 400 `validation_failed` param `note`；空/省略不写备注）；置 `rejected` + `decision_note` + `decided_by` / `decided_at`，写审计 `quota_request.reject`（after 含 `status`、`requested_pt_micro`、`reason` 与可选 `note`）；**不改额度**；返回更新后的申请 |
 
+### 2.11 个人用量与花费（所有 active 角色，仅本人）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/personal/usage` | 本人当前 Org 的用量与花费：参数 `from`/`to`（RFC 3339 UTC，默认 `to` = 当前时刻、`from` = `to − 24h`；`from < to`，范围 **≤ 30 天**，超出或非法 → 400 `validation_failed`；`from`/`to` 越界分别以 `param=from`/`to` 报告）、`granularity=hour\|day`（默认 `day`）、可选 `model`（内部 `model_id` 或公开 `model_name`）。响应：`granularity`、`from`、`to`、`model`（解析后的内部模型 ID，未过滤为空）、`totals`（`{requests, total_tokens, pt_micro, covered_models}`，仅本人）、`buckets`（按 `bucket_start` 升序的 UTC 小时/天桶：`bucket_start`、`requests`、`total_tokens`、`pt_micro` 与按模型的 `models: [{model_id, model_name, requests, total_tokens, pt_micro}]`，供「总量 / 按模型」切换；只返回有数据的桶，缺桶由前端补齐）、`by_model`（区间按模型细分：`model_id`、`model_name`、`requests`、`input_tokens`、`cache_read_tokens`、`total_tokens`、`cache_hit_rate`（`cache_read / (input + cache_read)`，分母为 0 时 `null`）、`pt_micro`、`share`（占区间 `pt_micro` 的 0..1 比例，区间总 pt 为 0 时为 0））。请求/Token 来自 `usage_aggregates`（`user_id` 维度），pt 来自 `usage_costs` 账本；单模型每日趋势 = 同一端点带 `model` 与 `granularity=day` |
+
+- 仅操作会话当前用户自身（`org_id`、`user_id` 均来自会话，URL 无用户参数）；数据始终限定在当前 Org 与会话用户，其他成员与其他 Org 的行永不出现。
+- `covered_models` 为区间内 `usage_aggregates` 有活动的去重模型数（与 `GET /personal/quota` 的 `month.covered_models` 同口径）；仅在 pt 账本出现（无聚合行）的模型仍出现在 `buckets[].models` / `by_model` 中。
+
+
 > 内部运维页面（`/ops`，模型/价格/配额/Org 开通/User 运维，见 #6、#19）走独立部署单元 `ops-api` 的 `/ops/api` 与独立账号体系 `ops_users`，不在 `/console/api` 内（见 `docs/architecture/ops-console.md`、ADR-0020）。
 
 ## 3. RBAC 权限矩阵
@@ -152,6 +162,7 @@
 | 改 Org 名称 | ✓ | ✓ | — | — |
 | 授予 / 撤销 Owner 角色（含 Owner 转移） | ✓ | — | — | — |
 | 读取本人个人额度（`GET /personal/quota`，仅本人） | ✓ | ✓ | ✓ | ✓ |
+| 读取本人个人用量与花费（`GET /personal/usage`，仅本人） | ✓ | ✓ | ✓ | ✓ |
 | 设置成员个人额度（`PATCH /members/:id/personal-quota`）；`GET /members` 返回 `personal_quota` | ✓ | ✓ | — | — |
 | 查看审计事件 | ✓ | ✓ | — | — |
 | 提交 / 查看 / 取消本人提额申请（`POST/GET /personal/quota-requests`、`POST /personal/quota-requests/:id/cancel`，仅本人） | ✓ | ✓ | ✓ | ✓ |

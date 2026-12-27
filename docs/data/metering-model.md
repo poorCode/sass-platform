@@ -130,6 +130,7 @@
 ## 8. 查询、导出与对账口径
 
 - 控制面用量查询 API：按 `project` / `key` / `model` 维度与时间范围聚合；近 7/30 天曲线读小时桶，长周期读天桶；Org 级经 Project 汇总。
+- **个人用量查询**（`GET /personal/usage`，ADR-0023）：读 `usage_aggregates` 的 `user_id` 维度（请求 / 输入 / 缓存读 / 总 tokens，按 `org_id` + `user_id` + `granularity` + 桶范围过滤）与 `usage_costs` pt 账本（按 `org_id` + `user_id` + `event_time` 范围，按 `date_trunc` 到 UTC 小时/天桶汇总 `pt_micro`），按桶与 `model_id` 合并；范围上限 **30 天**（RFC 3339 UTC，默认最近 24h）。`by_model.cache_hit_rate = cache_read / (input + cache_read)`（分母 0 时为 null），`share = 模型 pt / 区间 pt`（区间总 pt 0 时为 0）；`covered_models` 为区间内 `usage_aggregates` 有活动的去重模型数。仅返回会话当前用户自身的数据，其他成员与其他 Org 的行永不出现；账本按事件时间快照的 `model_name` 参与按模型分组。
 - **CSV 导出**：与查询同口径的 UsageEvent 级明细，单次上限约 100 万行，超出提示缩小范围（导出异步生成后下载）。
 - **对账**：
   - 内部/财务对账口径 = **天级 `usage_aggregates`（UTC 自然日）**；

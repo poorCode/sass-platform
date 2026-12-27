@@ -733,6 +733,74 @@ type PersonalAPIKeySecretResp {
 }
 
 // ---------------------------------------------------------------------------
+// Personal usage (docs/api/console-api.md §2.11, ADR-0023)
+// ---------------------------------------------------------------------------
+// PersonalUsageQuery is GET /personal/usage: the caller's own usage over an
+// RFC 3339 UTC range of at most 30 days (default: last 24h), hour/day buckets
+// and an optional model filter (internal model_id or public model_name).
+type PersonalUsageQuery {
+	Granularity string `form:"granularity,optional"`
+	Model       string `form:"model,optional"`
+	From        string `form:"from,optional"`
+	To          string `form:"to,optional"`
+}
+
+// PersonalUsageModelSlice is one model's share of a bucket (「总量 / 按模型」).
+type PersonalUsageModelSlice {
+	ModelID     string `json:"model_id"`
+	ModelName   string `json:"model_name"`
+	Requests    int64  `json:"requests"`
+	TotalTokens int64  `json:"total_tokens"`
+	PTMicro     int64  `json:"pt_micro"`
+}
+
+// PersonalUsageBucket is one ascending UTC hour/day bucket.
+type PersonalUsageBucket {
+	BucketStart string                    `json:"bucket_start"`
+	Requests    int64                     `json:"requests"`
+	TotalTokens int64                     `json:"total_tokens"`
+	PTMicro     int64                     `json:"pt_micro"`
+	Models      []PersonalUsageModelSlice `json:"models"`
+}
+
+// PersonalUsageTotals is the caller's range total.
+type PersonalUsageTotals {
+	Requests      int64 `json:"requests"`
+	TotalTokens   int64 `json:"total_tokens"`
+	PTMicro       int64 `json:"pt_micro"`
+	CoveredModels int64 `json:"covered_models"`
+}
+
+// PersonalUsageModelRow is one row of the range's 按模型细分 breakdown.
+// CacheHitRate is cache_read / (input + cache_read), null when the
+// denominator is 0; Share is the fraction of the range's pt_micro (0 when
+// the range total is 0).
+type PersonalUsageModelRow {
+	ModelID         string   `json:"model_id"`
+	ModelName       string   `json:"model_name"`
+	Requests        int64    `json:"requests"`
+	InputTokens     int64    `json:"input_tokens"`
+	CacheReadTokens int64    `json:"cache_read_tokens"`
+	TotalTokens     int64    `json:"total_tokens"`
+	CacheHitRate    *float64 `json:"cache_hit_rate"`
+	PTMicro         int64    `json:"pt_micro"`
+	Share           float64  `json:"share"`
+}
+
+// PersonalUsageResp is GET /personal/usage: the caller's own totals, ascending
+// hour/day buckets with per-model slices and the range's by-model breakdown.
+// Model echoes the resolved internal model id when a model filter is applied.
+type PersonalUsageResp {
+	Granularity string                  `json:"granularity"`
+	From        string                  `json:"from"`
+	To          string                  `json:"to"`
+	Model       string                  `json:"model"`
+	Totals      PersonalUsageTotals     `json:"totals"`
+	Buckets     []PersonalUsageBucket   `json:"buckets"`
+	ByModel     []PersonalUsageModelRow `json:"by_model"`
+}
+
+// ---------------------------------------------------------------------------
 // Health probes (not part of /console/api; no session required)
 // ---------------------------------------------------------------------------
 type HealthResp {
@@ -989,6 +1057,9 @@ service console-api {
 
 	@handler GetPersonalQuota
 	get /personal/quota returns (PersonalQuotaResp)
+
+	@handler GetPersonalUsage
+	get /personal/usage (PersonalUsageQuery) returns (PersonalUsageResp)
 
 	@handler CreatePersonalQuotaRequest
 	post /personal/quota-requests (CreateQuotaRequestReq) returns (QuotaRequestItem)
