@@ -1434,6 +1434,14 @@ function QuotaRequestsCard({
     }
   };
 
+  const approveSafe = async () => {
+    try {
+      await approve();
+    } catch {
+      // The error is surfaced inline inside the AlertDialog.
+    }
+  };
+
   return (
     <>
       <h2
@@ -1516,7 +1524,7 @@ function QuotaRequestsCard({
           confirmVariant="primary"
           status="accent"
           isDismissDisabled={pendingApprove}
-          onConfirm={approve}
+          onConfirm={approveSafe}
         >
           <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
             <p>

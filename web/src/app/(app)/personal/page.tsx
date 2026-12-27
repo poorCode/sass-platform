@@ -82,10 +82,6 @@ export default async function PersonalPage({
           requests={requestsRes.data.items}
           nextCursor={requestsRes.data.next_cursor}
           hasPrev={requestsCursor !== ""}
-          loadMoreHref={(cursor) => {
-            const query = buildQueryString({ rcursor: cursor });
-            return query ? `/personal?${query}` : "/personal";
-          }}
         />
         <PersonalQuotaRulesCard quota={quotaRes.data} />
         <PersonalKeyCard

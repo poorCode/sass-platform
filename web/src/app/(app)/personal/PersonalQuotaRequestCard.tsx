@@ -40,13 +40,10 @@ export function PersonalQuotaRequestCard({
   requests,
   nextCursor,
   hasPrev,
-  loadMoreHref,
 }: {
   requests: QuotaRequestItem[];
   nextCursor: string | null;
   hasPrev: boolean;
-  /** Server-built href for the next history page (keeps `rq_status`/cursor). */
-  loadMoreHref: (cursor: string) => string;
 }) {
   const router = useRouter();
   const { csrfToken } = useSession();
@@ -79,6 +76,14 @@ export function PersonalQuotaRequestCard({
       throw new Error("cancel failed");
     } finally {
       setPendingCancel(false);
+    }
+  };
+
+  const cancelRequestSafe = async () => {
+    try {
+      await cancelRequest();
+    } catch {
+      // The error is surfaced inline inside the AlertDialog.
     }
   };
 
@@ -183,8 +188,8 @@ export function PersonalQuotaRequestCard({
               <CursorPagination
                 hasPrev={hasPrev}
                 hasNext={nextCursor !== null}
-                prevHref={hasPrev ? loadMoreHref("") : undefined}
-                nextHref={nextCursor !== null ? loadMoreHref(nextCursor) : undefined}
+                prevHref={hasPrev ? "/personal" : undefined}
+                nextHref={nextCursor !== null ? `/personal?rcursor=${encodeURIComponent(nextCursor)}` : undefined}
                 ariaLabel="提额申请记录分页"
               />
             </div>
@@ -216,7 +221,7 @@ export function PersonalQuotaRequestCard({
         confirmVariant="danger"
         status="danger"
         isDismissDisabled={pendingCancel}
-        onConfirm={cancelRequest}
+        onConfirm={cancelRequestSafe}
       >
         <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
           {pendingDisplay ? (
