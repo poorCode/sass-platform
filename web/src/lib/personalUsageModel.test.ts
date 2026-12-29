@@ -15,8 +15,6 @@ import {
   formatCacheHitRate,
   formatPersonalPt,
   formatShare,
-  parsePersonalGranularity,
-  parsePersonalUsageRange,
   personalBucketAxisLabel,
   personalChartTitle,
   personalModelColor,
@@ -24,6 +22,7 @@ import {
   personalRangeSpansDays,
   validatePersonalCustomRange,
 } from "./personalUsageModel";
+import { resolvePersonalRange } from "./rangeParams";
 import type { PersonalQuotaResp, PersonalUsageBucket } from "./consoleTypes";
 
 // 2026-12-27 18:17:26 Asia/Shanghai (10:17:26Z): local day start is
@@ -86,35 +85,60 @@ describe("personal usage ranges (T-PQ-10)", () => {
     });
   });
 
-  it("parses the URL range: default today, known presets pass through", () => {
-    expect(parsePersonalUsageRange("", "", "", NOW)).toEqual({ range: "today" });
-    expect(parsePersonalUsageRange(undefined, undefined, undefined, NOW)).toEqual({ range: "today" });
-    expect(parsePersonalUsageRange("bogus", "", "", NOW)).toEqual({ range: "today" });
+  it("resolves the URL range: default today (with bounds), known presets pass through", () => {
+    const today = personalRangeBounds("today", NOW);
+    expect(resolvePersonalRange("", "", "", "", NOW)).toEqual({ range: "today", ...today, granularity: "hour" });
+    expect(resolvePersonalRange(undefined, undefined, undefined, undefined, NOW)).toEqual({
+      range: "today",
+      ...today,
+      granularity: "hour",
+    });
+    expect(resolvePersonalRange("bogus", "", "", "", NOW)).toEqual({ range: "today", ...today, granularity: "hour" });
     for (const value of ["today", "7d", "14d", "30d"] as const) {
-      expect(parsePersonalUsageRange(value, "", "", NOW)).toEqual({ range: value });
+      expect(resolvePersonalRange(value, "", "", "", NOW)).toEqual({
+        range: value,
+        ...personalRangeBounds(value, NOW),
+        granularity: value === "today" ? "hour" : "day",
+      });
     }
-    expect(parsePersonalUsageRange("7d", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", NOW)).toEqual({
+    expect(resolvePersonalRange("7d", "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "", NOW)).toEqual({
       range: "7d",
+      ...personalRangeBounds("7d", NOW),
+      granularity: "day",
     });
   });
 
-  it("parses custom ranges only when valid and within the last 30 days", () => {
+  it("resolves custom ranges only when valid and within the last 30 days", () => {
     const from = "2026-12-01T00:00:00Z";
     const to = "2026-12-10T00:00:00Z";
-    expect(parsePersonalUsageRange("custom", from, to, NOW)).toEqual({ range: "custom", from, to });
+    const today = personalRangeBounds("today", NOW);
+    expect(resolvePersonalRange("custom", from, to, "", NOW)).toEqual({
+      range: "custom",
+      from,
+      to,
+      granularity: "day",
+    });
     // Invalid / missing / too old / too long / reversed → fall back to today.
-    expect(parsePersonalUsageRange("custom", "", to, NOW)).toEqual({ range: "today" });
-    expect(parsePersonalUsageRange("custom", "not-a-date", to, NOW)).toEqual({ range: "today" });
-    expect(parsePersonalUsageRange("custom", from, "2026-12-10T00:00:00+08:00", NOW)).toEqual({
+    expect(resolvePersonalRange("custom", "", to, "", NOW)).toEqual({ range: "today", ...today, granularity: "hour" });
+    expect(resolvePersonalRange("custom", "not-a-date", to, "", NOW)).toEqual({
       range: "today",
+      ...today,
+      granularity: "hour",
     });
-    expect(parsePersonalUsageRange("custom", to, from, NOW)).toEqual({ range: "today" });
-    expect(parsePersonalUsageRange("custom", "2026-11-01T00:00:00Z", to, NOW)).toEqual({
+    expect(resolvePersonalRange("custom", from, "2026-12-10T00:00:00+08:00", "", NOW)).toEqual({
       range: "today",
+      ...today,
+      granularity: "hour",
     });
-    expect(parsePersonalUsageRange("custom", "2026-11-01T00:00:00Z", "2026-12-05T00:00:00Z", NOW)).toEqual({
+    expect(resolvePersonalRange("custom", to, from, "", NOW)).toEqual({ range: "today", ...today, granularity: "hour" });
+    expect(resolvePersonalRange("custom", "2026-11-01T00:00:00Z", to, "", NOW)).toEqual({
       range: "today",
+      ...today,
+      granularity: "hour",
     });
+    expect(
+      resolvePersonalRange("custom", "2026-11-01T00:00:00Z", "2026-12-05T00:00:00Z", "", NOW),
+    ).toEqual({ range: "today", ...today, granularity: "hour" });
   });
 
   it("validates custom bounds with Chinese messages", () => {
@@ -150,12 +174,12 @@ describe("personal usage ranges (T-PQ-10)", () => {
     expect(defaultPersonalGranularity("7d")).toBe("day");
     expect(defaultPersonalGranularity("30d")).toBe("day");
     expect(defaultPersonalGranularity("custom")).toBe("day");
-    expect(parsePersonalGranularity("", "today")).toBe("hour");
-    expect(parsePersonalGranularity("", "7d")).toBe("day");
-    expect(parsePersonalGranularity("hour", "7d")).toBe("hour");
-    expect(parsePersonalGranularity("day", "today")).toBe("day");
-    expect(parsePersonalGranularity("bogus", "today")).toBe("hour");
-    expect(parsePersonalGranularity("bogus", "7d")).toBe("day");
+    expect(resolvePersonalRange("", "", "", "", NOW).granularity).toBe("hour");
+    expect(resolvePersonalRange("7d", "", "", "", NOW).granularity).toBe("day");
+    expect(resolvePersonalRange("7d", "", "", "hour", NOW).granularity).toBe("hour");
+    expect(resolvePersonalRange("today", "", "", "day", NOW).granularity).toBe("day");
+    expect(resolvePersonalRange("today", "", "", "bogus", NOW).granularity).toBe("hour");
+    expect(resolvePersonalRange("7d", "", "", "bogus", NOW).granularity).toBe("day");
   });
 });
 

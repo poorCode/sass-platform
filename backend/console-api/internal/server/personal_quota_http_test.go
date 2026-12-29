@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
-	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 )
 
@@ -373,8 +373,8 @@ func TestHTTP_PatchPersonalQuota_AuditUpdatedByAndCacheInvalidation(t *testing.T
 	e.seedUser("usr_dev_pqa2", "mem_dev_pqa2", "dev2-pqa@example.com", rbac.RoleDeveloper)
 	adminCookies, adminCSRF := e.login("admin-pqa@example.com", e.pw)
 
-	devKey := ratelimit.PersonalQuotaCacheKey(e.orgID, "usr_dev_pqa")
-	otherKey := ratelimit.PersonalQuotaCacheKey(e.orgID, "usr_dev_pqa2")
+	devKey := apikey.PersonalQuotaCacheKey(e.orgID, "usr_dev_pqa")
+	otherKey := apikey.PersonalQuotaCacheKey(e.orgID, "usr_dev_pqa2")
 	ctx := context.Background()
 	for _, k := range []string{devKey, otherKey} {
 		if err := rds.SetexCtx(ctx, k, "200000000", 60); err != nil {

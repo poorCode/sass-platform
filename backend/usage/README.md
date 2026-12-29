@@ -89,12 +89,6 @@ an injected clock (`internal/clock`).
 
 ## Other packages
 
-- `internal/cost` — cost helper (T-MT-09): matches the event time against
-  `ModelPrice` half-open intervals `[effective_from, effective_to)` and returns
-  integer micro-units
-  (`input_tokens/1e6 × input_price + output_tokens/1e6 × output_price +
-  cache_read_tokens/1e6 × cache_read_price`, half-up rounding, no floats).
-  `UsageEvent` carries no money column.
 - `internal/server` — `Process` built from `usage.go` (main): `/healthz`,
   `/readyz` (PG + Redis reachable → 503 otherwise), `StartBackground`/`Stop`.
 
@@ -163,7 +157,7 @@ Integration tests use the shared Compose stack (`TEST_DATABASE_URL`,
 `TEST_REDIS_ADDR`; see `internal/dbtest`), create throwaway databases via
 `dbtest.TempDB(t)`, namespace Redis streams/keys per test (never `FLUSHDB`)
 and inject `internal/clock` fake clocks for the daily jobs. Coverage gate:
-`internal/metering`, `usage/internal/{consumer,cost,jobs,probe,rebuild,retention,server}`
+`internal/metering`, `internal/ptcost`, `usage/internal/{consumer,jobs,probe,rebuild,retention,server}`
 (≥80%, see `scripts/ci/coverage-packages.txt`).
 
 Endpoints and the event/stream wire format: `API.md`.

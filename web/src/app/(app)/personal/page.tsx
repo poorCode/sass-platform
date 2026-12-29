@@ -1,18 +1,14 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { firstFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
 import { getRouteById } from "@/lib/routes";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
-import {
-  buildPersonalUsageApiPath,
-  parsePersonalGranularity,
-  parsePersonalUsageRange,
-  personalRangeBounds,
-} from "@/lib/personalUsageModel";
+import { readCursor } from "@/lib/cursorPagination";
+import { buildPersonalUsageApiPath } from "@/lib/personalUsageModel";
+import { resolvePersonalRange } from "@/lib/rangeParams";
 import { PersonalKeyCard } from "./PersonalKeyCard";
 import { PersonalQuotaCard } from "./PersonalQuotaCard";
 import { PersonalQuotaRequestCard } from "./PersonalQuotaRequestCard";
@@ -53,35 +49,29 @@ export default async function PersonalPage({
   searchParams: Promise<SearchParams>;
 }) {
   const params = await searchParams;
-  const requestsTrail = parseCursorTrail(param(params, "rcursor"));
+  const requestsCursor = readCursor(param(params, "rcursor"));
   await requireSession();
 
-  const now = new Date();
-  const parsedRange = parsePersonalUsageRange(
-    param(params, "range"),
-    param(params, "from"),
-    param(params, "to"),
-    now,
-  );
   const modelFilter = param(params, "model");
   // A `?model=` deep link is the single-model daily trend, so it defaults to
   // day granularity even when the range is the default「今天」; an explicit
   // `granularity=` always wins.
   const rawGranularity = param(params, "granularity") || (modelFilter ? "day" : "");
-  const granularity = parsePersonalGranularity(rawGranularity, parsedRange.range);
-  const bounds =
-    parsedRange.range === "custom"
-      ? { from: parsedRange.from ?? "", to: parsedRange.to ?? "" }
-      : personalRangeBounds(parsedRange.range, now);
+  const range = resolvePersonalRange(
+    param(params, "range"),
+    param(params, "from"),
+    param(params, "to"),
+    rawGranularity,
+  );
   const usagePath = buildPersonalUsageApiPath({
-    granularity,
-    from: bounds.from,
-    to: bounds.to,
+    granularity: range.granularity,
+    from: range.from,
+    to: range.to,
     model: modelFilter,
   });
   const requestsQuery = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
-    cursor: activeCursor(requestsTrail),
+    cursor: requestsCursor.cursor,
   });
 
   const [quotaRes, keyRes, usageRes, requestsRes] = await Promise.all([
@@ -94,24 +84,8 @@ export default async function PersonalPage({
   ]);
   // Quota/key/quota-request failures break the page; a usage failure renders
   // inline in the usage section.
-  const firstFailure = [quotaRes, keyRes, requestsRes].find((r) => !r.ok);
-  if (firstFailure && !firstFailure.ok) {
-    if (isForbiddenFailure(firstFailure)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
+  const failure = firstFailure([quotaRes, keyRes, requestsRes]);
+  if (failure) return <PageFailureView failure={failure} />;
   if (!quotaRes.ok || !keyRes.ok || !requestsRes.ok) {
     // Unreachable: the first-failure check above returns for any non-ok
     // result; this guard only narrows the union for TypeScript.
@@ -128,24 +102,24 @@ export default async function PersonalPage({
           usageError={
             usageRes.ok ? null : { message: usageRes.message, requestId: usageRes.requestId }
           }
-          range={parsedRange.range}
-          customFrom={parsedRange.range === "custom" ? (parsedRange.from ?? "") : ""}
-          customTo={parsedRange.range === "custom" ? (parsedRange.to ?? "") : ""}
-          granularity={granularity}
+          range={range.range}
+          customFrom={range.range === "custom" ? range.from : ""}
+          customTo={range.range === "custom" ? range.to : ""}
+          granularity={range.granularity}
           granularityExplicit={param(params, "granularity") !== ""}
           modelFilter={modelFilter}
-          from={bounds.from}
-          to={bounds.to}
+          from={range.from}
+          to={range.to}
         />
         <PersonalQuotaRequestCard
           requests={requestsRes.data.items}
           nextCursor={requestsRes.data.next_cursor}
-          cursorTrail={requestsTrail}
+          cursorTrail={requestsCursor.trail}
           pageQuery={{
-            range: parsedRange.range,
-            granularity,
-            from: parsedRange.range === "custom" ? (parsedRange.from ?? "") : "",
-            to: parsedRange.range === "custom" ? (parsedRange.to ?? "") : "",
+            range: range.range,
+            granularity: range.granularity,
+            from: range.range === "custom" ? range.from : "",
+            to: range.range === "custom" ? range.to : "",
             model: modelFilter,
           }}
         />

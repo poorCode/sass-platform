@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
@@ -145,14 +146,14 @@ func (m *activeMember) view(includeLastLogin bool) Member {
 //   - target is resolved within the session's org (cross-org -> 404);
 //   - writes member.role_changed audit with before/after {role, status}.
 func (s *Service) PatchMember(ctx context.Context, sess *auth.Session, in PatchMemberInput) (*Member, error) {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return nil, err
 	}
 	if !rbac.IsValidRole(in.Role) {
 		return nil, apperror.ValidationFailed("role", "role is invalid")
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}
@@ -227,11 +228,11 @@ func (s *Service) PatchMember(ctx context.Context, sess *auth.Session, in PatchM
 //     so the user can be re-invited later (console-identity §6);
 //   - writes member.removed audit with before/after {role, status}.
 func (s *Service) RemoveMember(ctx context.Context, sess *auth.Session, in RemoveMemberInput) error {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return err
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return err
 	}
@@ -294,11 +295,11 @@ func (s *Service) RemoveMember(ctx context.Context, sess *auth.Session, in Remov
 // /members/leave): any role may leave, the last active Owner is rejected with
 // 409 last_owner, the membership becomes removed and member.left is audited.
 func (s *Service) LeaveOrg(ctx context.Context, sess *auth.Session, in LeaveOrgInput) error {
-	callerMemID, callerRole, err := s.callerMembership(ctx, sess)
+	callerMemID, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.SelfManage)
 	if err != nil {
 		return err
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return err
 	}

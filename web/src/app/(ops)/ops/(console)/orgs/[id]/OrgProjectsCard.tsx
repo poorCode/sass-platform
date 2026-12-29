@@ -1,6 +1,5 @@
 import { Card, Link, Table } from "@heroui/react";
 import { EmptyState, Pagination, Tooltip } from "@/components/ui";
-import { serializeCursorTrail } from "@/lib/cursorPagination";
 import { OpsNavButton, OpsStatusChip } from "@/components/ops";
 import { PencilIcon } from "@/components/icons";
 import { formatTime } from "@/lib/format";
@@ -30,7 +29,7 @@ export function OrgProjectsCard({
   selectedProjectId,
   page,
   totalPages,
-  pageTrails,
+  cursorForPage,
 }: {
   orgId: string;
   projects: OrgProjectWithQuota[];
@@ -39,16 +38,16 @@ export function OrgProjectsCard({
   page: number;
   /** Known page count (visited trail + a possible next page). */
   totalPages: number;
-  /** Cursor trail for each page (index = page − 1). */
-  pageTrails: readonly (readonly string[])[];
+  /** Serialized `?cursor=` value for a page ("" for page 1). */
+  cursorForPage: (page: number) => string;
 }) {
   const selected = projects.find((project) => project.id === selectedProjectId) ?? null;
   const baseHref = `/ops/orgs/${encodeURIComponent(orgId)}`;
   // Preserve the selected project when paging; page 1 carries no cursor.
-  const pageHrefs = pageTrails.map((pageTrail) => {
+  const pageHrefs = Array.from({ length: totalPages }, (_, index) => {
     const query = new URLSearchParams();
     if (selectedProjectId) query.set("project", selectedProjectId);
-    const cursorValue = serializeCursorTrail(pageTrail);
+    const cursorValue = cursorForPage(index + 1);
     if (cursorValue) query.set("cursor", cursorValue);
     const serialized = query.toString();
     return serialized ? `${baseHref}?${serialized}#quota-form` : baseHref;

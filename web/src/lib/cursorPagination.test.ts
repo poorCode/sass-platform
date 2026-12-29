@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   activeCursor,
   cursorPage,
+  cursorPager,
   cursorPaginationState,
   cursorTotalPages,
   knownCursorTrail,
   parseCursorTrail,
+  readCursor,
   serializeCursorTrail,
   trailForPage,
 } from "./cursorPagination";
@@ -50,5 +52,27 @@ describe("cursor pagination trail", () => {
     expect(trailForPage(known, 3)).toEqual(["c1", "c2"]);
     expect(trailForPage(known, 4)).toEqual(["c1", "c2", "c3"]);
     expect(trailForPage(known, 99)).toEqual(["c1", "c2", "c3"]);
+  });
+});
+
+describe("readCursor and cursorPager", () => {
+  it("reads the URL cursor into the trail and API cursor in one step", () => {
+    expect(readCursor(null)).toEqual({ trail: [], cursor: "" });
+    expect(readCursor("")).toEqual({ trail: [], cursor: "" });
+    expect(readCursor("c1")).toEqual({ trail: ["c1"], cursor: "c1" });
+    expect(readCursor("c1, c2")).toEqual({ trail: ["c1", "c2"], cursor: "c2" });
+  });
+
+  it("exposes the serialized cursor value per page", () => {
+    const pager = cursorPager(["c1"], "c2");
+    expect(pager.page).toBe(2);
+    expect(pager.totalPages).toBe(3);
+    expect(pager.cursorForPage(1)).toBe("");
+    expect(pager.cursorForPage(2)).toBe("c1");
+    expect(pager.cursorForPage(3)).toBe("c1,c2");
+    // Out-of-range pages degrade to "" (page 1) rather than throwing.
+    expect(pager.cursorForPage(99)).toBe("");
+    const single = cursorPager([], null);
+    expect(single.cursorForPage(1)).toBe("");
   });
 });

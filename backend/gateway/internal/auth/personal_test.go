@@ -23,7 +23,7 @@ func seedPersonalKey(t *testing.T, f *fixture) (key, hash, keyID, userID, memID 
 		memID, userID, f.orgID)
 	mustExec(t, f.db, `INSERT INTO personal_api_keys (key_id, org_id, user_id, project_id, key_hash, last4, status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'active')`, keyID, f.orgID, userID, f.projID, hash, last4)
-	t.Cleanup(func() { _ = apikey.InvalidateAuthCache(context.Background(), f.rds, hash) })
+	t.Cleanup(func() { apikey.NewGatewayCache(nil, f.rds).InvalidateKeys(context.Background(), hash) })
 	return key, hash, keyID, userID, memID
 }
 
@@ -189,9 +189,7 @@ func TestAuthenticate_PersonalKeyCachedEntryReevaluatesAndTolerantDecode(t *test
 		t.Fatalf("cached personal key = %+v %v, want 200 from positive cache", p, appErr)
 	}
 	// Invalidate -> PG sees the removed membership.
-	if err := apikey.InvalidateAuthCache(ctx, f.rds, hash); err != nil {
-		t.Fatal(err)
-	}
+	apikey.NewGatewayCache(nil, f.rds).InvalidateKeys(ctx, hash)
 	if _, appErr := f.auth.Authenticate(ctx, bearer(key)); appErr == nil || appErr.Code != "invalid_api_key" {
 		t.Fatalf("after invalidation = %v, want 401 invalid_api_key", appErr)
 	}

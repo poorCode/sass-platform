@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { Button, Sheet, Table } from "@heroui/react";
-import { ConsoleErrorCard, StatusChip } from "@/components/console";
+import {
+  StatusChip,
+} from "@/components/console";
 import {
   ClearFiltersButton,
   CopyButton,
@@ -11,10 +13,11 @@ import {
   Pagination,
   SearchCapsule,
   TimeRangeCapsule,
+  ErrorAlert,
 } from "@/components/ui";
 import { formatTime, formatDuration, formatTokens } from "@/lib/format";
 import { buildQueryString } from "@/lib/query";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import { cursorPager } from "@/lib/cursorPagination";
 import {
   LOGS_RANGES,
   buildLogsClearQuery,
@@ -100,7 +103,7 @@ export function LogsManager({
   detail: DetailState | null;
 }) {
   const router = useRouter();
-  const pager = cursorPaginationState(cursorTrail, nextCursor);
+  const pager = cursorPager(cursorTrail, nextCursor);
 
   // URL query params: the list filter is `request_id_filter` (so `request_id`
   // is reserved for the detail drawer deep link). The API receives `request_id`.
@@ -255,7 +258,7 @@ export function LogsManager({
         {hasFilters ? <ClearFiltersButton onClear={clearFilters} /> : null}
       </div>
 
-      {listError ? <ConsoleErrorCard message={listError.message} requestId={listError.requestId} /> : null}
+      {listError ? <ErrorAlert message={listError.message} requestId={listError.requestId} /> : null}
 
       {records.length === 0 && !listError ? (
         <div className="rounded-2xl bg-surface">
@@ -346,7 +349,7 @@ export function LogsManager({
         totalPages={pager.totalPages}
         page={pager.page}
         onPageChange={(next) =>
-          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+          navigate({ cursor: pager.cursorForPage(next) })
         }
         ariaLabel="调用记录分页"
       />
@@ -401,7 +404,7 @@ function LogDetailSheet({
                   description={`当前组织中不存在 request_id 为 ${requestId || "—"} 的调用记录，请确认 request_id 是否正确或已超过保留期。`}
                 />
               ) : detail.kind === "error" ? (
-                <ConsoleErrorCard message={detail.message} requestId={detail.requestId} />
+                <ErrorAlert message={detail.message} requestId={detail.requestId} />
               ) : (
                 <LogDetailBody detail={detail.data} />
               )}

@@ -1,7 +1,6 @@
 package rbac_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
@@ -97,16 +96,5 @@ func TestCanSeeLastLogin(t *testing.T) {
 	}
 	if rbac.CanSeeLastLogin("") {
 		t.Error("CanSeeLastLogin(\"\") = true, want false")
-	}
-}
-
-func TestRoleContextRoundTrip(t *testing.T) {
-	t.Parallel()
-	if got := rbac.RoleFromContext(context.Background()); got != "" {
-		t.Fatalf("RoleFromContext(empty) = %q, want \"\"", got)
-	}
-	ctx := rbac.WithRole(context.Background(), rbac.RoleAdmin)
-	if got := rbac.RoleFromContext(ctx); got != rbac.RoleAdmin {
-		t.Fatalf("RoleFromContext = %q, want admin", got)
 	}
 }

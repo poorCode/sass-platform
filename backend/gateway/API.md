@@ -43,7 +43,7 @@ the cache. Status/expiry/project/org decisions are re-evaluated on every read,
 so an expired cached key is still rejected. The key hash, cache key and cache
 entry JSON format are the canonical shared convention in `internal/apikey`
 (ADR-0003); the control plane invalidates the cache via
-`apikey.InvalidateAuthCache` on key/project state changes.
+`apikey.GatewayCache` on key/project state changes.
 
 ### Request pipeline (POST endpoints)
 

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/middleware"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
@@ -130,8 +131,11 @@ func TestRBACMiddleware_MatrixPerRole(t *testing.T) {
 			nextCalled := false
 			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				nextCalled = true
-				if got := rbac.RoleFromContext(r.Context()); got != role {
-					t.Errorf("ctx role = %q, want %q", got, role)
+				if got := access.ActorFromContext(r.Context()); got == nil || got.Role != role {
+					t.Errorf("ctx actor = %+v, want role %q", got, role)
+				}
+				if sess := auth.SessionFromContext(r.Context()); sess == nil || sess.Role != role {
+					t.Errorf("ctx session role = %v, want %q", sess, role)
 				}
 				w.WriteHeader(http.StatusOK)
 			})

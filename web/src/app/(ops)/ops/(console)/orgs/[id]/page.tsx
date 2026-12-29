@@ -14,11 +14,7 @@ import {
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
 import { buildQueryString } from "@/lib/query";
-import {
-  activeCursor,
-  cursorPaginationState,
-  parseCursorTrail,
-} from "@/lib/cursorPagination";
+import { cursorPager, readCursor } from "@/lib/cursorPagination";
 import { OrgActionButtons } from "./OrgActionButtons";
 import { OrgInfoCard } from "./OrgInfoCard";
 import { OrgProjectsCard, type OrgProjectWithQuota } from "./OrgProjectsCard";
@@ -82,12 +78,12 @@ export default async function OpsOrgDetailPage({ params, searchParams }: OrgDeta
   }
 
   const rawCursor = Array.isArray(query.cursor) ? query.cursor[0] : query.cursor;
-  const trail = parseCursorTrail(rawCursor ?? "");
-  const projectsQuery = buildQueryString({ limit: 50, cursor: activeCursor(trail) });
+  const cursor = readCursor(rawCursor ?? "");
+  const projectsQuery = buildQueryString({ limit: 50, cursor: cursor.cursor });
   const projects = await opsPageFetch<OpsOrgProjectsResponse>(
     `/orgs/${encodeURIComponent(id)}/projects?${projectsQuery}`,
   );
-  const pager = cursorPaginationState(trail, projects.next_cursor);
+  const pager = cursorPager(cursor.trail, projects.next_cursor);
   const selectedProjectId =
     (Array.isArray(query.project) ? query.project[0] : query.project) ||
     projects.items[0]?.id ||
@@ -141,7 +137,7 @@ export default async function OpsOrgDetailPage({ params, searchParams }: OrgDeta
         projects={projectsWithQuota}
         page={pager.page}
         totalPages={pager.totalPages}
-        pageTrails={pager.pageTrails}
+        cursorForPage={pager.cursorForPage}
         selectedProjectId={selectedProjectId}
       />
     </div>

@@ -162,3 +162,55 @@ func TestSessionScopeID(t *testing.T) {
 		t.Fatalf("SessionScopeID(no org) = %q, want empty", got)
 	}
 }
+
+// The RBAC middleware resolves the live Actor once and stores it in the
+// request context; RequirePermission consults that Actor instead of querying
+// memberships again. A context Actor that belongs to a different (user, org)
+// is ignored and the live membership is read instead.
+func TestRequirePermission_UsesResolvedActorFromContext(t *testing.T) {
+	t.Parallel()
+	db := seed(t)
+	ctx := auth.WithSession(context.Background(), sess("usr_dev"))
+
+	// The DB says usr_dev is a developer: ProjectManage is forbidden...
+	_, _, err := access.RequirePermission(ctx, db, sess("usr_dev"), rbac.ProjectManage)
+	wantAppErr(t, err, 403, "forbidden")
+
+	// ...but a live Actor resolved by the middleware with the admin role in
+	// the same org lets the check pass without re-reading the row.
+	actor := &access.Actor{MemberID: "mem_dev", UserID: "usr_dev", OrgID: testOrg, Role: rbac.RoleAdmin}
+	withActor := access.WithActor(ctx, actor)
+	if got := access.ActorFromContext(withActor); got == nil || got.Role != rbac.RoleAdmin {
+		t.Fatalf("ActorFromContext = %+v", got)
+	}
+	memID, role, err := access.RequirePermission(withActor, db, sess("usr_dev"), rbac.ProjectManage)
+	if err != nil || memID != "mem_dev" || role != rbac.RoleAdmin {
+		t.Fatalf("with actor = %q %q %v", memID, role, err)
+	}
+
+	// An Actor for another user/org is not trusted: the live row wins.
+	staleOwner := &access.Actor{MemberID: "mem_owner", UserID: "usr_owner", OrgID: testOrg, Role: rbac.RoleOwner}
+	_, _, err = access.RequirePermission(access.WithActor(ctx, staleOwner), db, sess("usr_dev"), rbac.ProjectManage)
+	wantAppErr(t, err, 403, "forbidden")
+	// No actor, nil ctx: ActorFromContext is nil.
+	if access.ActorFromContext(context.Background()) != nil || access.ActorFromContext(nil) != nil {
+		t.Fatal("ActorFromContext(background) != nil")
+	}
+}
+
+func TestResolve_LiveActor(t *testing.T) {
+	t.Parallel()
+	db := seed(t)
+	ctx := context.Background()
+
+	actor, err := access.Resolve(ctx, db, sess("usr_owner"))
+	if err != nil || actor.MemberID != "mem_owner" || actor.Role != rbac.RoleOwner || actor.OrgID != testOrg || actor.UserID != "usr_owner" {
+		t.Fatalf("Resolve(owner) = %+v %v", actor, err)
+	}
+	// Outsider: no active membership -> 403 forbidden.
+	_, err = access.Resolve(ctx, db, sess("usr_outsider"))
+	wantAppErr(t, err, 403, "forbidden")
+	// No session -> 401 unauthenticated.
+	_, err = access.Resolve(ctx, db, nil)
+	wantAppErr(t, err, 401, "unauthenticated")
+}

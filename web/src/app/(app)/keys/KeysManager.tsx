@@ -18,7 +18,7 @@ import {
   SearchCapsule,
   Skeleton,
   Spinner,
-  showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
 import {
   ListIcon,
@@ -28,20 +28,18 @@ import {
   TrashIcon,
 } from "@/components/icons";
 import {
-  ConsoleErrorCard,
   OneTimeSecretModal,
   StatusChip,
+  useConsoleAction,
   type OneTimeSecret,
 } from "@/components/console";
-import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import { cursorPager } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canWriteKeys,
   consoleActionError,
-  isUnauthorized,
   keyStatusLabel,
   keyStatusTone,
   maskApiKey,
@@ -89,9 +87,9 @@ export function KeysManager({
   keys,
   error,
 }: KeysManagerProps) {
-  const pager = cursorPaginationState(cursorTrail, nextCursor);
+  const pager = cursorPager(cursorTrail, nextCursor);
   const router = useRouter();
-  const { csrfToken } = useSession();
+  const toggleAction = useConsoleAction();
   const writable = canWriteKeys(role);
   const archived = project?.status === "archived";
 
@@ -108,7 +106,6 @@ export function KeysManager({
     message: string;
     requestId: string | null;
   } | null>(null);
-  const [pendingToggle, setPendingToggle] = useState<string | null>(null);
 
   const navigate = (
     updates: { q?: string; status?: string; cursor?: string },
@@ -172,7 +169,7 @@ export function KeysManager({
         </div>
       ) : null}
 
-      {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+      {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
 
       {project ? (
         <div
@@ -275,9 +272,16 @@ export function KeysManager({
                         apiKey={apiKey}
                         role={role}
                         writable={writable && !archived}
-                        error={rowError?.keyId === apiKey.id ? rowError : null}
+                        error={
+                          toggleAction.errorKey === apiKey.id
+                            ? toggleAction.error
+                            : rowError?.keyId === apiKey.id
+                              ? rowError
+                              : null
+                        }
                         onAction={(key, dialog) => {
                           setRowError(null);
+                          toggleAction.clearError();
                           if (dialog === "disable" || dialog === "enable") {
                             toggleKeyEnabled(key);
                             return;
@@ -297,7 +301,7 @@ export function KeysManager({
           totalPages={pager.totalPages}
           page={pager.page}
           onPageChange={(next) =>
-            navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+            navigate({ cursor: pager.cursorForPage(next) })
           }
           ariaLabel="API Key 列表分页"
         />
@@ -315,8 +319,6 @@ export function KeysManager({
             secret: resp.secret,
             note: `名称：${resp.key.name} · 明文仅显示这一次，请立即复制保存。`,
           });
-          showSuccessToast("API Key 已创建");
-          router.refresh();
         }}
       />
 
@@ -328,7 +330,6 @@ export function KeysManager({
           onClose={() => setActiveKey(null)}
           onError={(err) => setRowError({ keyId: activeKey.key.id, ...err })}
           onSecret={setSecret}
-          onChanged={() => router.refresh()}
         />
       ) : null}
 
@@ -340,11 +341,7 @@ export function KeysManager({
           onOpenChange={(open) => {
             if (!open) setActiveKey(null);
           }}
-          onRenamed={() => {
-            showSuccessToast("API Key 已重命名");
-            setActiveKey(null);
-            router.refresh();
-          }}
+          onRenamed={() => setActiveKey(null)}
         />
       ) : null}
 
@@ -364,30 +361,14 @@ export function KeysManager({
   );
 
   function toggleKeyEnabled(key: APIKeyItem) {
-    if (pendingToggle) return;
-    setPendingToggle(key.id);
-    setRowError(null);
-    void (async () => {
-      const path = key.status === "active" ? "disable" : "enable";
-      try {
-        await requestJson<APIKeyItem>(`/keys/${encodeURIComponent(key.id)}/${path}`, {
+    const path = key.status === "active" ? "disable" : "enable";
+    void toggleAction.run(
+      () =>
+        toggleAction.request<APIKeyItem>(`/keys/${encodeURIComponent(key.id)}/${path}`, {
           method: "POST",
-          csrfToken,
-        });
-        showSuccessToast(path === "disable" ? "API Key 已禁用" : "API Key 已启用");
-        router.refresh();
-      } catch (err) {
-        if (isUnauthorized(err)) {
-          router.replace("/login");
-          router.refresh();
-          return;
-        }
-        const info = consoleActionError(err);
-        setRowError({ keyId: key.id, message: info.message, requestId: info.requestId });
-      } finally {
-        setPendingToggle(null);
-      }
-    })();
+        }),
+      { key: key.id, successMessage: path === "disable" ? "API Key 已禁用" : "API Key 已启用" },
+    );
   }
 }
 
@@ -482,7 +463,7 @@ function KeyRow({
         />
         {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+            <ErrorAlert message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
@@ -496,54 +477,51 @@ function KeyConfirmDialog({
   onClose,
   onError,
   onSecret,
-  onChanged,
 }: {
   apiKey: APIKeyItem;
   kind: "rotate" | "revoke";
   onClose: () => void;
   onError: (error: { message: string; requestId: string | null }) => void;
   onSecret: (secret: OneTimeSecret) => void;
-  onChanged: () => void;
 }) {
-  const { csrfToken } = useSession();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const action = useConsoleAction();
+  const { pending, error } = action;
   const isRotate = kind === "rotate";
 
   const confirm = async () => {
-    if (pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      if (isRotate) {
-        const resp = await requestJson<APIKeySecretResp>(
-          `/keys/${encodeURIComponent(apiKey.id)}/rotate`,
-          { method: "POST", csrfToken },
-        );
-        onSecret({
-          title: "API Key 已轮换",
-          label: "新 API Key 明文",
-          secret: resp.secret,
-          note: `旧 Key「${apiKey.name}」已立即吊销，新 Key 与旧 Key 同名且过期时间不变。请立即保存新明文。`,
-        });
-        showSuccessToast("API Key 已轮换");
-      } else {
-        await requestJson(`/keys/${encodeURIComponent(apiKey.id)}`, { method: "DELETE", csrfToken });
-        showSuccessToast("API Key 已吊销");
-      }
-      onClose();
-      onChanged();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onClose();
+    if (isRotate) {
+      const outcome = await action.run(
+        () =>
+          action.request<APIKeySecretResp>(`/keys/${encodeURIComponent(apiKey.id)}/rotate`, {
+            method: "POST",
+          }),
+        {
+          successMessage: "API Key 已轮换",
+          onSuccess: (resp) =>
+            onSecret({
+              title: "API Key 已轮换",
+              label: "新 API Key 明文",
+              secret: resp.secret,
+              note: `旧 Key「${apiKey.name}」已立即吊销，新 Key 与旧 Key 同名且过期时间不变。请立即保存新明文。`,
+            }),
+        },
+      );
+      if (outcome.kind === "error") {
+        onError({ message: outcome.error.message, requestId: outcome.error.requestId });
         return;
       }
-      const info = consoleActionError(err);
-      setError(info);
-      onError(info);
-    } finally {
-      setPending(false);
+      if (outcome.ok || outcome.kind === "session_expired") onClose();
+      return;
     }
+    const outcome = await action.run(
+      () => action.request(`/keys/${encodeURIComponent(apiKey.id)}`, { method: "DELETE" }),
+      { successMessage: "API Key 已吊销" },
+    );
+    if (outcome.kind === "error") {
+      onError({ message: outcome.error.message, requestId: outcome.error.requestId });
+      return;
+    }
+    if (outcome.ok || outcome.kind === "session_expired") onClose();
   };
 
   return (
@@ -573,7 +551,7 @@ function KeyConfirmDialog({
           </p>
         )}
         {pending ? <Spinner size="sm" label="提交中" /> : null}
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </AlertDialog>
   );
@@ -610,37 +588,26 @@ function RenameKeyBody({
   onOpenChange: (open: boolean) => void;
   onRenamed: () => void;
 }) {
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [name, setName] = useState(apiKey.name);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     const validation = validateRename(name, "Key");
     if (validation) {
       setFieldError(validation);
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson<APIKeyItem>(`/keys/${encodeURIComponent(apiKey.id)}`, {
-        method: "PATCH",
-        csrfToken,
-        body: { name: name.trim() },
-      });
-      onRenamed();
-    } catch (err) {
-      const info = consoleActionError(err);
-      setError(info);
-      if (isUnauthorized(err)) {
-        onOpenChange(false);
-      }
-    } finally {
-      setSubmitting(false);
-    }
+    const outcome = await action.run(
+      () =>
+        action.request<APIKeyItem>(`/keys/${encodeURIComponent(apiKey.id)}`, {
+          method: "PATCH",
+          body: { name: name.trim() },
+        }),
+      { successMessage: "API Key 已重命名", onSuccess: () => onRenamed() },
+    );
+    if (outcome.kind === "session_expired") onOpenChange(false);
   };
 
   return (
@@ -680,7 +647,7 @@ function RenameKeyBody({
           isRequired
           isDisabled={submitting}
         />
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>
   );
@@ -759,7 +726,7 @@ function KeyEventsBody({
           <Skeleton className="h-4 w-3/5" />
         </div>
       ) : state.error ? (
-        <ConsoleErrorCard message={state.error.message} requestId={state.error.requestId} />
+        <ErrorAlert message={state.error.message} requestId={state.error.requestId} />
       ) : state.items.length === 0 ? (
         <p className="text-sm text-muted">该 Key 暂无审计事件。</p>
       ) : (
@@ -811,43 +778,30 @@ function CreateKeyBody({
   onOpenChange: (open: boolean) => void;
   onCreated: (resp: APIKeySecretResp) => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [name, setName] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ name?: string; expiresAt?: string }>({});
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     const rfc = expiresAt.trim();
     const errors = validateCreateKeyForm({ name, expiresAt: rfc });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const body: { name: string; expires_at?: string } = { name: name.trim() };
-      if (rfc) body.expires_at = rfc;
-      const resp = await requestJson<APIKeySecretResp>(
-        `/projects/${encodeURIComponent(projectId)}/keys`,
-        { method: "POST", csrfToken, body },
-      );
-      onCreated(resp);
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      setError(consoleActionError(err));
-    } finally {
-      setSubmitting(false);
-    }
+    const body: { name: string; expires_at?: string } = { name: name.trim() };
+    if (rfc) body.expires_at = rfc;
+    await action.run(
+      () =>
+        action.request<APIKeySecretResp>(`/projects/${encodeURIComponent(projectId)}/keys`, {
+          method: "POST",
+          body,
+        }),
+      { successMessage: "API Key 已创建", onSuccess: (resp) => onCreated(resp) },
+    );
   };
 
   return (
@@ -899,7 +853,7 @@ function CreateKeyBody({
           error={fieldErrors.expiresAt}
           isDisabled={submitting}
         />
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>
   );

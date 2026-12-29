@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
@@ -60,6 +61,7 @@ type Service struct {
 	clk   clock.Clock
 	cfg   Config
 	audit *audit.Writer
+	cache *apikey.GatewayCache
 }
 
 // NewService creates the ops Service, applying config defaults.
@@ -76,7 +78,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 	if cfg.ResetTTL <= 0 {
 		cfg.ResetTTL = time.Hour
 	}
-	return &Service{db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now), cache: apikey.NewGatewayCache(db, rds)}
 }
 
 // Config returns the effective configuration.

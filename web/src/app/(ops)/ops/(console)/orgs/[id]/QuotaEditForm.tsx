@@ -1,20 +1,22 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { Button, Card } from "@heroui/react";
-import { FormField, Spinner, showSuccessToast } from "@/components/ui";
-import { OpsErrorAlert, useOpsSession } from "@/components/ops";
+import {
+  FormField,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  useOpsAction,
+} from "@/components/ops";
 import { formatTokens } from "@/lib/format";
-import { isApiError } from "@/lib/errors";
-import { opsRequestJson } from "@/lib/opsApi";
 import {
   buildQuotaPayload,
   quotaFormFromResponse,
   validateQuotaForm,
   type OpsQuotaResponse,
   type QuotaFormValues,
- opsUserFacingError,
 } from "@/lib/opsModel";
 
 const EMPTY_QUOTA: QuotaFormValues = {
@@ -39,15 +41,13 @@ export function QuotaEditForm({
   projectName: string;
   quota: OpsQuotaResponse | null;
 }) {
-  const router = useRouter();
-  const { csrfToken } = useOpsSession();
+  const action = useOpsAction();
+  const { pending: submitting, error } = action;
   const [values, setValues] = useState<QuotaFormValues>(() =>
     quota ? quotaFormFromResponse(quota) : EMPTY_QUOTA,
   );
   const [projectVersion, setProjectVersion] = useState<number>(quota?.project_version ?? 0);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
 
   const setField = <K extends keyof QuotaFormValues>(key: K, value: QuotaFormValues[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -65,38 +65,27 @@ export function QuotaEditForm({
     const errors = validateQuotaForm(values);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const updated = await opsRequestJson<OpsQuotaResponse>(
-        `/projects/${encodeURIComponent(projectId)}/quota`,
-        {
+    const outcome = await action.run(
+      () =>
+        action.request<OpsQuotaResponse>(`/projects/${encodeURIComponent(projectId)}/quota`, {
           method: "PATCH",
-          csrfToken,
           body: buildQuotaPayload(values, projectVersion),
+        }),
+      {
+        successMessage: "配额已更新",
+        onSuccess: (updated) => {
+          if (updated && typeof updated.project_version === "number") {
+            setProjectVersion(updated.project_version);
+          }
         },
-      );
-      if (updated && typeof updated.project_version === "number") {
-        setProjectVersion(updated.project_version);
-      }
-      showSuccessToast("配额已更新");
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
-      }
-      if (isApiError(err) && err.param && err.param in values) {
-        setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(false);
+      },
+    );
+    if (outcome.kind === "error" && outcome.error.param && outcome.error.param in values) {
+      const { param, message } = outcome.error;
+      setFieldErrors((prev) => ({ ...prev, [param as string]: message }));
     }
   };
 
@@ -172,7 +161,7 @@ export function QuotaEditForm({
               isDisabled={submitting}
             />
           </div>
-          {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+          {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
           <div>
             <Button type="submit" isDisabled={submitting}>
               {submitting ? (

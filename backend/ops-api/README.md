@@ -40,7 +40,7 @@ prices, orgs, project quotas and users; 2 health probes); it is validated with
   `POST /orgs/:id/suspend`, `POST /orgs/:id/resume`,
   `GET /orgs/:id/projects`, `GET /projects/:id/quota`,
   `PATCH /projects/:id/quota` (`project_version` optimistic lock; after commit
-  deletes `quota:cfg:<project_id>` and increments `catalog:version`).
+  increments `catalog:version`).
 - **Users**: `GET /users?email=` (exact match), `POST /users/:id/disable`
   (revokes all tenant sessions, keeps memberships), `POST /users/:id/enable`,
   `POST /users/:id/reset-password` (one-time `password_reset_tokens` 1h, revokes

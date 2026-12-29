@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { firstFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
+import { readCursor } from "@/lib/cursorPagination";
 import {
   buildModelsApiQuery,
   parseModelsBudget,
@@ -41,32 +41,17 @@ export default async function ModelsPage({
   const q = param(params, "q");
   const sort = parseModelsSort(param(params, "sort"));
   const budget = parseModelsBudget(param(params, "budget"));
-  const cursorTrail = parseCursorTrail(param(params, "cursor"));
-  const query = buildModelsApiQuery({ q, sort, budget, cursor: activeCursor(cursorTrail) });
+  const cursorReq = readCursor(param(params, "cursor"));
+  const cursorTrail = cursorReq.trail;
+  const query = buildModelsApiQuery({ q, sort, budget, cursor: cursorReq.cursor });
 
   const [summaryRes, modelsRes] = await Promise.all([
     pageFetch<ModelSummaryResp>("/models/summary"),
     pageFetch<ModelListResp>(`/models?${query}`),
   ]);
 
-  const firstFailure = [summaryRes, modelsRes].find((r) => !r.ok);
-  if (firstFailure && !firstFailure.ok) {
-    if (isForbiddenFailure(firstFailure)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
+  const failure = firstFailure([summaryRes, modelsRes]);
+  if (failure) return <PageFailureView failure={failure} />;
 
   return (
     <PageContainer width="wide">

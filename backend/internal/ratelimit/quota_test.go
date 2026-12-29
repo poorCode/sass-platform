@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"testing"
-	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
@@ -30,85 +29,31 @@ func seedProject(t *testing.T, db *sql.DB, projectID string, quota *ratelimit.Qu
 	}
 }
 
-func TestPGQuotaSource_DefaultInheritanceAndCache(t *testing.T) {
-	t.Parallel()
-	db, _ := dbtest.TempDB(t)
-	rds := sharedRDS(t)
-	ctx := context.Background()
-
-	// Project with an explicit quota row.
-	withQuota := "prj_quota_row_" + newProjectID(t)
-	seedProject(t, db, withQuota, &ratelimit.Quota{RPM: 120, TPM: 5000, Concurrency: 7, MonthlyTokenQuota: 9000})
-	// Project without a quotas row inherits the platform default.
-	noQuota := "prj_no_row_" + newProjectID(t)
-	seedProject(t, db, noQuota, nil)
-	cleanupProject(t, rds, withQuota)
-	cleanupProject(t, rds, noQuota)
-
-	defaults := ratelimit.DefaultQuota()
-	src := ratelimit.NewPGQuotaSource(db, rds, defaults, 5*time.Second)
-
-	got, err := src.Quota(ctx, withQuota)
-	if err != nil {
-		t.Fatalf("Quota(with row): %v", err)
-	}
-	if got != (ratelimit.Quota{RPM: 120, TPM: 5000, Concurrency: 7, MonthlyTokenQuota: 9000}) {
-		t.Errorf("Quota(with row) = %+v", got)
-	}
-	got, err = src.Quota(ctx, noQuota)
-	if err != nil {
-		t.Fatalf("Quota(no row): %v", err)
-	}
-	if got != defaults {
-		t.Errorf("Quota(no row) = %+v, want defaults %+v", got, defaults)
-	}
-
-	// The effective quota is cached in Redis (hash quota:cfg:<pid> with TTL).
-	fields, err := rds.HgetallCtx(ctx, ratelimit.QuotaCacheKey(withQuota))
-	if err != nil {
-		t.Fatalf("HGETALL quota cache: %v", err)
-	}
-	if fields["rpm"] != "120" || fields["tpm"] != "5000" || fields["concurrency"] != "7" || fields["monthly_token_quota"] != "9000" {
-		t.Errorf("cached quota fields = %v", fields)
-	}
-	if ttl := redisPttlMs(t, rds, ratelimit.QuotaCacheKey(withQuota)); ttl <= 0 || ttl > 5000 {
-		t.Errorf("quota cache PTTL = %dms, want in (0, 5000]", ttl)
-	}
-
-	// Cache hit: update PG directly without invalidation; inside the cache TTL
-	// the old value is served from Redis.
-	if _, err := db.Exec(`UPDATE quotas SET rpm = 999 WHERE project_id = $1`, withQuota); err != nil {
-		t.Fatal(err)
-	}
-	got, err = src.Quota(ctx, withQuota)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.RPM != 120 {
-		t.Errorf("cached RPM = %d, want 120 before TTL/invalidation", got.RPM)
-	}
-
-	// Explicit invalidation (what PATCH /ops/api/projects/:id/quota does) makes
-	// the change take effect immediately for new requests.
-	if err := ratelimit.InvalidateQuota(ctx, rds, withQuota); err != nil {
-		t.Fatalf("InvalidateQuota: %v", err)
-	}
-	got, err = src.Quota(ctx, withQuota)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.RPM != 999 {
-		t.Errorf("RPM after invalidation = %d, want 999", got.RPM)
-	}
-	if err := ratelimit.InvalidateQuota(ctx, nil, withQuota); err != nil {
-		t.Errorf("InvalidateQuota(nil rds) = %v, want nil", err)
-	}
+// dbQuotaSource reads the project's effective quota from PG on every call (a
+// missing row inherits the platform default). The gateway supplies its
+// in-process catalog snapshot as the QuotaSource instead.
+func dbQuotaSource(t *testing.T, db *sql.DB) ratelimit.QuotaSource {
+	t.Helper()
+	return ratelimit.QuotaSourceFunc(func(ctx context.Context, projectID string) (ratelimit.Quota, error) {
+		var q ratelimit.Quota
+		err := db.QueryRowContext(ctx,
+			`SELECT rpm, tpm, concurrency, monthly_token_quota FROM quotas WHERE project_id = $1`,
+			projectID,
+		).Scan(&q.RPM, &q.TPM, &q.Concurrency, &q.MonthlyTokenQuota)
+		if err == sql.ErrNoRows {
+			return ratelimit.DefaultQuota(), nil
+		}
+		if err != nil {
+			return ratelimit.Quota{}, err
+		}
+		return q, nil
+	})
 }
 
 // T-QL-08: lowering a quota does not interrupt in-flight requests (their
 // leases stay valid and their release reconciles normally); it only rejects
-// subsequent new requests; quota changes take effect immediately for new
-// requests once the cache is invalidated.
+// subsequent new requests (the gateway reads the new quota from its refreshed
+// catalog snapshot).
 func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 	t.Parallel()
 	db, _ := dbtest.TempDB(t)
@@ -119,8 +64,7 @@ func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 	seedProject(t, db, pid, &ratelimit.Quota{RPM: 100, TPM: 100000, Concurrency: 5, MonthlyTokenQuota: 100000})
 	cleanupProject(t, rds, pid)
 
-	src := ratelimit.NewPGQuotaSource(db, rds, ratelimit.DefaultQuota(), 5*time.Second)
-	l := ratelimit.New(rds, src, ratelimit.Config{})
+	l := ratelimit.New(rds, dbQuotaSource(t, db), ratelimit.Config{})
 
 	// Two in-flight requests under the original concurrency limit of 5.
 	inFlight := make([]*ratelimit.Lease, 0, 2)
@@ -132,12 +76,8 @@ func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 		inFlight = append(inFlight, res.Lease)
 	}
 
-	// Owner lowers concurrency to 1 (below the current in-flight count) and
-	// invalidates the cache.
+	// Owner lowers concurrency to 1 (below the current in-flight count).
 	if _, err := db.Exec(`UPDATE quotas SET concurrency = 1 WHERE project_id = $1`, pid); err != nil {
-		t.Fatal(err)
-	}
-	if err := ratelimit.InvalidateQuota(ctx, rds, pid); err != nil {
 		t.Fatal(err)
 	}
 
@@ -174,38 +114,6 @@ func TestDecreaseQuota_DoesNotInterruptInFlightOnlyRejectsNew(t *testing.T) {
 	}
 }
 
-func TestPGQuotaSource_RedisDownFallsBackToPG(t *testing.T) {
-	t.Parallel()
-	db, _ := dbtest.TempDB(t)
-	pid := "prj_pg_only_" + newProjectID(t)
-	seedProject(t, db, pid, &ratelimit.Quota{RPM: 33, TPM: 4444, Concurrency: 3, MonthlyTokenQuota: 5555})
-
-	// No Redis cache configured.
-	src := ratelimit.NewPGQuotaSource(db, nil, ratelimit.DefaultQuota(), time.Second)
-	got, err := src.Quota(context.Background(), pid)
-	if err != nil {
-		t.Fatalf("Quota: %v", err)
-	}
-	if got != (ratelimit.Quota{RPM: 33, TPM: 4444, Concurrency: 3, MonthlyTokenQuota: 5555}) {
-		t.Errorf("Quota = %+v", got)
-	}
-	// Unknown project inherits defaults.
-	got, err = src.Quota(context.Background(), "prj_unknown_x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != ratelimit.DefaultQuota() {
-		t.Errorf("unknown project quota = %+v, want defaults", got)
-	}
-	// A nil DB is an error (queried through a closed DB).
-	closedDB, _ := dbtest.TempDB(t)
-	_ = closedDB.Close()
-	src = ratelimit.NewPGQuotaSource(closedDB, nil, ratelimit.DefaultQuota(), time.Second)
-	if _, err := src.Quota(context.Background(), pid); err == nil {
-		t.Error("expected error from closed database")
-	}
-}
-
 func TestCatalogVersion_InvalidateAndBump(t *testing.T) {
 	t.Parallel()
 	rds := sharedRDS(t)
@@ -238,13 +146,5 @@ func TestCatalogVersion_InvalidateAndBump(t *testing.T) {
 	}
 	if _, err := ratelimit.BumpCatalogVersion(ctx, nil); err == nil {
 		t.Error("expected error for nil redis")
-	}
-}
-
-func TestInvalidateQuota_RedisDownReturnsError(t *testing.T) {
-	t.Parallel()
-	rds := closedRedis(t)
-	if err := ratelimit.InvalidateQuota(context.Background(), rds, "prj_x"); err == nil {
-		t.Fatal("expected error when redis is unreachable")
 	}
 }

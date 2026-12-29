@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
 import {
   AlertDialog,
@@ -11,14 +10,14 @@ import {
   Pagination,
   Spinner,
   TitledCard,
-  showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
 import { PlusIcon } from "@/components/icons";
-import { ConsoleErrorCard, StatusChip } from "@/components/console";
-import { useSession } from "@/components/session/SessionProvider";
-import { requestJson } from "@/lib/api";
-import { consoleActionError, isUnauthorized } from "@/lib/consoleModel";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import {
+  StatusChip,
+  useConsoleAction,
+} from "@/components/console";
+import { cursorPager } from "@/lib/cursorPagination";
 import {
   parseQuotaRequestAmount,
   pendingQuotaRequestFor,
@@ -55,49 +54,31 @@ export function PersonalQuotaRequestCard({
    * the history pagination links. */
   pageQuery: PersonalPageQuery;
 }) {
-  const pager = cursorPaginationState(cursorTrail, nextCursor);
-  const pageHrefs = pager.pageTrails.map((pageTrail) =>
-    personalQuotaRequestPageHref(pageQuery, serializeCursorTrail(pageTrail)),
+  const pager = cursorPager(cursorTrail, nextCursor);
+  const pageHrefs = Array.from({ length: pager.totalPages }, (_, index) =>
+    personalQuotaRequestPageHref(pageQuery, pager.cursorForPage(index + 1)),
   );
-  const router = useRouter();
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
   const pending = pendingQuotaRequestFor(requests);
   const [applyOpen, setApplyOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [pendingCancel, setPendingCancel] = useState(false);
-  const [cancelError, setCancelError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const pendingCancel = action.pending;
+  const cancelError = action.error;
 
   const cancelRequest = async () => {
-    if (!pending || pendingCancel) return;
-    setPendingCancel(true);
-    setCancelError(null);
-    try {
-      await requestJson<QuotaRequestItem>(
-        `/personal/quota-requests/${encodeURIComponent(pending.request_id)}/cancel`,
-        { method: "POST", csrfToken },
-      );
-      showSuccessToast("提额申请已取消");
-      setCancelOpen(false);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        setCancelOpen(false);
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      setCancelError(consoleActionError(err));
+    if (!pending) return;
+    const outcome = await action.run(
+      () =>
+        action.request<QuotaRequestItem>(
+          `/personal/quota-requests/${encodeURIComponent(pending.request_id)}/cancel`,
+          { method: "POST" },
+        ),
+      { successMessage: "提额申请已取消" },
+    );
+    if (outcome.ok || outcome.kind === "session_expired") setCancelOpen(false);
+    if (!outcome.ok && outcome.kind === "error") {
+      // Keep the AlertDialog open; the error is rendered inline inside it.
       throw new Error("cancel failed");
-    } finally {
-      setPendingCancel(false);
-    }
-  };
-
-  const cancelRequestSafe = async () => {
-    try {
-      await cancelRequest();
-    } catch {
-      // The error is surfaced inline inside the AlertDialog.
     }
   };
 
@@ -142,7 +123,7 @@ export function PersonalQuotaRequestCard({
               </p>
               <p className="break-words text-xs leading-5 text-muted">{`理由：${pending.reason}`}</p>
               {cancelError && !cancelOpen ? (
-                <ConsoleErrorCard message={cancelError.message} requestId={cancelError.requestId} />
+                <ErrorAlert message={cancelError.message} requestId={cancelError.requestId} />
               ) : null}
             </div>
           ) : (
@@ -211,11 +192,7 @@ export function PersonalQuotaRequestCard({
       {applyOpen ? (
         <ApplyQuotaRequestDialog
           onOpenChange={setApplyOpen}
-          onCreated={() => {
-            setApplyOpen(false);
-            showSuccessToast("提额申请已提交");
-            router.refresh();
-          }}
+          onCreated={() => setApplyOpen(false)}
         />
       ) : null}
 
@@ -224,7 +201,7 @@ export function PersonalQuotaRequestCard({
         onOpenChange={(open) => {
           if (!pendingCancel) {
             setCancelOpen(open);
-            if (!open) setCancelError(null);
+            if (!open) action.clearError();
           }
         }}
         title="确认取消提额申请？"
@@ -232,7 +209,7 @@ export function PersonalQuotaRequestCard({
         confirmVariant="danger"
         status="danger"
         isDismissDisabled={pendingCancel}
-        onConfirm={cancelRequestSafe}
+        onConfirm={cancelRequest}
       >
         <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
           {pendingDisplay ? (
@@ -242,7 +219,7 @@ export function PersonalQuotaRequestCard({
           ) : null}
           {pendingCancel ? <Spinner size="sm" label="提交中" /> : null}
           {cancelError ? (
-            <ConsoleErrorCard message={cancelError.message} requestId={cancelError.requestId} />
+            <ErrorAlert message={cancelError.message} requestId={cancelError.requestId} />
           ) : null}
         </div>
       </AlertDialog>
@@ -261,46 +238,33 @@ function ApplyQuotaRequestDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
 }) {
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [amount, setAmount] = useState("");
   const [reason, setReason] = useState("");
   const [fieldErrors, setFieldErrors] = useState<{ requested_pt?: string; reason?: string }>({});
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const reasonLength = [...reason].length;
 
   const submit = async () => {
-    if (submitting) return;
     const errors = validateQuotaRequestForm({ requested_pt: amount, reason });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) return;
     const parsed = parseQuotaRequestAmount(amount);
     if (parsed.error) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson<QuotaRequestItem>("/personal/quota-requests", {
-        method: "POST",
-        csrfToken,
-        body: { requested_pt_micro: parsed.micro, reason: reason.trim() },
-      });
-      onCreated();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onOpenChange(false);
-        return;
-      }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "requested_pt_micro") {
-        setFieldErrors({ requested_pt: info.message });
-      }
-      if ((err as { param?: string | null }).param === "reason") {
-        setFieldErrors({ reason: info.message });
-      }
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<QuotaRequestItem>("/personal/quota-requests", {
+          method: "POST",
+          body: { requested_pt_micro: parsed.micro, reason: reason.trim() },
+        }),
+      { successMessage: "提额申请已提交", onSuccess: () => onCreated() },
+    );
+    if (outcome.kind === "error") {
+      const { param, message } = outcome.error;
+      if (param === "requested_pt_micro") setFieldErrors({ requested_pt: message });
+      if (param === "reason") setFieldErrors({ reason: message });
     }
+    if (outcome.kind === "session_expired") onOpenChange(false);
   };
 
   return (
@@ -338,7 +302,7 @@ function ApplyQuotaRequestDialog({
           onValueChange={(next) => {
             setAmount(next);
             setFieldErrors((prev) => ({ ...prev, requested_pt: undefined }));
-            setError(null);
+            action.clearError();
           }}
           error={fieldErrors.requested_pt}
           description="单位 pt（1 pt = 1 USD 的微单位），必须大于 0，最多 6 位小数。"
@@ -355,7 +319,7 @@ function ApplyQuotaRequestDialog({
             onValueChange={(next) => {
               setReason(next);
               setFieldErrors((prev) => ({ ...prev, reason: undefined }));
-              setError(null);
+              action.clearError();
             }}
             error={fieldErrors.reason}
             isRequired
@@ -369,7 +333,7 @@ function ApplyQuotaRequestDialog({
           </p>
         </div>
         {error && !fieldErrors.requested_pt && !fieldErrors.reason ? (
-          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+          <ErrorAlert message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>

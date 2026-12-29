@@ -11,12 +11,12 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
-	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 )
 
@@ -175,8 +175,8 @@ func TestApprove_UpsertsQuotaAuditsAndInvalidatesCache(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	rds := dbtest.Redis(t)
-	cacheKey := ratelimit.PersonalQuotaCacheKey(testOrgID, f.dev)
-	otherKey := ratelimit.PersonalQuotaCacheKey(testOrgID, f.admin)
+	cacheKey := apikey.PersonalQuotaCacheKey(testOrgID, f.dev)
+	otherKey := apikey.PersonalQuotaCacheKey(testOrgID, f.admin)
 	for _, k := range []string{cacheKey, otherKey} {
 		if err := rds.SetexCtx(ctx, k, "200000000", 60); err != nil {
 			t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/zeromicro/go-zero/core/logc"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -466,7 +467,7 @@ func scanPersonalCounters(ctx context.Context, rds *redis.Redis, now time.Time, 
 		for _, k := range keys {
 			// quota:personal:cfg:<org>:<user> never ends in :<yyyymm> after
 			// trim; guard against the cfg key prefix anyway.
-			if strings.HasPrefix(k, PersonalQuotaCachePrefix) {
+			if strings.HasPrefix(k, apikey.PersonalQuotaCachePrefix) {
 				continue
 			}
 			rest := strings.TrimPrefix(k, prefix)

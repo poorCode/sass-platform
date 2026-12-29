@@ -16,10 +16,8 @@ import {
   invitationStatusLabel,
   maskApiKey,
   memberStatusLabel,
-  parseUsageRange,
   projectStatusLabel,
   resolveExportStatus,
-  usageRangeToFromTo,
   usageTotals,
   usageNoteLabel,
   validateCreateKeyForm,
@@ -34,12 +32,10 @@ import {
   isForbidden,
   consoleActionError,
   buildTroubleshootingText,
-  parseLogsRange,
-  logsRangeBounds,
   capsuleLabel,
   buildLogsClearQuery,
-  validateDateRange,
 } from "./consoleModel";
+import { resolveLogsRange, resolveUsageRange, validateDateRange } from "./rangeParams";
 import { ApiError } from "./errors";
 
 describe("RBAC button visibility (console-api.md §3, console-ia §7)", () => {
@@ -157,26 +153,31 @@ describe("usage range and query builders", () => {
     expect(USAGE_RANGES.map((r) => r.value)).toEqual(["24h", "7d", "30d", "90d", "custom"]);
   });
 
-  it("maps a preset range to RFC 3339 UTC from/to", () => {
-    expect(usageRangeToFromTo("7d", now)).toEqual({
+  it("resolves a preset usage range to RFC 3339 UTC from/to", () => {
+    expect(resolveUsageRange("7d", "", "", now)).toEqual({
+      range: "7d",
       from: "2026-06-08T12:00:00Z",
       to: "2026-06-15T12:00:00Z",
     });
-    expect(usageRangeToFromTo("24h", now).from).toBe("2026-06-14T12:00:00Z");
-    expect(usageRangeToFromTo("30d", now).from).toBe("2026-05-16T12:00:00Z");
-    expect(usageRangeToFromTo("90d", now).from).toBe("2026-03-17T12:00:00Z");
+    expect(resolveUsageRange("24h", "", "", now).from).toBe("2026-06-14T12:00:00Z");
+    expect(resolveUsageRange("30d", "", "", now).from).toBe("2026-05-16T12:00:00Z");
+    expect(resolveUsageRange("90d", "", "", now).from).toBe("2026-03-17T12:00:00Z");
   });
 
-  it("parses an unknown usage range to the default 7d and keeps custom from/to", () => {
-    expect(parseUsageRange("30d", "", "")).toEqual({ range: "30d" });
-    expect(parseUsageRange("bogus", "", "")).toEqual({ range: "7d" });
-    expect(parseUsageRange("custom", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toEqual({
+  it("resolves an unknown usage range to the default 7d and keeps custom from/to", () => {
+    expect(resolveUsageRange("30d", "", "", now).range).toBe("30d");
+    expect(resolveUsageRange("bogus", "", "", now).range).toBe("7d");
+    expect(resolveUsageRange("custom", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", now)).toEqual({
       range: "custom",
       from: "2026-06-01T00:00:00Z",
       to: "2026-06-02T00:00:00Z",
     });
-    // Custom without valid bounds falls back to 7d.
-    expect(parseUsageRange("custom", "", "")).toEqual({ range: "7d" });
+    // Custom without valid bounds falls back to 7d (with its computed bounds).
+    expect(resolveUsageRange("custom", "", "", now)).toEqual({
+      range: "7d",
+      from: "2026-06-08T12:00:00Z",
+      to: "2026-06-15T12:00:00Z",
+    });
   });
 
   it("builds the /usage query string dropping empty filters", () => {
@@ -209,33 +210,35 @@ describe("usage range and query builders", () => {
   });
 
   it("resolves the /logs range presets (default 24h, legacy from/to = custom)", () => {
-    expect(parseLogsRange("", "", "")).toEqual({ range: "24h" });
-    expect(parseLogsRange("7d", "", "")).toEqual({ range: "7d" });
-    expect(parseLogsRange("30d", "", "")).toEqual({ range: "30d" });
-    expect(parseLogsRange("bogus", "", "")).toEqual({ range: "24h" });
-    expect(parseLogsRange("custom", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toEqual({
+    expect(resolveLogsRange("", "", "", now)).toEqual({
+      range: "24h",
+      from: "2026-06-14T12:00:00Z",
+      to: "2026-06-15T12:00:00Z",
+    });
+    expect(resolveLogsRange("7d", "", "", now).range).toBe("7d");
+    expect(resolveLogsRange("30d", "", "", now).range).toBe("30d");
+    expect(resolveLogsRange("bogus", "", "", now).range).toBe("24h");
+    expect(resolveLogsRange("custom", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", now)).toEqual({
       range: "custom",
       from: "2026-06-01T00:00:00Z",
       to: "2026-06-02T00:00:00Z",
     });
-    expect(parseLogsRange("custom", "", "")).toEqual({ range: "24h" });
+    expect(resolveLogsRange("custom", "", "", now).range).toBe("24h");
     // Legacy links carrying only from/to are treated as a custom range.
-    expect(parseLogsRange("", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z")).toEqual({
+    expect(resolveLogsRange("", "2026-06-01T00:00:00Z", "2026-06-02T00:00:00Z", now)).toEqual({
       range: "custom",
       from: "2026-06-01T00:00:00Z",
       to: "2026-06-02T00:00:00Z",
     });
   });
 
-  it("maps a parsed /logs range to effective UTC bounds", () => {
-    expect(logsRangeBounds({ range: "24h" }, now)).toEqual({
+  it("computes effective /logs bounds for presets", () => {
+    expect(resolveLogsRange("24h", "", "", now)).toEqual({
+      range: "24h",
       from: "2026-06-14T12:00:00Z",
       to: "2026-06-15T12:00:00Z",
     });
-    expect(logsRangeBounds({ range: "7d" }, now).from).toBe("2026-06-08T12:00:00Z");
-    expect(
-      logsRangeBounds({ range: "custom", from: "2026-06-01T00:00:00Z", to: "2026-06-02T00:00:00Z" }, now),
-    ).toEqual({ from: "2026-06-01T00:00:00Z", to: "2026-06-02T00:00:00Z" });
+    expect(resolveLogsRange("7d", "", "", now).from).toBe("2026-06-08T12:00:00Z");
   });
 
   it("formats capsule labels and the /logs clear-filter query", () => {

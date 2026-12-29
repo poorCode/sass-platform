@@ -38,7 +38,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
-	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -105,9 +104,9 @@ type DeleteInput struct {
 // Service implements the project use cases.
 type Service struct {
 	db    *sql.DB
-	rds   *redis.Redis
 	clk   clock.Clock
 	audit *audit.Writer
+	cache *apikey.GatewayCache
 }
 
 // NewService creates the projects Service. rds may be nil (auth-cache
@@ -116,7 +115,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
-	return &Service{db: db, rds: rds, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{db: db, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now), cache: apikey.NewGatewayCache(db, rds)}
 }
 
 const projectColumns = `id, name, status, created_at, updated_at, archived_at`
@@ -562,37 +561,10 @@ func loadProject(ctx context.Context, q tenant.Execer, scope tenant.Scope, id st
 // invalidateProjectKeyAuthCache deletes the gateway auth-cache entries of all
 // API keys and bound Personal API Keys of projectID (including soft-deleted
 // rows, so a stale positive or negative entry can never survive). Errors are
-// logged: the business change is already committed and the cache TTL bounds
-// staleness (ADR-0003, ADR-0023).
+// logged by the shared apikey.GatewayCache; the cache TTL bounds staleness
+// (ADR-0003, ADR-0023).
 func (s *Service) invalidateProjectKeyAuthCache(ctx context.Context, scope tenant.Scope, projectID string) {
-	if s.rds == nil {
-		return
-	}
-	rows, err := tenant.NewScoped(s.db, scope).Query(ctx, `
-		SELECT key_hash FROM api_keys WHERE org_id = $1 AND project_id = $2`, projectID)
-	if err != nil {
-		logx.WithContext(ctx).Errorf("projects: list key hashes for cache invalidation: %v", err)
-	} else {
-		var hashes []string
-		for rows.Next() {
-			var h string
-			if err := rows.Scan(&h); err != nil {
-				logx.WithContext(ctx).Errorf("projects: scan key hash: %v", err)
-				break
-			}
-			hashes = append(hashes, h)
-		}
-		if err := rows.Err(); err != nil {
-			logx.WithContext(ctx).Errorf("projects: key hash rows: %v", err)
-		}
-		rows.Close()
-		if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
-			logx.WithContext(ctx).Errorf("projects: invalidate auth cache: %v", err)
-		}
-	}
-	// Personal API Keys bound to the project share the same archiving /
-	// deletion semantics; delegate to the shared tenant-scoped helper.
-	apikey.InvalidateProjectPersonalKeyAuthCache(ctx, s.db, s.rds, scope, projectID)
+	s.cache.InvalidateProject(ctx, scope, projectID)
 }
 
 func nullableTime(t time.Time) any {

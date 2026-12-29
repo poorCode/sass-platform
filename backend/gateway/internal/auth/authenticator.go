@@ -26,7 +26,7 @@
 // every read against the current clock, so a cached project-key entry
 // respects key expiry (personal keys carry no expiry / disabled state).
 // Control-plane/ops writers delete the cache key via
-// apikey.InvalidateAuthCache in the same request that commits a key, project,
+// apikey.GatewayCache in the same request that commits a key, project,
 // org, membership or user state change.
 package auth
 

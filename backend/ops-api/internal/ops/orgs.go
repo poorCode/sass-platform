@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -16,7 +15,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/sqllike"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/poorCode/sass-platform/backend/internal/token"
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // Org is the ops view of an Organization (ops-console §4.2).
@@ -321,41 +319,11 @@ func (s *Service) transitionOrg(ctx context.Context, actor Actor, id, target, ac
 }
 
 // invalidateOrgKeyAuthCache deletes the gateway auth-cache entries for every
-// API key of the org's projects and every Personal API Key of the org
-// (including revoked/soft-deleted rows, so a stale positive or negative entry
-// can never survive). A nil Redis client is a no-op.
+// API Key and Personal API Key of orgID (including revoked/soft-deleted rows,
+// so a stale positive or negative entry can never survive). Errors are logged
+// by the shared apikey.GatewayCache; the cache TTL bounds staleness.
 func (s *Service) invalidateOrgKeyAuthCache(ctx context.Context, orgID string) {
-	if s.rds == nil {
-		return
-	}
-	scope, serr := tenant.NewScope(orgID)
-	if serr != nil {
-		logx.WithContext(ctx).Errorf("ops: invalid org cache scope: %v", serr)
-		return
-	}
-	rows, err := tenant.NewScoped(s.db, scope).Query(ctx, `SELECT key_hash FROM api_keys WHERE org_id = $1`)
-	if err != nil {
-		logx.WithContext(ctx).Errorf("ops: list key hashes for cache invalidation: %v", err)
-		return
-	}
-	defer rows.Close()
-	var hashes []string
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
-			logx.WithContext(ctx).Errorf("ops: scan key hash: %v", err)
-			return
-		}
-		hashes = append(hashes, h)
-	}
-	if err := rows.Err(); err != nil {
-		logx.WithContext(ctx).Errorf("ops: key hash rows: %v", err)
-		return
-	}
-	if err := apikey.InvalidateAuthCache(ctx, s.rds, hashes...); err != nil {
-		logx.WithContext(ctx).Errorf("ops: invalidate auth cache: %v", err)
-	}
-	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, "")
+	s.cache.InvalidateOrg(ctx, orgID)
 }
 
 // ListOrgProjects lists one Organization's projects (non-deleted) with cursor

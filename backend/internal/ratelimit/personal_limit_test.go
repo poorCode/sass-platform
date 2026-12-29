@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -22,7 +23,7 @@ func personalFixture(t *testing.T, rds *redis.Redis) (orgID, userID string) {
 	userID = "usr_pq_" + suffix
 	t.Cleanup(func() {
 		ctx := context.Background()
-		keys := []string{ratelimit.PersonalQuotaCacheKey(orgID, userID)}
+		keys := []string{apikey.PersonalQuotaCacheKey(orgID, userID)}
 		var cur uint64
 		for {
 			ks, next, err := rds.ScanCtx(ctx, cur, ratelimit.PersonalQuotaPrefix(orgID, userID)+"*", 500)
@@ -64,7 +65,7 @@ func TestPersonalQuota_KeyNamingAndDefaults(t *testing.T) {
 		t.Errorf("PersonalQuotaKey(non-UTC) = %q, want 202612", got)
 	}
 	// The config cache key is distinct from the monthly usage counter key.
-	if got := ratelimit.PersonalQuotaCacheKey("org_a", "usr_b"); got != "quota:personal:cfg:org_a:usr_b" {
+	if got := apikey.PersonalQuotaCacheKey("org_a", "usr_b"); got != "quota:personal:cfg:org_a:usr_b" {
 		t.Errorf("PersonalQuotaCacheKey = %q", got)
 	}
 
@@ -614,7 +615,7 @@ func TestPGPersonalQuotaSource_RowDefaultCacheAndFallback(t *testing.T) {
 	ctx := context.Background()
 	orgID, userID := personalFixture(t, rds)
 	otherUser := "usr_pq_other_" + newProjectID(t)
-	t.Cleanup(func() { _, _ = rds.DelCtx(ctx, ratelimit.PersonalQuotaCacheKey(orgID, otherUser)) })
+	t.Cleanup(func() { _, _ = rds.DelCtx(ctx, apikey.PersonalQuotaCacheKey(orgID, otherUser)) })
 
 	if _, err := db.Exec(`INSERT INTO users (user_id, email, password_hash, status) VALUES ($1, $2, 'x', 'active'), ($3, $4, 'x', 'active')`,
 		userID, userID+"@example.com", otherUser, otherUser+"@example.com"); err != nil {
@@ -638,7 +639,7 @@ func TestPGPersonalQuotaSource_RowDefaultCacheAndFallback(t *testing.T) {
 		t.Fatalf("default personal quota = %d (err %v), want 200000000", got, err)
 	}
 	// Cache entry holds the micro-pt string with a short PX TTL.
-	key := ratelimit.PersonalQuotaCacheKey(orgID, userID)
+	key := apikey.PersonalQuotaCacheKey(orgID, userID)
 	if v := redisGet(t, rds, key); v != "200000000" {
 		t.Errorf("cache value = %q, want 200000000", v)
 	}
@@ -650,9 +651,7 @@ func TestPGPersonalQuotaSource_RowDefaultCacheAndFallback(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO personal_quotas (org_id, user_id, monthly_pt_micro, updated_by) VALUES ($1, $2, 300000000, 'usr_admin')`, orgID, userID); err != nil {
 		t.Fatalf("insert personal_quotas: %v", err)
 	}
-	if err := ratelimit.InvalidatePersonalQuota(ctx, rds, orgID, userID); err != nil {
-		t.Fatal(err)
-	}
+	apikey.NewGatewayCache(nil, rds).InvalidatePersonalQuota(ctx, orgID, userID)
 	got, err = src.PersonalQuota(ctx, orgID, userID)
 	if err != nil || got != 300_000_000 {
 		t.Fatalf("row personal quota = %d (err %v), want 300000000", got, err)
@@ -669,9 +668,7 @@ func TestPGPersonalQuotaSource_RowDefaultCacheAndFallback(t *testing.T) {
 	if got, _ = src.PersonalQuota(ctx, orgID, userID); got != 300_000_000 {
 		t.Errorf("cached personal quota = %d, want stale 300000000 before invalidation", got)
 	}
-	if err := ratelimit.InvalidatePersonalQuota(ctx, rds, orgID, userID); err != nil {
-		t.Fatal(err)
-	}
+	apikey.NewGatewayCache(nil, rds).InvalidatePersonalQuota(ctx, orgID, userID)
 	if got, err = src.PersonalQuota(ctx, orgID, userID); err != nil || got != 0 {
 		t.Errorf("explicit zero personal quota = %d (err %v), want 0 (forbids calls)", got, err)
 	}

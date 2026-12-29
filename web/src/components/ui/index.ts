@@ -64,5 +64,6 @@ export { EmptyState, type EmptyStateProps } from "./EmptyState";
 export { Skeleton, SkeletonLines, type SkeletonProps } from "./Skeleton";
 export { Spinner, type SpinnerProps } from "./Spinner";
 export { CopyButton, type CopyButtonProps } from "./CopyButton";
+export { ErrorAlert } from "./ErrorAlert";
 export { CodeBlock, type CodeBlockProps } from "./CodeBlock";
 export { FormField, type FormFieldProps } from "./FormField";

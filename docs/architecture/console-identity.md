@@ -67,7 +67,7 @@
 - **退出**：可自行退出（`removed`）；若是最后一名 Owner 则拒绝。
 - **账号停用**：平台运维经 `/ops`（`ops-api`，`POST /ops/api/users/:id/disable`，见 `docs/architecture/ops-console.md`）将 User 置 `disabled`，撤销全部会话，Membership 保留展示，登录拒绝；可用 `/ops` 启用恢复。
 - **Personal API Key 的生命周期**（ADR-0023）：归属 Membership（每个 Membership 至多一把未吊销 Key，`pky_` + ULID，只存 SHA-256 哈希与末 4 位），状态机 `active` → `revoked`（终态），无 `disabled` 与到期；所有 active 角色（含 Viewer）可在 `/personal` 自助生成/重置，仅本人可见。签发与重置时绑定组织内按 `(created_at, id)` 最早的 active Project。Membership 被移除/退出后该 Key 鉴权失败但**不**改为 `revoked`；重新接受邀请恢复 Membership 或用 `/ops` 重新启用 User 后自动恢复可用。重置（Key Rotation）原子吊销旧 Key 并新建新 Key，旧 Key 立即失效（无宽限期）。
-- **鉴权缓存失效**：Membership 被移除/退出、重新接受邀请、User 停用/启用均调用 `apikey.InvalidateAuthCache` 删除该成员全部 Personal API Key 的 `apikey:auth:<sha256>` 缓存条目（成员移除/退出由 `org.RemoveMember`/`LeaveOrg` 清理，重新接受邀请由 `auth.AcceptInvite` 清理，User 停用/启用由 `ops.setUserStatus` 清理；Project 归档/恢复/删除与 Org 挂起/恢复同步清理绑定/该组织个人 Key 的缓存）；失败只记日志，由 60s 正 TTL 兜底。
+- **鉴权缓存失效**：Membership 被移除/退出、重新接受邀请、User 停用/启用均调用 `apikey.GatewayCache` 删除该成员全部 Personal API Key 的 `apikey:auth:<sha256>` 缓存条目（成员移除/退出由 `org.RemoveMember`/`LeaveOrg` 清理，重新接受邀请由 `auth.AcceptInvite` 清理，User 停用/启用由 `ops.setUserStatus` 清理；Project 归档/恢复/删除与 Org 挂起/恢复同步清理绑定/该组织个人 Key 的缓存）；失败只记日志，由 60s 正 TTL 兜底。
 - 成员操作权限（Owner/Admin/Developer/Viewer 的矩阵）在 #9 定稿；本节只定生命周期语义。
 
 ## 7. 登录安全、二次确认与审计

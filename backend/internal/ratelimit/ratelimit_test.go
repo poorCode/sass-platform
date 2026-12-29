@@ -36,9 +36,6 @@ func TestNewAppliesDefaultsAndOverrides(t *testing.T) {
 	if cfg.HeartbeatInterval != 30*time.Second {
 		t.Errorf("HeartbeatInterval = %v, want 30s", cfg.HeartbeatInterval)
 	}
-	if cfg.QuotaCacheTTL <= 0 {
-		t.Errorf("QuotaCacheTTL = %v, want positive default", cfg.QuotaCacheTTL)
-	}
 
 	// Per-environment override: only the fields set are overridden; zero fields
 	// keep the platform defaults.

@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
@@ -58,11 +59,11 @@ type RenameOrgInput struct {
 // Service implements the org / member / invitation use cases.
 type Service struct {
 	db            *sql.DB
-	rds           *redis.Redis
 	clk           clock.Clock
 	cfg           Config
 	audit         *audit.Writer
 	personalQuota *personalquota.Service
+	cache         *apikey.GatewayCache
 }
 
 // NewService creates the org Service. rds may be nil (gateway auth-cache
@@ -73,8 +74,9 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 	}
 	cfg.SiteOrigin = strings.TrimRight(cfg.SiteOrigin, "/")
 	return &Service{
-		db: db, rds: rds, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now),
+		db: db, clk: clk, cfg: cfg, audit: audit.NewWriterWithNow(db, clk.Now),
 		personalQuota: personalquota.NewService(db, clk, personalquota.Config{DefaultMonthlyPTMicro: cfg.DefaultPersonalQuotaMicro}),
+		cache:         apikey.NewGatewayCache(db, rds),
 	}
 }
 
@@ -83,57 +85,13 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 // status is part of the gateway's cached auth decision for personal keys
 // (ADR-0023, data-plane-gateway §2), so a removed/left member's key must fail
 // immediately rather than after the 60s positive TTL. Delegates to the shared
-// apikey helper (tenant-scoped query; errors logged).
+// apikey.GatewayCache (tenant-scoped query; errors logged).
 func (s *Service) invalidateMemberPersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
-	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, userID)
-}
-
-// callerMembership loads the caller's live active membership in the session's
-// current org. It returns 401 when there is no session and 403 forbidden when
-// the user has no active membership in that org.
-func (s *Service) callerMembership(ctx context.Context, sess *auth.Session) (memID, role string, err error) {
-	if sess == nil || sess.UserID == "" || sess.CurrentOrgID == "" {
-		return "", "", apperror.Unauthenticated()
-	}
-	scope, serr := tenant.NewScope(sess.CurrentOrgID)
-	if serr != nil {
-		return "", "", apperror.Unauthenticated()
-	}
-	err = tenant.NewScoped(s.db, scope).QueryRow(ctx, `
-		SELECT mem_id, role FROM memberships
-		WHERE org_id = $1 AND user_id = $2 AND status = 'active' AND deleted_at IS NULL`,
-		sess.UserID).Scan(&memID, &role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", apperror.Forbidden()
-	}
+	scope, err := tenant.NewScope(orgID)
 	if err != nil {
-		return "", "", fmt.Errorf("org: load caller membership: %w", err)
+		return
 	}
-	return memID, role, nil
-}
-
-// requirePermission loads the caller's live role and checks perm.
-func (s *Service) requirePermission(ctx context.Context, sess *auth.Session, perm rbac.Permission) (memID, role string, err error) {
-	memID, role, err = s.callerMembership(ctx, sess)
-	if err != nil {
-		return "", "", err
-	}
-	if !rbac.Can(role, perm) {
-		return "", "", apperror.Forbidden()
-	}
-	return memID, role, nil
-}
-
-// scopeFor returns the tenant scope of the session's current org.
-func scopeFor(sess *auth.Session) (tenant.Scope, error) {
-	if sess == nil {
-		return tenant.Scope{}, apperror.Unauthenticated()
-	}
-	scope, err := sess.Scope()
-	if err != nil {
-		return tenant.Scope{}, apperror.Unauthenticated()
-	}
-	return scope, nil
+	s.cache.InvalidateMember(ctx, scope, userID)
 }
 
 // ---------------------------------------------------------------------------
@@ -142,7 +100,7 @@ func scopeFor(sess *auth.Session) (tenant.Scope, error) {
 
 // GetOrg returns the session's current organization.
 func (s *Service) GetOrg(ctx context.Context, sess *auth.Session) (*Org, error) {
-	if _, _, err := s.requirePermission(ctx, sess, rbac.Read); err != nil {
+	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
 	}
 	return s.loadOrg(ctx, sess.CurrentOrgID)
@@ -166,14 +124,14 @@ func (s *Service) loadOrg(ctx context.Context, orgID string) (*Org, error) {
 // RenameOrg renames the session's current organization and audits org.renamed
 // with before/after {name, status} in the same transaction.
 func (s *Service) RenameOrg(ctx context.Context, sess *auth.Session, in RenameOrgInput) (*Org, error) {
-	if _, _, err := s.requirePermission(ctx, sess, rbac.OrgManage); err != nil {
+	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.OrgManage); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return nil, apperror.ValidationFailed("name", "name is required")
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}

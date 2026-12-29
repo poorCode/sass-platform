@@ -18,18 +18,18 @@
  → 鉴权（Redis GET apikey:auth:<sha256>，未命中/出错回源 PG，fail-closed；错误语义按 #3）
  → 目录校验（model 必须是目录 active/deprecated；否则 404 model_not_found）
  → 配额/限流（#4：并发 → RPM → TPM 预占 → 月度额度，单 Lua；个人 Key 且模型 pt 倍率 > 0 时同一 Lua 追加第 5 维「个人 pt 额度」，见 ADR-0023）
-    · 个人 pt 预占 = ptcalc.ReservePT(请求时快照当前价格/倍率, 输入估算, min(max_completion_tokens, 模型最大输出))；不扣预算模型（倍率 0）跳过该维度
+    · 个人 pt 预占 = 请求时 ptcost.Snapshot.ReservePT(输入估算, min(max_completion_tokens, 模型最大输出))；不扣预算模型（倍率 0）跳过该维度
     · 个人额度来源：PG personal_quotas（无行取默认 200 pt）+ Redis 短 TTL 缓存 quota:personal:cfg:<org_id>:<user_id>
  → 转发 Router（超时/重试/熔断/连接池，见 §3）
  → 流式或非流式回写（§4）
- → 结束时：校正 TPM/月度额度、按「实际 pt − 预占 pt」校正个人 pt（实际 pt 用同一请求快照价格/倍率与 ptcalc.EventPT 由实际/估算 usage 计算）、释放并发租约、发计量事件（§6）
+ → 结束时：校正 TPM/月度额度、按「实际 pt − 预占 pt」校正个人 pt（实际 pt 用同一个 ptcost.Snapshot.ActualPT 由实际/估算 usage 计算）、释放并发租约、发计量事件（§6）
 ```
 
 **鉴权同时识别 Project API Key 与 Personal API Key**（ADR-0023）：同一 Redis 单次 `GET apikey:auth:<sha256>` 路径（正缓存 60s / 负缓存 5s，未命中或 Redis 出错回源 PG fail-closed）。先查 `api_keys`，未命中再查 `personal_api_keys`（同时加载绑定的 `projects`、归属 `memberships` 与 `users` 状态）。缓存条目带 `key_kind`（`project` | `personal`；旧条目无该字段按 `project` 兼容解码）、`user_id`、`membership_status`、`user_status`。`Principal` 增加 `UserID` 与 `Personal` 标记；个人 Key 调用走与 Project Key 相同的后续管线，以绑定 Project 身份计入用量。
 
 个人 Key 可用条件与错误语义（判定顺序：Key 状态 → Membership/User → Project → Org）：个人 Key 只有 `active` → `revoked`（终态）两种状态，无 `disabled`、无到期；`active` 可用，`revoked` → 401 `api_key_revoked`，其他状态 → 401 `invalid_api_key`；Membership 非 `active`（被移除/退出）或 User 非 `active`（被停用）→ 401 `invalid_api_key`（**不**自动改 Key 状态，重新加入/启用后恢复）；绑定 Project 归档/删除 → 403 `project_archived`；Org 挂起 → 403 `organization_suspended`；Org 删除 → 401 `invalid_api_key`。Project API Key 保持 `active ↔ disabled`、`revoked` 与 `expires_at` 到期（`api_key_expired`）语义。鉴权命中后 `last_used_at` 对个人 Key 更新 `personal_api_keys`。
 
-即时性：Personal API Key 创建/重置、Membership 移除/退出/重新接受邀请、User 停用/启用、绑定 Project 归档/恢复/删除、Org 挂起/恢复，均在写路径提交后删除对应 `apikey:auth:<sha256>` 缓存（`apikey.InvalidateAuthCache`）；漏删由 60s 正 TTL 兜底。
+即时性：Personal API Key 创建/重置、Membership 移除/退出/重新接受邀请、User 停用/启用、绑定 Project 归档/恢复/删除、Org 挂起/恢复，均在写路径提交后删除对应 `apikey:auth:<sha256>` 缓存（`apikey.GatewayCache`）；漏删由 60s 正 TTL 兜底。
 
 ## 3. 上游 Router 契约与客户端配置
 

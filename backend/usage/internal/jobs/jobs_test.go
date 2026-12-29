@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -325,7 +326,7 @@ func TestRunDaily_PersonalQuotaReconciliation(t *testing.T) {
 	pkey := ratelimit.PersonalQuotaKey(orgID, userID, now)
 	t.Cleanup(func() {
 		_, _ = rds.DelCtx(context.Background(), pkey,
-			ratelimit.PersonalQuotaCacheKey(orgID, userID))
+			apikey.PersonalQuotaCacheKey(orgID, userID))
 	})
 
 	// Ledger rows for the member this month: 120 + 80 = 200 micro-pt, plus a

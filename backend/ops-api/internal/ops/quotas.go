@@ -9,9 +9,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
-	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // Quota is the effective quota of a project plus its optimistic-lock version
@@ -187,9 +185,8 @@ func (s *Service) PatchProjectQuota(ctx context.Context, actor Actor, in PatchQu
 		return nil, fmt.Errorf("ops patch quota: commit: %w", err)
 	}
 
-	// Effective immediately: invalidate the per-project quota cache and bump
-	// the gateway snapshot version (ADR-0012).
-	s.invalidateQuotaCache(ctx, in.ProjectID)
+	// Effective immediately: bump the gateway snapshot version (ADR-0012) so
+	// the catalog snapshot (which carries the project quotas) refreshes.
 	s.bumpCatalogVersion(ctx)
 
 	out, err := s.GetProjectQuota(ctx, in.ProjectID)
@@ -197,17 +194,4 @@ func (s *Service) PatchProjectQuota(ctx context.Context, actor Actor, in PatchQu
 		return nil, err
 	}
 	return out, nil
-}
-
-// invalidateQuotaCache deletes the per-project effective-quota cache key
-// (ratelimit.QuotaCacheKey, the single source of truth shared with the
-// gateway's ratelimit package) after commit so the change takes effect
-// immediately for new requests (quota-and-rate-limit §7, ops-console §4.5).
-func (s *Service) invalidateQuotaCache(ctx context.Context, projectID string) {
-	if s.rds == nil {
-		return
-	}
-	if err := ratelimit.InvalidateQuota(ctx, s.rds, projectID); err != nil {
-		logx.WithContext(ctx).Errorf("ops: %v", err)
-	}
 }

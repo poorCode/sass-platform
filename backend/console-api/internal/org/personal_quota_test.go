@@ -9,6 +9,7 @@ import (
 
 	"github.com/poorCode/sass-platform/backend/console-api/internal/org"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/partition"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
@@ -44,8 +45,8 @@ func TestPatchMemberPersonalQuota_SetsRowAuditAndInvalidatesCache(t *testing.T) 
 	devUserID := f.addMember(devMemID, "dev-"+f.suffix+"@example.com", rbac.RoleDeveloper)
 	f.addMember("mem_viewer_"+f.suffix, "viewer-"+f.suffix+"@example.com", rbac.RoleViewer)
 	rds := dbtest.Redis(t)
-	devKey := ratelimit.PersonalQuotaCacheKey(testOrgID, devUserID)
-	otherKey := ratelimit.PersonalQuotaCacheKey(testOrgID, adminUserID)
+	devKey := apikey.PersonalQuotaCacheKey(testOrgID, devUserID)
+	otherKey := apikey.PersonalQuotaCacheKey(testOrgID, adminUserID)
 	if err := rds.SetexCtx(context.Background(), devKey, "200000000", 60); err != nil {
 		t.Fatal(err)
 	}

@@ -32,7 +32,13 @@ backend/
                   interrupted-usage rules, usage_aggregates query helper
     pagination/   cursor pagination (limit default 50 max 100, opaque base64url cursor, Page{items,next_cursor})
     partition/    monthly partition maintenance (ensure upcoming, drop expired) for metering/audit tables
+    ptcalc/       pure pt discount/list-cost/reservation rounding rule (integer micro-units)
+    ptcost/       per-request pt cost module: price version by event time + pt 倍率 snapshot
+                  → ReservePT / ActualPT / Ledger (gateway reservation, release and usage_costs agree)
     redact/       redact.Scrub / Sensitive / ScrubMap / ScrubHeader (T-OBS-01)
+    sessionstore/ shared opaque session store (Redis hot path + PG authoritative), cookie/CSRF
+                  helpers, cookie jar and login failure counter for both identities (console
+                  and ops keep their own tables, cookie names and Redis prefixes — ADR-0020)
     reqid/        request_id (`req_` + ULID) context/header helpers
     sqllike/      literal `%q%` ILIKE patterns (escapes `\`, `%`, `_`) for list `q` search
     tenant/       tenant-scoped repository base (Scope + Scoped handle; org_id/project_id injected)

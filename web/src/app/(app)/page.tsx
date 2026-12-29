@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Card } from "@heroui/react";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { EmptyState, TitledCard } from "@/components/ui";
 import { pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { isOverviewRange, type OverviewRange } from "@/lib/consoleModel";
@@ -42,16 +42,7 @@ export default async function OverviewPage({
     pageFetch<CallRecordListResp>("/call-records?status=error&limit=5"),
   ]);
 
-  if (!summaryRes.ok) {
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={summaryRes.message} requestId={summaryRes.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
+  if (!summaryRes.ok) return <PageFailureView failure={summaryRes} />;
   const summary = summaryRes.data;
   const anomalies = anomaliesRes.ok ? anomaliesRes.data.items : [];
   const anomaliesError = anomaliesRes.ok

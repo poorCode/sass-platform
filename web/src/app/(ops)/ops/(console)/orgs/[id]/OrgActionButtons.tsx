@@ -1,13 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button, Card } from "@heroui/react";
-import { AlertDialog, Spinner, showSuccessToast } from "@/components/ui";
-import { OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsUserFacingError } from "@/lib/opsModel";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  AlertDialog,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  useOpsAction,
+} from "@/components/ops";
 import type { OpsOrgItem } from "@/lib/opsModel";
 
 /**
@@ -17,34 +19,15 @@ import type { OpsOrgItem } from "@/lib/opsModel";
  * refreshes the page data.
  */
 export function OrgActionButtons({ org }: { org: OpsOrgItem }) {
-  const router = useRouter();
-  const { csrfToken } = useOpsSession();
+  const action = useOpsAction();
+  const { pending: submitting, error } = action;
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
 
-  const apply = async (action: "suspend" | "resume") => {
-    if (submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await opsRequestJson<OpsOrgItem>(`/orgs/${encodeURIComponent(org.id)}/${action}`, {
-        method: "POST",
-        csrfToken,
-      });
-      showSuccessToast(action === "suspend" ? "Organization 已挂起" : "Organization 已恢复");
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(false);
-    }
+  const apply = async (kind: "suspend" | "resume") => {
+    await action.run(
+      () => action.request<OpsOrgItem>(`/orgs/${encodeURIComponent(org.id)}/${kind}`, { method: "POST" }),
+      { successMessage: kind === "suspend" ? "Organization 已挂起" : "Organization 已恢复" },
+    );
   };
 
   const isActive = org.status === "active";
@@ -97,7 +80,7 @@ export function OrgActionButtons({ org }: { org: OpsOrgItem }) {
         {!isActive && !isSuspended ? (
           <p className="text-sm text-muted">当前状态不支持挂起或恢复操作。</p>
         ) : null}
-        {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </Card.Content>
       <AlertDialog
         isOpen={confirmOpen}

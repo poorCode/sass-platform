@@ -3,14 +3,17 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@heroui/react";
-import { FormField } from "@/components/ui";
-import { ModalitiesField, OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  FormField,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  ModalitiesField,
+  useOpsAction,
+} from "@/components/ops";
 import {
   EMPTY_MODEL_FORM,
   buildModelPayload,
-  opsUserFacingError,
   validateModelForm,
   type ModelFormValues,
   type OpsModelItem,
@@ -25,11 +28,10 @@ import {
  */
 export function NewModelForm() {
   const router = useRouter();
-  const { csrfToken } = useOpsSession();
+  const action = useOpsAction();
+  const { pending: submitting, error } = action;
   const [values, setValues] = useState<ModelFormValues>(EMPTY_MODEL_FORM);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
 
   const setField = <K extends keyof ModelFormValues>(key: K, value: ModelFormValues[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -47,35 +49,29 @@ export function NewModelForm() {
     const errors = validateModelForm(values);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const created = await opsRequestJson<OpsModelItem>("/models", {
-        method: "POST",
-        csrfToken,
-        body: buildModelPayload(values),
-      });
-      router.push(`/ops/models/${encodeURIComponent(created.id)}`);
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
+    const outcome = await action.run(
+      () =>
+        action.request<OpsModelItem>("/models", {
+          method: "POST",
+          body: buildModelPayload(values),
+        }),
+      {
+        refresh: false,
+        onSuccess: (created) => {
+          router.push(`/ops/models/${encodeURIComponent(created.id)}`);
+          router.refresh();
+        },
+      },
+    );
+    if (outcome.kind === "error" && outcome.error.param) {
+      const { param, message } = outcome.error;
+      const fieldParam = param === "pt_multiplier_micro" ? "pt_multiplier" : param;
+      if (fieldParam !== "modalities") {
+        setFieldErrors((prev) => ({ ...prev, [fieldParam]: message }));
       }
-      const info = opsUserFacingError(err);
-      if (isApiError(err) && err.param) {
-        const fieldParam = err.param === "pt_multiplier_micro" ? "pt_multiplier" : err.param;
-        if (fieldParam !== "modalities") {
-          setFieldErrors((prev) => ({ ...prev, [fieldParam]: err.message }));
-        }
-      }
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -155,7 +151,7 @@ export function NewModelForm() {
           error={fieldErrors.pt_multiplier}
           isDisabled={submitting}
         />
-        {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
         <div className="flex items-center gap-2">
           <Button type="submit" isPending={submitting} isDisabled={submitting}>
             {submitting ? "创建中…" : "创建模型"}

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/quotarequests"
@@ -51,7 +52,7 @@ type MemberPage struct {
 // Owner/Admin callers (T-AUD-09). A non-empty Q matches the member email as
 // a case-insensitive substring (ILIKE, wildcards escaped).
 func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMembersInput) (*MemberPage, error) {
-	_, role, err := s.requirePermission(ctx, sess, rbac.Read)
+	_, role, err := access.RequirePermission(ctx, s.db, sess, rbac.Read)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,7 @@ func (s *Service) ListMembers(ctx context.Context, sess *auth.Session, in ListMe
 	if q := strings.TrimSpace(in.Q); q != "" {
 		qPattern = sqllike.Contains(q)
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}

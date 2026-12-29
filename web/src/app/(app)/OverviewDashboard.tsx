@@ -5,8 +5,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Card, cn } from "@heroui/react";
 import { MultiLineChart } from "@/components/charts";
-import { ConsoleErrorCard, StatusChip } from "@/components/console";
-import { EmptyState, Kpi, TitledCard } from "@/components/ui";
+import {
+  StatusChip,
+} from "@/components/console";
+import {
+  EmptyState,
+  Kpi,
+  TitledCard,
+  ErrorAlert,
+} from "@/components/ui";
 import { formatPercent, formatTokens, formatTime } from "@/lib/format";
 import { formatDuration } from "@/lib/format";
 import type { OverviewRange } from "@/lib/consoleModel";
@@ -194,7 +201,7 @@ export function OverviewDashboard({
         <TitledCard title="最近异常调用">
           <Card.Content className="flex flex-col gap-2">
             {anomaliesError ? (
-              <ConsoleErrorCard message={anomaliesError.message} requestId={anomaliesError.requestId} />
+              <ErrorAlert message={anomaliesError.message} requestId={anomaliesError.requestId} />
             ) : anomalies.length === 0 ? (
               <EmptyState
                 title="最近 24 小时没有异常调用"

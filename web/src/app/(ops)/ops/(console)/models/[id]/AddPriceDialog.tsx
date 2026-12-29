@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { Button } from "@heroui/react";
-import { FormField, Modal, Spinner, showSuccessToast } from "@/components/ui";
-import { OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  FormField,
+  Modal,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  useOpsAction,
+} from "@/components/ops";
 import {
   EMPTY_PRICE_FORM,
   buildPricePayload,
   validatePriceForm,
   type OpsModelPrice,
   type PriceFormValues,
- opsUserFacingError,
 } from "@/lib/opsModel";
 
 /**
@@ -30,20 +33,22 @@ export function AddPriceDialog({
   isOpen: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const router = useRouter();
-  const { csrfToken } = useOpsSession();
+  if (!isOpen) return null;
+  // Mount the body only while open so each open starts from a clean form.
+  return <AddPriceBody modelId={modelId} onOpenChange={onOpenChange} />;
+}
+
+function AddPriceBody({
+  modelId,
+  onOpenChange,
+}: {
+  modelId: string;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const action = useOpsAction();
+  const { pending: submitting, error } = action;
   const [values, setValues] = useState<PriceFormValues>(EMPTY_PRICE_FORM);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      setValues(EMPTY_PRICE_FORM);
-      setFieldErrors({});
-      setError(null);
-    }
-  }, [isOpen]);
 
   const setField = <K extends keyof PriceFormValues>(key: K, value: PriceFormValues[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -56,43 +61,29 @@ export function AddPriceDialog({
   };
 
   const onSubmit = async () => {
-    if (submitting) return;
     const errors = validatePriceForm(values);
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await opsRequestJson<OpsModelPrice>(`/models/${encodeURIComponent(modelId)}/prices`, {
-        method: "POST",
-        csrfToken,
-        body: buildPricePayload(values),
-      });
-      showSuccessToast("价格版本已新增");
-      onOpenChange(false);
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
-      }
-      if (isApiError(err) && err.param && err.param in values) {
-        setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<OpsModelPrice>(`/models/${encodeURIComponent(modelId)}/prices`, {
+          method: "POST",
+          body: buildPricePayload(values),
+        }),
+      { successMessage: "价格版本已新增", onSuccess: () => onOpenChange(false) },
+    );
+    if (outcome.kind === "error" && outcome.error.param && outcome.error.param in values) {
+      const { param, message } = outcome.error;
+      setFieldErrors((prev) => ({ ...prev, [param as string]: message }));
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onOpenChange={onOpenChange}
       title="新增价格版本"
       description="价格版本只增不改：新版本生效后，半开区间 [effective_from, effective_to) 会按生效时间自动重算相邻版本；effective_from 不能与已有版本重复。"
@@ -180,7 +171,7 @@ export function AddPriceDialog({
             isDisabled={submitting}
           />
         </div>
-        {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>
   );

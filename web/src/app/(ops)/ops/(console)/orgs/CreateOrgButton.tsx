@@ -3,11 +3,16 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@heroui/react";
-import { FormField, Modal, Spinner, showSuccessToast } from "@/components/ui";
-import { OneTimeSecret, OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsUserFacingError } from "@/lib/opsModel";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  FormField,
+  Modal,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  OneTimeSecret,
+  useOpsAction,
+} from "@/components/ops";
 import type { OpsOrgCreatedResponse } from "@/lib/opsModel";
 
 /**
@@ -18,13 +23,12 @@ import type { OpsOrgCreatedResponse } from "@/lib/opsModel";
  */
 export function CreateOrgButton() {
   const router = useRouter();
-  const { csrfToken } = useOpsSession();
+  const action = useOpsAction();
+  const { pending: submitting, error } = action;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [ownerEmail, setOwnerEmail] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
   const [created, setCreated] = useState<OpsOrgCreatedResponse | null>(null);
 
   const reset = () => {
@@ -32,7 +36,7 @@ export function CreateOrgButton() {
     setName("");
     setOwnerEmail("");
     setFieldErrors({});
-    setError(null);
+    action.clearError();
     setCreated(null);
   };
 
@@ -49,7 +53,6 @@ export function CreateOrgButton() {
   };
 
   const onSubmit = async () => {
-    if (submitting) return;
     const errors: Record<string, string> = {};
     if (!name.trim()) errors.name = "请输入 Organization 名称";
     if (!ownerEmail.trim()) errors.owner_email = "请输入首任 Owner 邮箱";
@@ -58,33 +61,20 @@ export function CreateOrgButton() {
     }
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const result = await opsRequestJson<OpsOrgCreatedResponse>("/orgs", {
-        method: "POST",
-        csrfToken,
-        body: { name: name.trim(), owner_email: ownerEmail.trim() },
-      });
-      setCreated(result);
-      showSuccessToast("Organization 已开通");
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
-      }
-      if (isApiError(err) && err.param && (err.param === "name" || err.param === "owner_email")) {
-        setFieldErrors((prev) => ({ ...prev, [err.param as string]: err.message }));
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<OpsOrgCreatedResponse>("/orgs", {
+          method: "POST",
+          body: { name: name.trim(), owner_email: ownerEmail.trim() },
+        }),
+      { successMessage: "Organization 已开通", onSuccess: setCreated },
+    );
+    if (outcome.kind === "error" && outcome.error.param && (outcome.error.param === "name" || outcome.error.param === "owner_email")) {
+      const { param, message } = outcome.error;
+      setFieldErrors((prev) => ({ ...prev, [param as string]: message }));
     }
   };
 
@@ -163,7 +153,7 @@ export function CreateOrgButton() {
               isRequired
               isDisabled={submitting}
             />
-            {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+            {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
           </div>
         )}
       </Modal>

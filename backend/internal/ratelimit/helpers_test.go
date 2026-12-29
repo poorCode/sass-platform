@@ -115,7 +115,6 @@ func cleanupProject(t *testing.T, rds *redis.Redis, projectID string) {
 			ratelimit.ConcurrencyExpiryKey(projectID),
 			ratelimit.RPMKey(projectID),
 			ratelimit.TPMTotalKey(projectID),
-			ratelimit.QuotaCacheKey(projectID),
 		)
 		patterns := []string{
 			"rl:conc:lease:" + projectID + ":*",

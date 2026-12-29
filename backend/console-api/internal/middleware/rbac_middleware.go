@@ -1,23 +1,17 @@
 package middleware
 
 import (
-	"context"
 	"database/sql"
-	"errors"
-	"fmt"
 	"net/http"
 	"path"
 	"strings"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/zeromicro/go-zero/core/logx"
 )
-
-// ErrNoActiveMembership is returned when the session's user has no active
-// membership in the session's current org.
-var ErrNoActiveMembership = errors.New("rbac: no active membership")
 
 // routeKey identifies a console-api route by HTTP method and path pattern
 // (path parameters written as ":name").
@@ -164,10 +158,12 @@ func matchPattern(pattern, segs []string) (int, bool) {
 }
 
 // RBACMiddleware enforces the console control-plane RBAC matrix
-// (docs/api/console-api.md §3). On every protected request it re-reads the
-// caller's membership role from the database — never trusting a session
-// snapshot — so role changes and member removals take effect immediately, and
-// returns 403 forbidden when the role lacks the route's permission.
+// (docs/api/console-api.md §3). On every protected request it resolves the
+// caller's live Actor (active membership + role) from the database — never
+// trusting a session snapshot — so role changes and member removals take
+// effect immediately, stores it in the request context for the service layer
+// (access.WithActor), and returns 403 forbidden when the role lacks the
+// route's permission.
 type RBACMiddleware struct {
 	db *sql.DB
 }
@@ -191,40 +187,20 @@ func (m *RBACMiddleware) Handle(next http.HandlerFunc) http.HandlerFunc {
 			apperror.Write(w, r, apperror.New("internal_error", ""))
 			return
 		}
-		role, err := m.liveRole(r.Context(), sess.UserID, sess.CurrentOrgID)
-		if errors.Is(err, ErrNoActiveMembership) {
-			apperror.Write(w, r, apperror.Forbidden())
-			return
-		}
+		actor, err := access.Resolve(r.Context(), m.db, sess)
 		if err != nil {
-			logx.WithContext(r.Context()).Errorf("rbac: load role: %v", err)
-			apperror.Write(w, r, apperror.New("internal_error", ""))
+			apperror.Write(w, r, err)
 			return
 		}
-		if !rbac.Can(role, perm) {
+		if !rbac.Can(actor.Role, perm) {
 			apperror.Write(w, r, apperror.Forbidden())
 			return
 		}
-		// Keep the session snapshot consistent with the live role for logic
-		// downstream (the session value is per-request).
-		sess.Role = role
-		next(w, r.WithContext(rbac.WithRole(r.Context(), role)))
+		// Keep the session snapshot and the request context consistent with the
+		// live role for the service layer downstream (the session value is
+		// per-request).
+		sess.Role = actor.Role
+		ctx := access.WithActor(r.Context(), actor)
+		next(w, r.WithContext(ctx))
 	}
-}
-
-// liveRole reads the caller's current active membership role in orgID from
-// the database.
-func (m *RBACMiddleware) liveRole(ctx context.Context, userID, orgID string) (string, error) {
-	var role string
-	err := m.db.QueryRowContext(ctx, `
-		SELECT role FROM memberships
-		WHERE user_id = $1 AND org_id = $2 AND status = 'active' AND deleted_at IS NULL`,
-		userID, orgID).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrNoActiveMembership
-	}
-	if err != nil {
-		return "", fmt.Errorf("query membership role: %w", err)
-	}
-	return role, nil
 }

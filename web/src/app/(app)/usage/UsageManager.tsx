@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Table, Tabs } from "@heroui/react";
 import { HorizontalBarChart, MultiLineChart } from "@/components/charts";
-import { ConsoleErrorCard, useConsoleAction } from "@/components/console";
+import {
+  useConsoleAction,
+} from "@/components/console";
 import {
   ClearFiltersButton,
   DateRangeField,
@@ -14,9 +16,8 @@ import {
   Spinner,
   TitledCard,
   showErrorToast,
-  showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
-import { useSession } from "@/components/session/SessionProvider";
 import { requestJson } from "@/lib/api";
 import { buildQueryString } from "@/lib/query";
 import { formatPercent, formatTime, formatTokens } from "@/lib/format";
@@ -284,7 +285,7 @@ export function UsageManager({
         ) : null}
       </div>
 
-      {usageError ? <ConsoleErrorCard message={usageError.message} requestId={usageError.requestId} /> : null}
+      {usageError ? <ErrorAlert message={usageError.message} requestId={usageError.requestId} /> : null}
 
       <div
         data-testid="usage-kpi-grid"
@@ -460,42 +461,41 @@ function ExportButton({
   from: string;
   to: string;
 }) {
-  const { csrfToken } = useSession();
   const action = useConsoleAction();
 
   const start = async () => {
-    await action.run(async () => {
-      const body: Record<string, string> = { granularity, from, to };
-      if (projectId) body.project = projectId;
-      if (keyFilter) body.key = keyFilter;
-      if (modelFilter) body.model = modelFilter;
-      let job = await requestJson<ExportJobResp>("/usage/exports", {
-        method: "POST",
-        csrfToken,
-        requestId: newRequestId(),
-        body,
-        // The handler accepts an Idempotency-Key so a retried submission
-        // returns the same export job instead of creating a duplicate.
-        headers: { "Idempotency-Key": newRequestId() },
-      });
-      // Poll until the background job finishes, then download the CSV
-      // directly (the download endpoint sends Content-Disposition: attachment).
-      while (!resolveExportStatus(job.status).terminal) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        job = await requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(job.id)}`);
-      }
-      const status = resolveExportStatus(job.status);
-      if (!status.done || !job.download_url) {
-        throw new Error(job.error ?? "CSV 导出失败");
-      }
-      const link = document.createElement("a");
-      link.href = job.download_url;
-      link.download = "";
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      showSuccessToast("CSV 导出已完成");
-    });
+    await action.run(
+      async () => {
+        const body: Record<string, string> = { granularity, from, to };
+        if (projectId) body.project = projectId;
+        if (keyFilter) body.key = keyFilter;
+        if (modelFilter) body.model = modelFilter;
+        let job = await action.request<ExportJobResp>("/usage/exports", {
+          method: "POST",
+          body,
+          // The handler accepts an Idempotency-Key so a retried submission
+          // returns the same export job instead of creating a duplicate.
+          headers: { "Idempotency-Key": newRequestId() },
+        });
+        // Poll until the background job finishes, then download the CSV
+        // directly (the download endpoint sends Content-Disposition: attachment).
+        while (!resolveExportStatus(job.status).terminal) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          job = await requestJson<ExportJobResp>(`/usage/exports/${encodeURIComponent(job.id)}`);
+        }
+        const status = resolveExportStatus(job.status);
+        if (!status.done || !job.download_url) {
+          throw new Error(job.error ?? "CSV 导出失败");
+        }
+        const link = document.createElement("a");
+        link.href = job.download_url;
+        link.download = "";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      },
+      { successMessage: "CSV 导出已完成", refresh: false },
+    );
   };
 
   return (
@@ -511,7 +511,7 @@ function ExportButton({
         )}
       </Button>
       {action.error ? (
-        <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+        <ErrorAlert message={action.error.message} requestId={action.error.requestId} />
       ) : null}
     </div>
   );

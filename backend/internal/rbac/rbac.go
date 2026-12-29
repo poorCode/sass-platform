@@ -1,17 +1,12 @@
 // Package rbac implements the console control-plane RBAC matrix
 // (docs/api/console-api.md §3): the four organization roles (Owner, Admin,
-// Developer, Viewer), the permissions each role holds, and the request role
-// context used by the RBAC middleware.
+// Developer, Viewer) and the permissions each role holds.
 //
 // Permissions are evaluated against the live membership role loaded from the
 // database on every request (never a session snapshot), so a role change or
 // membership removal takes effect immediately (docs/api/console-api.md §3,
 // §7). Unknown roles and unknown permissions are denied (fail closed).
 package rbac
-
-import (
-	"context"
-)
 
 // Role names (memberships.role CHECK constraint).
 const (
@@ -112,21 +107,3 @@ func Can(role string, perm Permission) bool {
 // CanSeeLastLogin reports whether role may see last_login_at in GET /members
 // (Owner/Admin only; Developer/Viewer get the field omitted).
 func CanSeeLastLogin(role string) bool { return lastLoginRoles[role] }
-
-// roleCtxKey is the context key for the live membership role.
-type roleCtxKey struct{}
-
-// WithRole stores the live membership role in ctx (set by the auth
-// middleware after re-reading the membership from the database).
-func WithRole(ctx context.Context, role string) context.Context {
-	return context.WithValue(ctx, roleCtxKey{}, role)
-}
-
-// RoleFromContext returns the live role stored in ctx, or "" when absent.
-func RoleFromContext(ctx context.Context) string {
-	if ctx == nil {
-		return ""
-	}
-	r, _ := ctx.Value(roleCtxKey{}).(string)
-	return r
-}

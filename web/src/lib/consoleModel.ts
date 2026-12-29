@@ -206,7 +206,8 @@ export function validateInviteForm(values: InviteFormValues): { email?: string; 
 export const CONSOLE_LIST_LIMIT = 20;
 
 // ---------------------------------------------------------------------------
-// Overview / usage ranges and query builders
+// Overview / usage / logs range presets and labels (bounds resolution lives in
+// lib/rangeParams.ts)
 // ---------------------------------------------------------------------------
 
 export const OVERVIEW_RANGES = ["24h", "7d", "30d"] as const;
@@ -219,139 +220,28 @@ export const USAGE_RANGES = [
   { value: "90d", label: "近 90 天" },
   { value: "custom", label: "自定义" },
 ] as const;
-export type UsageRange = (typeof USAGE_RANGES)[number]["value"];
-
-const USAGE_RANGE_HOURS: Record<Exclude<UsageRange, "custom">, number> = {
-  "24h": 24,
-  "7d": 7 * 24,
-  "30d": 30 * 24,
-  "90d": 90 * 24,
-};
-
-export function isOverviewRange(value: string | null | undefined): value is OverviewRange {
-  return value === "24h" || value === "7d" || value === "30d";
-}
-
-/** Converts a preset usage range to an RFC 3339 UTC `{from, to}` pair. */
-export function usageRangeToFromTo(
-  range: Exclude<UsageRange, "custom">,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  const from = new Date(now.getTime() - USAGE_RANGE_HOURS[range] * 60 * 60 * 1000);
-  return { from: from.toISOString().replace(/\.\d{3}Z$/, "Z"), to: now.toISOString().replace(/\.\d{3}Z$/, "Z") };
-}
-
-export type ParsedUsageRange = { range: UsageRange; from?: string; to?: string };
-
-function isRfc3339Utc(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) return false;
-  return !Number.isNaN(new Date(value).getTime());
-}
-
-/** Validates custom UTC bounds (`from < to`); null when missing or invalid. */
-function customBounds(
-  from: string | null | undefined,
-  to: string | null | undefined,
-): { from: string; to: string } | null {
-  if (from && to && isRfc3339Utc(from) && isRfc3339Utc(to) && new Date(from) < new Date(to)) {
-    return { from, to };
-  }
-  return null;
-}
-
-/**
- * Resolves the `?range=` URL value into the effective range. Unknown values
- * fall back to the default 7d; `custom` requires valid UTC `from`/`to` bounds
- * with from < to, otherwise it also falls back to 7d.
- */
-export function parseUsageRange(
-  range: string | null | undefined,
-  from: string | null | undefined,
-  to: string | null | undefined,
-): ParsedUsageRange {
-  if (range === "custom") {
-    const bounds = customBounds(from, to);
-    return bounds ? { range: "custom", ...bounds } : { range: "7d" };
-  }
-  if (range === "24h" || range === "30d" || range === "90d" || range === "7d") {
-    return { range };
-  }
-  return { range: "7d" };
-}
-
-// ---------------------------------------------------------------------------
-// /logs time range presets (console-ia §5.4; the filter capsule carries a
-// `range=24h|7d|30d|custom` param alongside from/to, matching /usage)
-// ---------------------------------------------------------------------------
 
 export const LOGS_RANGES = [
   { value: "24h", label: "近 24 小时" },
   { value: "7d", label: "近 7 天" },
   { value: "30d", label: "近 30 天" },
 ] as const;
-export type LogsRange = (typeof LOGS_RANGES)[number]["value"] | "custom";
 
-export type ParsedLogsRange = { range: LogsRange; from?: string; to?: string };
+export type { LogsRange, UsageRange } from "./rangeParams";
+export {
+  resolveLogsRange,
+  resolveUsageRange,
+  validateDateRange,
+  type ResolvedRange,
+} from "./rangeParams";
 
-/**
- * Resolves the /logs `?range=`/`?from=`/`?to=` URL values. With no `range`,
- * a legacy link carrying valid `from`/`to` is treated as `custom`;
- * otherwise the default is `24h` (matching the API default window).
- * `custom` without valid bounds falls back to the default `24h`.
- */
-export function parseLogsRange(
-  range: string | null | undefined,
-  from: string | null | undefined,
-  to: string | null | undefined,
-): ParsedLogsRange {
-  if (range === "custom") {
-    const bounds = customBounds(from, to);
-    return bounds ? { range: "custom", ...bounds } : { range: "24h" };
-  }
-  if (range === "24h" || range === "7d" || range === "30d") {
-    return { range };
-  }
-  const bounds = customBounds(from, to);
-  return bounds ? { range: "custom", ...bounds } : { range: "24h" };
-}
-
-/** Effective RFC 3339 UTC bounds for a parsed /logs range. */
-export function logsRangeBounds(
-  parsed: ParsedLogsRange,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  if (parsed.range === "custom") {
-    return { from: parsed.from ?? "", to: parsed.to ?? "" };
-  }
-  return usageRangeToFromTo(parsed.range, now);
+export function isOverviewRange(value: string | null | undefined): value is OverviewRange {
+  return value === "24h" || value === "7d" || value === "30d";
 }
 
 /** Capsule label text: "筛选名" or "筛选名：当前值" when a value is set. */
 export function capsuleLabel(name: string, value: string): string {
   return value ? `${name}：${value}` : name;
-}
-
-/**
- * Validates a custom date range (UTC RFC 3339 bounds): both bounds present
- * and parseable, `from < to`, and — when `maxDays` is set — the span is at
- * most `maxDays` days. Returns a Chinese error message, or null when valid.
- */
-export function validateDateRange(
-  from: string,
-  to: string,
-  opts: { maxDays?: number } = {},
-): string | null {
-  if (!from || !to) return "请输入有效的自定义时间范围";
-  const start = new Date(from);
-  const end = new Date(to);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-    return "请输入有效的自定义时间范围";
-  }
-  if (start >= end) return "开始时间必须早于结束时间";
-  if (opts.maxDays && end.getTime() - start.getTime() > opts.maxDays * 24 * 60 * 60 * 1000) {
-    return `时间范围最长为 ${opts.maxDays} 天`;
-  }
-  return null;
 }
 
 /** Clears the /logs list filters while keeping the project context. */
