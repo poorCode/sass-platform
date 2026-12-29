@@ -24,6 +24,17 @@ func TestTPM_SlicesReserveAndReconcile(t *testing.T) {
 		l := ratelimit.New(rds, staticQuota(q), ratelimit.Config{})
 		ctx := context.Background()
 
+		// Wait for the start of a fresh 1s slice so the acquire and release
+		// below land in the same slice (no 1s boundary race between the
+		// reserve in the current slice and the reconcile delta).
+		for {
+			now := redisNowMs(t, rds)
+			if now%1000 < 150 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
 		req := newRequestID(t)
 		res := mustAcquire(t, l, ratelimit.AcquireInput{ProjectID: pid, RequestID: req, ReserveTokens: 300})
 		if !res.Allowed {
