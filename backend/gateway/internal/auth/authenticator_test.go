@@ -345,7 +345,7 @@ func TestAuthenticate_UntrustedCacheTreatedAsMiss(t *testing.T) {
 	}
 }
 
-// T-AUTH-03: invalidating via the shared apikey.InvalidateAuthCache (as the
+// T-AUTH-03: invalidating via the shared apikey.GatewayCache (as the
 // control plane does on key/project changes) makes the next request see the
 // new PG state immediately.
 func TestAuthenticate_InvalidateAuthCache(t *testing.T) {
@@ -357,9 +357,7 @@ func TestAuthenticate_InvalidateAuthCache(t *testing.T) {
 		t.Fatalf("first Authenticate: %v", appErr)
 	}
 	mustExec(t, f.db, `UPDATE api_keys SET status = 'revoked', revoked_at = now() WHERE key_id = $1`, f.keyID)
-	if err := apikey.InvalidateAuthCache(ctx, f.rds, f.keyHash); err != nil {
-		t.Fatalf("InvalidateAuthCache: %v", err)
-	}
+	apikey.NewGatewayCache(nil, f.rds).InvalidateKeys(ctx, f.keyHash)
 	_, appErr := f.auth.Authenticate(ctx, bearer(f.key))
 	if appErr == nil || appErr.Code != "api_key_revoked" {
 		t.Fatalf("after invalidation: %v, want api_key_revoked", appErr)

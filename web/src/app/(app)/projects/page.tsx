@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
+import { readCursor } from "@/lib/cursorPagination";
 import { getRouteById } from "@/lib/routes";
 import { ProjectsManager } from "./ProjectsManager";
 import type { ProjectListResp } from "@/lib/consoleTypes";
@@ -33,30 +33,15 @@ export default async function ProjectsPage({
   const params = await searchParams;
   const session = await requireSession();
   const q = param(params, "q");
-  const cursorTrail = parseCursorTrail(param(params, "cursor"));
+  const cursorReq = readCursor(param(params, "cursor"));
+  const cursorTrail = cursorReq.trail;
   const query = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
     q: q.trim(),
-    cursor: activeCursor(cursorTrail),
+    cursor: cursorReq.cursor,
   });
   const result = await pageFetch<ProjectListResp>(`/projects${query ? `?${query}` : ""}`);
-  if (!result.ok) {
-    if (isForbiddenFailure(result)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={result.message} requestId={result.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={result.message} requestId={result.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
+  if (!result.ok) return <PageFailureView failure={result} />;
 
   return (
     <PageContainer width="wide">

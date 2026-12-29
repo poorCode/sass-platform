@@ -41,7 +41,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/pagination"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
-	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -150,9 +149,9 @@ type EventPage struct {
 // Service implements the API-key use cases.
 type Service struct {
 	db    *sql.DB
-	rds   *redis.Redis
 	clk   clock.Clock
 	audit *audit.Writer
+	cache *apikey.GatewayCache
 }
 
 // NewService creates the keys Service. rds may be nil (auth-cache invalidation
@@ -161,7 +160,7 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}
-	return &Service{db: db, rds: rds, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now)}
+	return &Service{db: db, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now), cache: apikey.NewGatewayCache(db, rds)}
 }
 
 // lockedProject is the project row locked during a key write.
@@ -691,9 +690,7 @@ func (s *Service) RotateKey(ctx context.Context, sess *auth.Session, in KeyActio
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("keys: rotate commit: %w", err)
 	}
-	if err := apikey.InvalidateAuthCache(ctx, s.rds, old.Hash, hash); err != nil {
-		logx.WithContext(ctx).Errorf("keys: invalidate auth cache on rotate: %v", err)
-	}
+	s.cache.InvalidateKeys(ctx, old.Hash, hash)
 	return &CreateOutput{Key: newRow.view(), Secret: plain}, nil
 }
 
@@ -845,9 +842,7 @@ func decodeAuditMap(v sql.NullString) map[string]any {
 }
 
 func (s *Service) invalidateAuthCache(ctx context.Context, hash string) {
-	if err := apikey.InvalidateAuthCache(ctx, s.rds, hash); err != nil {
-		logx.WithContext(ctx).Errorf("keys: invalidate auth cache: %v", err)
-	}
+	s.cache.InvalidateKeys(ctx, hash)
 }
 
 func ptrKey(k Key) *Key { return &k }

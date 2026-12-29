@@ -10,17 +10,15 @@ import {
   EmptyState,
   Spinner,
   TitledCard,
-  showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
 import { KeyIcon, RotateIcon } from "@/components/icons";
 import {
-  ConsoleErrorCard,
   OneTimeSecretModal,
   StatusChip,
+  useConsoleAction,
   type OneTimeSecret,
 } from "@/components/console";
-import { useSession } from "@/components/session/SessionProvider";
-import { requestJson } from "@/lib/api";
 import {
   personalKeyDisplay,
   shouldShowPersonalKeyEmptyState,
@@ -29,7 +27,6 @@ import type {
   PersonalAPIKeyItem,
   PersonalAPIKeySecretResp,
 } from "@/lib/consoleTypes";
-import { consoleActionError, isUnauthorized } from "@/lib/consoleModel";
 
 /**
  * 「我的 API Key」card on `/personal` (console-ia §5.9, ADR-0023): the
@@ -47,74 +44,47 @@ export function PersonalKeyCard({
   hasActiveProject: boolean;
 }) {
   const router = useRouter();
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending, error } = action;
   // The server-rendered key is the source of truth after router.refresh(); a
   // key created or rotated in this session shows its one-time secret until the
   // user confirms saving it.
   const key = initialKey;
   const [secret, setSecret] = useState<OneTimeSecret | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
   const [rotateOpen, setRotateOpen] = useState(false);
 
   const createKey = async () => {
-    if (pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const resp = await requestJson<PersonalAPIKeySecretResp>("/personal/api-key", {
-        method: "POST",
-        csrfToken,
-      });
-      setSecret({
-        title: "个人 API Key 已生成",
-        label: "个人 API Key 明文",
-        secret: resp.secret,
-        note: `绑定项目：${resp.key.project_name} · 明文仅显示这一次，请立即复制保存。`,
-      });
-      showSuccessToast("个人 API Key 已生成");
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      setError(consoleActionError(err));
-    } finally {
-      setPending(false);
-    }
+    await action.run(
+      () => action.request<PersonalAPIKeySecretResp>("/personal/api-key", { method: "POST" }),
+      {
+        successMessage: "个人 API Key 已生成",
+        onSuccess: (resp) =>
+          setSecret({
+            title: "个人 API Key 已生成",
+            label: "个人 API Key 明文",
+            secret: resp.secret,
+            note: `绑定项目：${resp.key.project_name} · 明文仅显示这一次，请立即复制保存。`,
+          }),
+      },
+    );
   };
 
   const rotateKey = async () => {
-    if (pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const resp = await requestJson<PersonalAPIKeySecretResp>("/personal/api-key/rotate", {
-        method: "POST",
-        csrfToken,
-      });
-      setSecret({
-        title: "个人 API Key 已重置",
-        label: "新的个人 API Key 明文",
-        secret: resp.secret,
-        note: `已重新绑定项目：${resp.key.project_name} · 旧 Key 已立即失效，新明文仅显示这一次，请立即复制保存。`,
-      });
-      showSuccessToast("个人 API Key 已重置");
-      setRotateOpen(false);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        setRotateOpen(false);
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      setError(consoleActionError(err));
-    } finally {
-      setPending(false);
-    }
+    const outcome = await action.run(
+      () =>
+        action.request<PersonalAPIKeySecretResp>("/personal/api-key/rotate", { method: "POST" }),
+      {
+        successMessage: "个人 API Key 已重置",
+        onSuccess: (resp) =>
+          setSecret({
+            title: "个人 API Key 已重置",
+            label: "新的个人 API Key 明文",
+            secret: resp.secret,
+            note: `已重新绑定项目：${resp.key.project_name} · 旧 Key 已立即失效，新明文仅显示这一次，请立即复制保存。`,
+          }),
+      },
+    );
+    if (outcome.ok || outcome.kind === "session_expired") setRotateOpen(false);
   };
 
   const display = key ? personalKeyDisplay(key) : null;
@@ -135,7 +105,7 @@ export function PersonalKeyCard({
               size="sm"
               variant="secondary"
               onPress={() => {
-                setError(null);
+                action.clearError();
                 setRotateOpen(true);
               }}
               isDisabled={pending}
@@ -148,7 +118,7 @@ export function PersonalKeyCard({
       >
         <div className="flex flex-col gap-4">
           {error && !rotateOpen ? (
-            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+            <ErrorAlert message={error.message} requestId={error.requestId} />
           ) : null}
 
           {key && display ? (
@@ -272,7 +242,7 @@ export function PersonalKeyCard({
           </p>
           <p>新 Key 明文仅显示一次，请立即复制保存。</p>
           {error && rotateOpen ? (
-            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+            <ErrorAlert message={error.message} requestId={error.requestId} />
           ) : null}
           {pending ? <Spinner size="sm" label="提交中" /> : null}
         </div>

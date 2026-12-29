@@ -57,7 +57,7 @@ func seedPersonalKey(t *testing.T, e *fullEnv, projectID string) personalKey {
 	}
 	t.Cleanup(func() {
 		ctx := context.Background()
-		keys := []string{apikey.AuthCacheKey(pk.hash), ratelimit.PersonalQuotaCacheKey(e.orgID, pk.userID)}
+		keys := []string{apikey.AuthCacheKey(pk.hash), apikey.PersonalQuotaCacheKey(e.orgID, pk.userID)}
 		// Remove the member's personal pt counters too: the shared test Redis
 		// must not retain quota:personal:<org>:<user>:<yyyymm> keys for the
 		// daily reconciliation job (or other unfiltered scans) to pick up.
@@ -80,9 +80,7 @@ func seedPersonalKey(t *testing.T, e *fullEnv, projectID string) personalKey {
 
 func invalidatePersonalCache(t *testing.T, e *fullEnv, hash string) {
 	t.Helper()
-	if err := apikey.InvalidateAuthCache(context.Background(), e.rds, hash); err != nil {
-		t.Fatalf("InvalidateAuthCache: %v", err)
-	}
+	apikey.NewGatewayCache(nil, e.rds).InvalidateKeys(context.Background(), hash)
 }
 
 func expectV1Error(t *testing.T, resp *http.Response, wantStatus int, wantCode string) {
@@ -307,9 +305,7 @@ func TestHTTP_PersonalKeyAuth_AuthCacheHitAndImmediateInvalidation(t *testing.T)
 		t.Fatal(err)
 	}
 	expectV1Error(t, e.do(http.MethodGet, "/v1/models", nil, authHeader(futureKey)), http.StatusUnauthorized, "invalid_api_key")
-	if err := apikey.InvalidateAuthCache(context.Background(), e.rds, futureHash); err != nil {
-		t.Fatal(err)
-	}
+	apikey.NewGatewayCache(nil, e.rds).InvalidateKeys(context.Background(), futureHash)
 	resp = e.do(http.MethodGet, "/v1/models", nil, authHeader(futureKey))
 	if body := readBody(t, resp); resp.StatusCode != http.StatusOK {
 		t.Fatalf("new personal key after invalidation = %d %s", resp.StatusCode, body)

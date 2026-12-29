@@ -115,7 +115,7 @@ The `metering.Observer` seam receives typed `Signal`s for structured logs
 See `README.md` § Daily jobs. All are callable directly as Go functions that
 accept an injected `clock.Clock` / `now` time (`jobs.Runner.RunDaily`,
 `rebuild.Day`, `rebuild.BeforeAndEarlier`, `retention.Cleanup`,
-`cost.Compute`, `cost.ComputeForEvent`, `probe.Prober.Run`).
+`ptcost.PriceVersionAt`, `probe.Prober.Run`).
 
 ### Cost calculation
 
@@ -126,9 +126,11 @@ cost_micro = round_half_up(input_tokens  / 1e6 × input_price)
 ```
 
 Price version = the `model_prices` row whose `[effective_from, effective_to)`
-contains the `UsageEvent.event_time` (open-ended when `effective_to` is NULL).
-All amounts are integer micro-units (1 USD = 1,000,000 micro). `UsageEvent`
-stores no money column; cost is computed at query/reconciliation time.
+contains the `UsageEvent.event_time` (open-ended when `effective_to` is NULL),
+resolved by the shared `internal/ptcost.PriceVersionAt` (the same lookup the
+gateway catalog snapshot uses for its current price). All amounts are integer
+micro-units (1 USD = 1,000,000 micro). `UsageEvent` stores no money column;
+cost is computed at query/reconciliation time.
 
 ### Retention and cleanup
 

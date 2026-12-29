@@ -2,8 +2,9 @@
 // (docs/adr/0023-personal-quota-and-pt-budget-as-first-class-concepts.md,
 // GLOSSARY.md pt / pt 倍率): integer micro-units with half-up rounding and
 // overflow-safe arithmetic. It is the single pure rule reused by the console
-// catalog read path (discounted unit prices), the usage consumer (pt cost of
-// a usage event) and the gateway (personal quota reservation).
+// catalog read path (discounted unit prices) and by internal/ptcost, the
+// per-request pt cost module (reservation, actual pt and the usage_costs
+// ledger snapshot).
 package ptcalc
 
 import (

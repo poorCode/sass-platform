@@ -66,7 +66,7 @@ codes §4.3, password reset §4.4, write rules §4.5, ops audit §4.6), ADR-0020
 - **Prices** are append-only: `POST /models/:id/prices` rejects a duplicate `effective_from` (`409 conflict`) and recomputes adjacent `[effective_from, effective_to)` intervals in the same transaction; amounts are non-negative integer micro-units per 1M tokens; `cache_write_price`/`reasoning_price` are nullable.
 - **Org provisioning** returns `invite_link` + one-time `token`; reset-password returns `reset_link` + one-time `token`. Both plaintext tokens are shown once and never stored/audited.
 - **`catalog:version`**: every model/price/quota write commits then `INCR catalog:version` (ADR-0012).
-- **Quota**: `PATCH /projects/:id/quota` deletes `quota:cfg:<project_id>` after commit and bumps `catalog:version`; values take effect immediately without interrupting in-flight requests.
+- **Quota**: `PATCH /projects/:id/quota` bumps `catalog:version` after commit so the gateway catalog snapshot (which carries the project quotas) refreshes; values take effect without interrupting in-flight requests.
 - **Audit**: each write is in the same transaction as its `ops_audit_events` row; tenant-affecting ops dual-write `audit_events` (`actor=ops_admin:<opu_id>`).
 - Pagination: `limit` default 50 / max 100, opaque base64url `cursor`, `{"items":[...],"next_cursor":...}`. Invalid `limit`/`cursor` → `400 validation_failed` with `param`.
 

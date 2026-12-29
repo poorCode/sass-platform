@@ -10,13 +10,8 @@ import {
   type OpsOrgListResponse,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
-import { buildQueryString } from "@/lib/query";
-import {
-  activeCursor,
-  cursorPaginationState,
-  parseCursorTrail,
-  serializeCursorTrail,
-} from "@/lib/cursorPagination";
+import { buildQueryString, firstParam } from "@/lib/query";
+import { cursorPager, readCursor } from "@/lib/cursorPagination";
 import { CreateOrgButton } from "./CreateOrgButton";
 import { OrgsFilterForm } from "./OrgsFilterForm";
 
@@ -33,11 +28,6 @@ type OrgsPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-function first(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? "";
-  return value ?? "";
-}
-
 const ORG_STATUSES = ["active", "suspended"] as const;
 const PAGE_LIMIT = 20;
 
@@ -48,22 +38,22 @@ const PAGE_LIMIT = 20;
  */
 export default async function OpsOrgsPage({ searchParams }: OrgsPageProps) {
   const params = await searchParams;
-  const rawStatus = first(params.status);
+  const rawStatus = firstParam(params, "status");
   const status = ORG_STATUSES.includes(rawStatus as (typeof ORG_STATUSES)[number])
     ? rawStatus
     : "";
-  const q = first(params.q);
-  const trail = parseCursorTrail(first(params.cursor));
+  const q = firstParam(params, "q");
+  const cursor = readCursor(firstParam(params, "cursor"));
 
-  const query = buildQueryString({ status, q: q.trim(), limit: PAGE_LIMIT, cursor: activeCursor(trail) });
+  const query = buildQueryString({ status, q: q.trim(), limit: PAGE_LIMIT, cursor: cursor.cursor });
   const data = await opsPageFetch<OpsOrgListResponse>(`/orgs?${query}`);
-  const pager = cursorPaginationState(trail, data.next_cursor);
+  const pager = cursorPager(cursor.trail, data.next_cursor);
   // Page 1 has no cursor; page N carries the cursor trail c1,…,c(N−1).
-  const pageHrefs = pager.pageTrails.map((pageTrail) => {
+  const pageHrefs = Array.from({ length: pager.totalPages }, (_, index) => {
     const pageQuery = buildQueryString({
       status,
       q: q.trim(),
-      cursor: serializeCursorTrail(pageTrail),
+      cursor: pager.cursorForPage(index + 1),
     });
     return pageQuery ? `/ops/orgs?${pageQuery}` : "/ops/orgs";
   });

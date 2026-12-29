@@ -1,16 +1,16 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
 import {
-  isForbiddenFailure,
+  firstFailure,
   pageFetch,
   param,
   type PageResult,
   type SearchParams,
 } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
+import { readCursor } from "@/lib/cursorPagination";
 import { CONSOLE_LIST_LIMIT, canManagePersonalQuota } from "@/lib/consoleModel";
 import { quotaRequestStatusFromQuery } from "@/lib/quotaRequestModel";
 import { getRouteById } from "@/lib/routes";
@@ -50,27 +50,27 @@ export default async function MembersPage({
   const session = await requireSession();
   const memberQ = param(params, "mq");
   const invitationQ = param(params, "iq");
-  const memberCursor = param(params, "mcursor");
-  const invitationCursor = param(params, "icursor");
+  const memberCursor = readCursor(param(params, "mcursor"));
+  const invitationCursor = readCursor(param(params, "icursor"));
   const requestStatus = quotaRequestStatusFromQuery(param(params, "rq_status"));
-  const requestCursor = param(params, "rcursor");
-  const memberTrail = parseCursorTrail(memberCursor);
-  const invitationTrail = parseCursorTrail(invitationCursor);
-  const requestTrail = parseCursorTrail(requestCursor);
+  const requestCursor = readCursor(param(params, "rcursor"));
+  const memberTrail = memberCursor.trail;
+  const invitationTrail = invitationCursor.trail;
+  const requestTrail = requestCursor.trail;
   const membersQuery = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
     q: memberQ.trim(),
-    cursor: activeCursor(memberTrail),
+    cursor: memberCursor.cursor,
   });
   const invitationsQuery = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
     q: invitationQ.trim(),
-    cursor: activeCursor(invitationTrail),
+    cursor: invitationCursor.cursor,
   });
   const requestsQuery = buildQueryString({
     limit: CONSOLE_LIST_LIMIT,
     status: requestStatus,
-    cursor: activeCursor(requestTrail),
+    cursor: requestCursor.cursor,
   });
 
   // The Owner/Admin quota-request list is only fetched for roles allowed to
@@ -87,24 +87,8 @@ export default async function MembersPage({
     requestsPromise,
   ]);
 
-  const firstFailure = [orgRes, membersRes, invitationsRes, requestsRes].find((r) => !r.ok);
-  if (firstFailure && !firstFailure.ok) {
-    if (isForbiddenFailure(firstFailure)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={firstFailure.message} requestId={firstFailure.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
+  const failure = firstFailure([orgRes, membersRes, invitationsRes, requestsRes]);
+  if (failure) return <PageFailureView failure={failure} />;
 
   return (
     <PageContainer width="wide">

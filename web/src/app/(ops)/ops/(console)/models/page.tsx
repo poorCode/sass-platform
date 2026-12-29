@@ -13,13 +13,8 @@ import {
   type OpsModelListResponse,
 } from "@/lib/opsModel";
 import { opsPageFetch } from "@/lib/opsSession";
-import { buildQueryString } from "@/lib/query";
-import {
-  activeCursor,
-  cursorPaginationState,
-  parseCursorTrail,
-  serializeCursorTrail,
-} from "@/lib/cursorPagination";
+import { buildQueryString, firstParam } from "@/lib/query";
+import { cursorPager, readCursor } from "@/lib/cursorPagination";
 import { formatMultiplier, formatTime } from "@/lib/format";
 import { ModelsFilterForm } from "./ModelsFilterForm";
 
@@ -36,11 +31,6 @@ type ModelsPageProps = {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 };
 
-function first(value: string | string[] | undefined): string {
-  if (Array.isArray(value)) return value[0] ?? "";
-  return value ?? "";
-}
-
 const PAGE_LIMIT = 20;
 
 /**
@@ -50,9 +40,9 @@ const PAGE_LIMIT = 20;
  */
 export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
   const params = await searchParams;
-  const status = first(params.status);
-  const q = first(params.q);
-  const trail = parseCursorTrail(first(params.cursor));
+  const status = firstParam(params, "status");
+  const q = firstParam(params, "q");
+  const cursor = readCursor(firstParam(params, "cursor"));
 
   const validStatus = MODEL_STATUSES.includes(status as (typeof MODEL_STATUSES)[number])
     ? status
@@ -61,16 +51,16 @@ export default async function OpsModelsPage({ searchParams }: ModelsPageProps) {
     status: validStatus,
     q: q.trim(),
     limit: PAGE_LIMIT,
-    cursor: activeCursor(trail),
+    cursor: cursor.cursor,
   });
   const data = await opsPageFetch<OpsModelListResponse>(`/models?${query}`);
-  const pager = cursorPaginationState(trail, data.next_cursor);
+  const pager = cursorPager(cursor.trail, data.next_cursor);
   // Page 1 has no cursor; page N carries the cursor trail c1,…,c(N−1).
-  const pageHrefs = pager.pageTrails.map((pageTrail) => {
+  const pageHrefs = Array.from({ length: pager.totalPages }, (_, index) => {
     const pageQuery = buildQueryString({
       status: validStatus,
       q: q.trim(),
-      cursor: serializeCursorTrail(pageTrail),
+      cursor: pager.cursorForPage(index + 1),
     });
     return pageQuery ? `/ops/models?${pageQuery}` : "/ops/models";
   });

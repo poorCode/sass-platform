@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/otelx"
-	"github.com/poorCode/sass-platform/backend/internal/ptcalc"
+	"github.com/poorCode/sass-platform/backend/internal/ptcost"
 	"github.com/zeromicro/go-zero/core/logc"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -349,16 +349,16 @@ func insertUsageEvent(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Tim
 // usage event (T-PQ-04, ADR-0023, docs/data/metering-model.md §6):
 //
 //   - the ModelPrice version is matched by the event time against the
-//     half-open interval [effective_from, effective_to);
-//   - list_cost_micro is computed with the shared ptcalc rounding rule
-//     (per-component half-up, integer micro-units);
+//     half-open interval [effective_from, effective_to) via
+//     ptcost.PriceVersionAt (the same lookup the gateway snapshot uses);
 //   - multiplier_micro is the request-start snapshot carried on the event
 //     (UsageEvent.PTMultiplierMicro), so delayed/spooled/replayed events keep
 //     the multiplier the gateway reserved with; for events without it (older
 //     gateways, synthetic tests) it falls back to the model's current
 //     pt_multiplier_micro at write time (models row missing -> 0);
-//   - pt_micro = Discount(list_cost_micro, multiplier_micro) (0 for a
-//     non-budget model, 0 when no price version matches);
+//   - list_cost_micro / pt_micro come from the same ptcost Snapshot the
+//     gateway reserved and released with (pt_micro = 0 for a non-budget
+//     model, 0 when no price version matches);
 //   - price_version_id is NULL when no price version covers the event time.
 //
 // It runs inside the same transaction as the usage_events insert, so a failed
@@ -404,29 +404,17 @@ func insertUsageCost(ctx context.Context, tx *sql.Tx, ev Event, evTime time.Time
 	var priceVersionID sql.NullString
 	var listCost, ptMicro int64
 	if hasModel {
-		var versionID string
-		var inputPrice, outputPrice int64
-		var cacheRead sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT id, input_price, output_price, cache_read_price
-			FROM model_prices
-			WHERE model_id = $1 AND effective_from <= $2 AND (effective_to IS NULL OR effective_to > $2)
-			ORDER BY effective_from DESC LIMIT 1`, ue.ModelID, evTime).
-			Scan(&versionID, &inputPrice, &outputPrice, &cacheRead)
+		version, ok, err := ptcost.PriceVersionAt(ctx, tx, ue.ModelID, evTime)
 		switch {
-		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("metering: read model price version: %w", err)
+		case !ok:
 			logc.Errorw(ctx, "metering: no price version covers usage event; recording zero pt cost",
 				logc.Field("request_id", ue.RequestID), logc.Field("model_id", ue.ModelID),
 				logc.Field("event_time", evTime.UTC().Format(time.RFC3339)))
-		case err != nil:
-			return fmt.Errorf("metering: read model price version: %w", err)
 		default:
-			priceVersionID = sql.NullString{String: versionID, Valid: true}
-			prices := ptcalc.UsagePrices{Input: inputPrice, Output: outputPrice}
-			if cacheRead.Valid {
-				v := cacheRead.Int64
-				prices.CacheRead = &v
-			}
-			listCost, ptMicro = ptcalc.EventPT(prices, ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens, multiplier)
+			priceVersionID = sql.NullString{String: version.ID, Valid: true}
+			listCost, ptMicro = version.Snapshot(multiplier).Ledger(ue.InputTokens, ue.OutputTokens, ue.CacheReadTokens)
 		}
 	} else {
 		logc.Errorw(ctx, "metering: model missing for usage event; recording zero pt cost",

@@ -239,10 +239,7 @@ func TestHTTP_ProjectQuota(t *testing.T) {
 		t.Fatalf("default quota = %v", q)
 	}
 
-	// Seed a quota cache key + catalog version to observe invalidation.
-	if err := e.rds.SetexCtx(t.Context(), "quota:cfg:"+e.project, "cached", 300); err != nil {
-		t.Fatal(err)
-	}
+	// Seed catalog:version to observe the snapshot version bump.
 	getVersion := func() int64 {
 		raw, _ := e.rds.GetCtx(t.Context(), "catalog:version")
 		var n int64
@@ -261,8 +258,8 @@ func TestHTTP_ProjectQuota(t *testing.T) {
 		t.Fatalf("stale quota patch status = %d", resp.StatusCode)
 	}
 
-	// PATCH valid: creates quotas row, bumps project version, invalidates
-	// cache, increments catalog:version, returns updated quota.
+	// PATCH valid: creates quotas row, bumps project version, increments
+	// catalog:version, returns updated quota.
 	resp = e.do(http.MethodPatch, "/ops/api/projects/"+e.project+"/quota", map[string]any{
 		"rpm": 100, "tpm": 50000, "concurrency": 10, "monthly_token_quota": 1000000, "project_version": 1,
 	}, cookies, h)
@@ -275,9 +272,6 @@ func TestHTTP_ProjectQuota(t *testing.T) {
 	if updated["rpm"].(float64) != 100 || updated["tpm"].(float64) != 50000 || updated["concurrency"].(float64) != 10 ||
 		updated["monthly_token_quota"].(float64) != 1000000 || updated["project_version"].(float64) != 2 {
 		t.Fatalf("updated quota = %v", updated)
-	}
-	if exists, _ := e.rds.ExistsCtx(t.Context(), "quota:cfg:"+e.project); exists {
-		t.Error("quota cache key was not invalidated")
 	}
 	if got := getVersion(); got != beforeVersion+1 {
 		t.Errorf("catalog:version after quota patch = %d, want %d", got, beforeVersion+1)

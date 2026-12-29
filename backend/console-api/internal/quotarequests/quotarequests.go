@@ -31,6 +31,7 @@ import (
 	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
@@ -40,7 +41,6 @@ import (
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
-	"github.com/zeromicro/go-zero/core/logx"
 	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
@@ -154,11 +154,11 @@ type DecideInput struct {
 // Service implements the Quota Request use cases.
 type Service struct {
 	db           *sql.DB
-	rds          *redis.Redis
 	clk          clock.Clock
 	audit        *audit.Writer
 	defaultMicro int64
 	newID        ids.Generator
+	cache        *apikey.GatewayCache
 }
 
 // NewService creates the Quota Request Service. rds may be nil (quota config
@@ -176,8 +176,9 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		gen = ids.Real
 	}
 	return &Service{
-		db: db, rds: rds, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now),
+		db: db, clk: clk, audit: audit.NewWriterWithNow(db, clk.Now),
 		defaultMicro: def, newID: gen,
+		cache: apikey.NewGatewayCache(db, rds),
 	}
 }
 
@@ -641,9 +642,7 @@ func (s *Service) Approve(ctx context.Context, sess *auth.Session, in DecideInpu
 	// Effective immediately: evict the gateway's personal quota config cache
 	// entry (the DB is authoritative; a stale entry would serve the old quota
 	// until its short TTL expires).
-	if err := ratelimit.InvalidatePersonalQuota(ctx, s.rds, sess.CurrentOrgID, userID); err != nil {
-		logx.WithContext(ctx).Errorf("quotarequests: invalidate personal quota cache: %v", err)
-	}
+	s.cache.InvalidatePersonalQuota(ctx, sess.CurrentOrgID, userID)
 	decidedBy := sess.UserID
 	r.Status = StatusApproved
 	r.DecidedBy = &decidedBy

@@ -337,7 +337,7 @@ func (l *Limiter) quotaFor(ctx context.Context, projectID string) (Quota, error)
 		return Quota{}, err
 	}
 	// Defensive normalisation: a zero/negative dimension from a source other
-	// than PGQuotaSource falls back to the platform default.
+	// than the configured quota source falls back to the platform default.
 	def := l.cfg.DefaultQuota
 	if q.RPM <= 0 {
 		q.RPM = def.RPM

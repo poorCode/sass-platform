@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/gateway/internal/config"
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/metering"
 	"github.com/poorCode/sass-platform/backend/internal/metrics"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
@@ -60,9 +61,7 @@ func setPersonalQuota(t *testing.T, e *fullEnv, pk personalKey, monthlyMicro int
 		e.orgID, pk.userID, monthlyMicro); err != nil {
 		t.Fatalf("set personal quota: %v", err)
 	}
-	if err := ratelimit.InvalidatePersonalQuota(context.Background(), e.rds, e.orgID, pk.userID); err != nil {
-		t.Fatalf("InvalidatePersonalQuota: %v", err)
-	}
+	apikey.NewGatewayCache(nil, e.rds).InvalidatePersonalQuota(context.Background(), e.orgID, pk.userID)
 }
 
 // waitPersonalCounter polls the member's personal pt counter (current UTC

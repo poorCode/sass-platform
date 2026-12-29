@@ -17,18 +17,18 @@ import {
   Spinner,
   TitledCard,
   showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
 import { CheckIcon, CloseIcon, RefreshIcon, TrashIcon, WalletIcon } from "@/components/icons";
 import {
-  ConsoleErrorCard,
   OneTimeSecretModal,
   StatusChip,
   useConsoleAction,
   type OneTimeSecret,
 } from "@/components/console";
 import { describeActionError, useSession } from "@/components/session/SessionProvider";
-import { requestJson } from "@/lib/api";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import type { WriteRequest } from "@/components/actions/useWriteAction";
+import { cursorPager, serializeCursorTrail, type CursorPager } from "@/lib/cursorPagination";
 import { formatPt, formatRole, formatTime } from "@/lib/format";
 import {
   canApproveQuotaRequest,
@@ -45,9 +45,7 @@ import {
   canManageOwner,
   canManagePersonalQuota,
   canSeeLastLogin,
-  consoleActionError,
   invitationStatusLabel,
-  isUnauthorized,
   memberRoleOptions,
   memberStatusLabel,
   validateInviteForm,
@@ -128,21 +126,12 @@ export function MembersManager({
     | { member: MemberItem; kind: "quota" }
     | null
   >(null);
-  const [rowError, setRowError] = useState<{
-    memberId: string;
-    message: string;
-    requestId: string | null;
-  } | null>(null);
-  const [pendingRoleChange, setPendingRoleChange] = useState<string | null>(null);
-  const { csrfToken } = useSession();
+  const roleAction = useConsoleAction();
   const router = useRouter();
 
-  const memberPager = cursorPaginationState(memberCursorTrail, memberNextCursor);
-  const invitationPager = cursorPaginationState(invitationCursorTrail, invitationNextCursor);
-  const quotaRequestPager = cursorPaginationState(
-    quotaRequestCursorTrail,
-    quotaRequestNextCursor,
-  );
+  const memberPager = cursorPager(memberCursorTrail, memberNextCursor);
+  const invitationPager = cursorPager(invitationCursorTrail, invitationNextCursor);
+  const quotaRequestPager = cursorPager(quotaRequestCursorTrail, quotaRequestNextCursor);
   const currentQuery: MembersQueryState = {
     mq: memberQ,
     iq: invitationQ,
@@ -163,28 +152,14 @@ export function MembersManager({
   const clearMemberSearch = () => navigate({ mq: "", mcursor: "" }, { replace: true });
 
   const changeMemberRole = async (member: MemberItem, nextRole: string) => {
-    if (pendingRoleChange) return;
-    setPendingRoleChange(member.id);
-    setRowError(null);
-    try {
-      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
-        method: "PATCH",
-        csrfToken,
-        body: { role: nextRole },
-      });
-      showSuccessToast("成员角色已更新");
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      const info = consoleActionError(err);
-      setRowError({ memberId: member.id, message: info.message, requestId: info.requestId });
-    } finally {
-      setPendingRoleChange(null);
-    }
+    await roleAction.run(
+      () =>
+        roleAction.request<MemberItem>(`/members/${encodeURIComponent(member.id)}`, {
+          method: "PATCH",
+          body: { role: nextRole },
+        }),
+      { key: member.id, successMessage: "成员角色已更新" },
+    );
   };
 
   return (
@@ -261,10 +236,10 @@ export function MembersManager({
                     canManageQuota={canManageQuota}
                     canManage={canManage}
                     canManageOwner={canManageOwner(role)}
-                    pending={pendingRoleChange !== null}
-                    error={rowError?.memberId === member.id ? rowError : null}
+                    pending={roleAction.pending}
+                    error={roleAction.errorKey === member.id ? roleAction.error : null}
                     onRoleChange={(m, nextRole) => {
-                      setRowError(null);
+                      roleAction.clearError();
                       if (m.role === "owner" || nextRole === "owner") {
                         // Owner-role changes (grant or revoke) require the current password.
                         setMemberDialog({ member: m, kind: "role", role: nextRole });
@@ -273,11 +248,11 @@ export function MembersManager({
                       }
                     }}
                     onSetQuota={(m) => {
-                      setRowError(null);
+                      roleAction.clearError();
                       setMemberDialog({ member: m, kind: "quota" });
                     }}
                     onRemove={(m) => {
-                      setRowError(null);
+                      roleAction.clearError();
                       setMemberDialog({ member: m, kind: "remove" });
                     }}
                   />
@@ -293,7 +268,7 @@ export function MembersManager({
         page={memberPager.page}
         onPageChange={(next) =>
           navigate({
-            mcursor: serializeCursorTrail(memberPager.pageTrails[next - 1] ?? []),
+            mcursor: memberPager.cursorForPage(next),
           })
         }
         ariaLabel="成员列表分页"
@@ -309,7 +284,7 @@ export function MembersManager({
         pager={invitationPager}
         onPageChange={(next) =>
           navigate({
-            icursor: serializeCursorTrail(invitationPager.pageTrails[next - 1] ?? []),
+            icursor: invitationPager.cursorForPage(next),
           })
         }
         onResend={(resp) => {
@@ -320,7 +295,6 @@ export function MembersManager({
             extra: [{ label: "一次性令牌", value: resp.token, copyLabel: "复制一次性令牌" }],
             note: `旧链接已失效。请自行将新链接发送给 ${resp.invitation.email}（平台不会发送邮件）。仅显示这一次。`,
           });
-          showSuccessToast("邀请已重新生成");
         }}
       />
 
@@ -332,7 +306,7 @@ export function MembersManager({
           pager={quotaRequestPager}
           onPageChange={(next) =>
             navigate({
-              rcursor: serializeCursorTrail(quotaRequestPager.pageTrails[next - 1] ?? []),
+              rcursor: quotaRequestPager.cursorForPage(next),
             })
           }
           onStatusChange={(next) =>
@@ -358,7 +332,6 @@ export function MembersManager({
               extra: [{ label: "一次性令牌", value: resp.token, copyLabel: "复制一次性令牌" }],
               note: `请自行将邀请链接发送给 ${resp.invitation.email}（平台不会发送邮件）。链接仅显示这一次。`,
             });
-            showSuccessToast("邀请已创建");
           }}
         />
       ) : null}
@@ -372,16 +345,14 @@ export function MembersManager({
           onOpenChange={(open) => {
             if (!open) setMemberDialog(null);
           }}
-          onSubmit={async (password) => {
-            await requestJson(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
+          request={(request, password) =>
+            request(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
               method: "DELETE",
-              csrfToken,
               body: { password },
-            });
-            showSuccessToast("成员已移除");
-            setMemberDialog(null);
-            router.refresh();
-          }}
+            })
+          }
+          successMessage="成员已移除"
+          onSuccess={() => setMemberDialog(null)}
         />
       ) : null}
 
@@ -392,10 +363,7 @@ export function MembersManager({
           onOpenChange={(open) => {
             if (!open) setMemberDialog(null);
           }}
-          onSaved={() => {
-            setMemberDialog(null);
-            router.refresh();
-          }}
+          onSaved={() => setMemberDialog(null)}
         />
       ) : null}
 
@@ -416,16 +384,14 @@ export function MembersManager({
           onOpenChange={(open) => {
             if (!open) setMemberDialog(null);
           }}
-          onSubmit={async (password) => {
-            await requestJson<MemberItem>(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
+          request={(request, password) =>
+            request(`/members/${encodeURIComponent(memberDialog.member.id)}`, {
               method: "PATCH",
-              csrfToken,
               body: { role: memberDialog.role, password },
-            });
-            showSuccessToast("成员角色已更新");
-            setMemberDialog(null);
-            router.refresh();
-          }}
+            })
+          }
+          successMessage="成员角色已更新"
+          onSuccess={() => setMemberDialog(null)}
         />
       ) : null}
 
@@ -439,12 +405,14 @@ export function MembersManager({
 // ---------------------------------------------------------------------------
 
 function OrganizationCard({ session, org }: { session: SessionResponse; org: OrgItem | null }) {
-  const { csrfToken, switchOrg } = useSession();
+  const { switchOrg } = useSession();
   const router = useRouter();
+  const renameAction = useConsoleAction();
+  const leaveAction = useConsoleAction();
+  const saving = renameAction.pending;
+  const error = renameAction.error;
   const [name, setName] = useState(org?.name ?? session.current_org.name);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [saving, setSaving] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
@@ -453,29 +421,17 @@ function OrganizationCard({ session, org }: { session: SessionResponse; org: Org
   const otherOrgs = session.orgs.filter((o) => o.id !== session.current_org.id);
 
   const saveName = async () => {
-    if (saving) return;
     const validation = validateOrgName(name);
     if (validation) {
       setFieldError(validation);
       return;
     }
-    setSaving(true);
-    setError(null);
-    try {
-      await requestJson<OrgItem>("/org", { method: "PATCH", csrfToken, body: { name: name.trim() } });
-      showSuccessToast("组织名称已保存");
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "name") setFieldError(info.message);
-    } finally {
-      setSaving(false);
+    const outcome = await renameAction.run(
+      () => renameAction.request<OrgItem>("/org", { method: "PATCH", body: { name: name.trim() } }),
+      { successMessage: "组织名称已保存" },
+    );
+    if (outcome.kind === "error" && outcome.error.param === "name") {
+      setFieldError(outcome.error.message);
     }
   };
 
@@ -493,17 +449,21 @@ function OrganizationCard({ session, org }: { session: SessionResponse; org: Org
     }
   };
 
-  const leaveAction = useConsoleAction();
-
   const doLeave = async () => {
-    const ok = await leaveAction.run(async () => {
-      await requestJson("/members/leave", { method: "POST", csrfToken });
-      showSuccessToast("已退出组织");
-      setLeaveOpen(false);
-      router.replace("/");
-      router.refresh();
-    });
-    if (!ok) throw new Error("leave failed");
+    const outcome = await leaveAction.run(
+      () => leaveAction.request("/members/leave", { method: "POST" }),
+      {
+        successMessage: "已退出组织",
+        refresh: false,
+        onSuccess: () => {
+          setLeaveOpen(false);
+          router.replace("/");
+          router.refresh();
+        },
+      },
+    );
+    if (outcome.kind === "error") throw new Error("leave failed");
+    if (outcome.kind === "session_expired") setLeaveOpen(false);
   };
 
   return (
@@ -535,7 +495,7 @@ function OrganizationCard({ session, org }: { session: SessionResponse; org: Org
             </Button>
           ) : null}
         </div>
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
 
         {otherOrgs.length > 0 ? (
           <div className="flex flex-col gap-2">
@@ -578,7 +538,7 @@ function OrganizationCard({ session, org }: { session: SessionResponse; org: Org
           </Button>
         </div>
         {leaveAction.error ? (
-          <ConsoleErrorCard message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
+          <ErrorAlert message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
         ) : null}
       </Card.Content>
 
@@ -594,7 +554,7 @@ function OrganizationCard({ session, org }: { session: SessionResponse; org: Org
         <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
           <p>退出后将失去该组织的全部访问权限；如果你是最后一名所有者，该操作会被拒绝。</p>
           {leaveAction.error ? (
-            <ConsoleErrorCard message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
+            <ErrorAlert message={leaveAction.error.message} requestId={leaveAction.error.requestId} />
           ) : null}
         </div>
       </AlertDialog>
@@ -741,7 +701,7 @@ function MemberRow({
         </div>
         {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+            <ErrorAlert message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
@@ -754,41 +714,41 @@ function ConfirmWithPasswordDialog({
   description,
   confirmLabel,
   onOpenChange,
-  onSubmit,
+  request,
+  successMessage,
+  onSuccess,
 }: {
   title: string;
   description: string;
   confirmLabel: string;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (password: string) => Promise<void>;
+  request: (request: WriteRequest, password: string) => Promise<unknown>;
+  successMessage: string;
+  onSuccess: () => void;
 }) {
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [password, setPassword] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     if (!password) {
       setFieldError("请输入当前密码");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await onSubmit(password);
-    } catch (err) {
-      if (isUnauthorized(err) && (err as { code?: string }).code !== "invalid_credentials") {
-        onOpenChange(false);
-        return;
+    const outcome = await action.run(() => request(action.request, password), {
+      successMessage,
+      onSuccess: () => onSuccess(),
+    });
+    if (outcome.kind === "session_expired") {
+      onOpenChange(false);
+      return;
+    }
+    if (outcome.kind === "error") {
+      const { param, message } = outcome.error;
+      if (param === "password" || message === "邮箱或密码错误") {
+        setFieldError(message);
       }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "password" || info.message === "邮箱或密码错误") {
-        setFieldError(info.message);
-      }
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -832,7 +792,7 @@ function ConfirmWithPasswordDialog({
           isDisabled={submitting}
         />
         {error && !fieldError ? (
-          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+          <ErrorAlert message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>
@@ -860,67 +820,51 @@ function InvitationsCard({
   q: string;
   onSearch: (next: string) => void;
   onClearSearch: () => void;
-  pager: ReturnType<typeof cursorPaginationState>;
+  pager: CursorPager;
   onPageChange: (page: number) => void;
   onResend: (resp: InvitationCreatedResp) => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
+  const action = useConsoleAction();
   const [revokeTarget, setRevokeTarget] = useState<InvitationItem | null>(null);
-  const [rowError, setRowError] = useState<{
-    invitationId: string;
-    message: string;
-    requestId: string | null;
-  } | null>(null);
-  const [pendingResend, setPendingResend] = useState<string | null>(null);
-  const [pendingRevoke, setPendingRevoke] = useState(false);
+  const pendingResend = action.pendingKey;
+  const pendingRevoke = action.pending && action.pendingKey === "";
+  const rowError =
+    action.errorKey !== null && action.error !== null
+      ? { invitationId: action.errorKey, message: action.error.message, requestId: action.error.requestId }
+      : null;
 
   const resend = async (invitation: InvitationItem) => {
-    if (pendingResend) return;
-    setPendingResend(invitation.id);
-    setRowError(null);
-    try {
-      const resp = await requestJson<InvitationCreatedResp>(
-        `/invitations/${encodeURIComponent(invitation.id)}/resend`,
-        { method: "POST", csrfToken },
-      );
-      onResend(resp);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      const info = consoleActionError(err);
-      setRowError({ invitationId: invitation.id, message: info.message, requestId: info.requestId });
-    } finally {
-      setPendingResend(null);
-    }
+    const outcome = await action.run(
+      () =>
+        action.request<InvitationCreatedResp>(
+          `/invitations/${encodeURIComponent(invitation.id)}/resend`,
+          { method: "POST" },
+        ),
+      { key: invitation.id, successMessage: "邀请已重新生成", onSuccess: (resp) => onResend(resp) },
+    );
+    if (outcome.kind === "session_expired") return;
   };
 
   const confirmRevoke = async () => {
-    if (!revokeTarget || pendingRevoke) return;
-    setPendingRevoke(true);
-    setRowError(null);
-    try {
-      await requestJson(`/invitations/${encodeURIComponent(revokeTarget.id)}`, {
-        method: "DELETE",
-        csrfToken,
-      });
-      showSuccessToast("邀请已撤销");
+    if (!revokeTarget) return;
+    const outcome = await action.run(
+      () =>
+        action.request(`/invitations/${encodeURIComponent(revokeTarget.id)}`, {
+          method: "DELETE",
+        }),
+      { successMessage: "邀请已撤销" },
+    );
+    if (outcome.ok) {
       setRevokeTarget(null);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        setRevokeTarget(null);
-        return;
-      }
-      const info = consoleActionError(err);
-      setRowError({ invitationId: revokeTarget.id, message: info.message, requestId: info.requestId });
+      return;
+    }
+    if (outcome.kind === "session_expired") {
+      setRevokeTarget(null);
+      return;
+    }
+    if (outcome.kind === "error") {
+      // Keep the AlertDialog open; the error is rendered inline inside it.
       throw new Error("revoke failed");
-    } finally {
-      setPendingRevoke(false);
     }
   };
 
@@ -979,7 +923,7 @@ function InvitationsCard({
                   error={rowError?.invitationId === inv.id ? rowError : null}
                   onResend={() => void resend(inv)}
                   onRevoke={() => {
-                    setRowError(null);
+                    action.clearError();
                     setRevokeTarget(inv);
                   }}
                 />
@@ -1011,7 +955,7 @@ function InvitationsCard({
           <p>撤销后该邀请链接立即失效，如需再次邀请请重新创建。</p>
           {pendingRevoke ? <Spinner size="sm" label="提交中" /> : null}
           {rowError ? (
-            <ConsoleErrorCard message={rowError.message} requestId={rowError.requestId} />
+            <ErrorAlert message={rowError.message} requestId={rowError.requestId} />
           ) : null}
         </div>
       </AlertDialog>
@@ -1084,7 +1028,7 @@ function InvitationRow({
           </div>
           {error ? (
             <div className="mt-2">
-              <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+              <ErrorAlert message={error.message} requestId={error.requestId} />
             </div>
           ) : null}
         </Table.Cell>
@@ -1102,45 +1046,37 @@ function InviteDialog({
   onOpenChange: (open: boolean) => void;
   onCreated: (resp: InvitationCreatedResp) => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<string>("developer");
   const [fieldErrors, setFieldErrors] = useState<{ email?: string; role?: string }>({});
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const canGrantOwner = canManageOwner(callerRole);
   const roleOptions = ROLE_OPTIONS.filter((o) => o.value !== "owner" || canGrantOwner);
 
   const submit = async () => {
-    if (submitting) return;
     const errors = validateInviteForm({ email, role });
     setFieldErrors(errors);
     if (Object.keys(errors).length > 0) {
-      setError({ message: "请修正表单中标红的字段", requestId: null });
+      action.reportError("请修正表单中标红的字段");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      const resp = await requestJson<InvitationCreatedResp>("/invitations", {
-        method: "POST",
-        csrfToken,
-        body: { email: email.trim(), role },
-      });
-      onCreated(resp);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onOpenChange(false);
-        return;
-      }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "email") setFieldErrors({ email: info.message });
-      if ((err as { param?: string | null }).param === "role") setFieldErrors({ role: info.message });
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<InvitationCreatedResp>("/invitations", {
+          method: "POST",
+          body: { email: email.trim(), role },
+        }),
+      { successMessage: "邀请已创建", onSuccess: (resp) => onCreated(resp) },
+    );
+    if (outcome.kind === "session_expired") {
+      onOpenChange(false);
+      return;
+    }
+    if (outcome.kind === "error" && outcome.error.param) {
+      const { param, message } = outcome.error;
+      if (param === "email") setFieldErrors({ email: message });
+      if (param === "role") setFieldErrors({ role: message });
     }
   };
 
@@ -1215,7 +1151,7 @@ function InviteDialog({
             {fieldErrors.role}
           </p>
         ) : null}
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>
   );
@@ -1288,7 +1224,6 @@ function SetPersonalQuotaDialog({
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
-  const { csrfToken } = useSession();
   const current = member.personal_quota;
   const [value, setValue] = useState(current ? microToPtInput(current.monthly_pt_micro) : "");
   const [fieldError, setFieldError] = useState<string | null>(null);
@@ -1302,15 +1237,14 @@ function SetPersonalQuotaDialog({
       return;
     }
     if (parsed.micro === undefined) return;
-    await action.run(async () => {
-      await requestJson<MemberItem>(`/members/${encodeURIComponent(member.id)}/personal-quota`, {
-        method: "PATCH",
-        csrfToken,
-        body: { monthly_pt_micro: parsed.micro },
-      });
-      showSuccessToast("个人额度已更新");
-      onSaved();
-    });
+    await action.run(
+      () =>
+        action.request<MemberItem>(`/members/${encodeURIComponent(member.id)}/personal-quota`, {
+          method: "PATCH",
+          body: { monthly_pt_micro: parsed.micro },
+        }),
+      { successMessage: "个人额度已更新", onSuccess: () => onSaved() },
+    );
   };
 
   return (
@@ -1364,7 +1298,7 @@ function SetPersonalQuotaDialog({
           onValueChange={(next) => {
             setValue(next);
             setFieldError(null);
-            action.setError(null);
+            action.clearError();
           }}
           error={fieldError}
           description="设为 0 表示禁止调用；修改即时生效，降低额度不会中断进行中的请求。"
@@ -1372,7 +1306,7 @@ function SetPersonalQuotaDialog({
           isDisabled={action.pending}
         />
         {action.error ? (
-          <ConsoleErrorCard message={action.error.message} requestId={action.error.requestId} />
+          <ErrorAlert message={action.error.message} requestId={action.error.requestId} />
         ) : null}
       </div>
     </Modal>
@@ -1402,57 +1336,36 @@ function QuotaRequestsCard({
   callerUserID: string;
   requests: AdminQuotaRequestItem[];
   status: string;
-  pager: ReturnType<typeof cursorPaginationState>;
+  pager: CursorPager;
   onPageChange: (page: number) => void;
   onStatusChange: (next: string) => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
+  const approveAction = useConsoleAction();
+  const pendingApprove = approveAction.pending;
   const [approveTarget, setApproveTarget] = useState<AdminQuotaRequestItem | null>(null);
   const [rejectTarget, setRejectTarget] = useState<AdminQuotaRequestItem | null>(null);
-  const [rowError, setRowError] = useState<{
-    quotaRequestId: string;
-    message: string;
-    traceRequestId: string | null;
-  } | null>(null);
-  const [pendingApprove, setPendingApprove] = useState(false);
 
   const approve = async () => {
-    if (!approveTarget || pendingApprove) return;
-    setPendingApprove(true);
-    setRowError(null);
-    try {
-      await requestJson<AdminQuotaRequestItem>(
-        `/quota-requests/${encodeURIComponent(approveTarget.request_id)}/approve`,
-        { method: "POST", csrfToken },
-      );
-      showSuccessToast("提额申请已批准");
+    if (!approveTarget) return;
+    const outcome = await approveAction.run(
+      () =>
+        approveAction.request<AdminQuotaRequestItem>(
+          `/quota-requests/${encodeURIComponent(approveTarget.request_id)}/approve`,
+          { method: "POST" },
+        ),
+      { key: approveTarget.request_id, successMessage: "提额申请已批准" },
+    );
+    if (outcome.ok) {
       setApproveTarget(null);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        setApproveTarget(null);
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      const info = consoleActionError(err);
-      setRowError({
-        quotaRequestId: approveTarget.request_id,
-        message: info.message,
-        traceRequestId: info.requestId,
-      });
-      throw new Error("approve failed");
-    } finally {
-      setPendingApprove(false);
+      return;
     }
-  };
-
-  const approveSafe = async () => {
-    try {
-      await approve();
-    } catch {
-      // The error is surfaced inline inside the AlertDialog.
+    if (outcome.kind === "session_expired") {
+      setApproveTarget(null);
+      return;
+    }
+    if (outcome.kind === "error") {
+      // Keep the AlertDialog open; the error is rendered inline inside it.
+      throw new Error("approve failed");
     }
   };
 
@@ -1507,16 +1420,16 @@ function QuotaRequestsCard({
                     item={item}
                     callerUserID={callerUserID}
                     error={
-                      rowError?.quotaRequestId === item.request_id
-                        ? { message: rowError.message, traceRequestId: rowError.traceRequestId }
+                      approveAction.errorKey === item.request_id && approveAction.error
+                        ? { message: approveAction.error.message, traceRequestId: approveAction.error.requestId }
                         : null
                     }
                     onApprove={() => {
-                      setRowError(null);
+                      approveAction.clearError();
                       setApproveTarget(item);
                     }}
                     onReject={() => {
-                      setRowError(null);
+                      approveAction.clearError();
                       setRejectTarget(item);
                     }}
                   />
@@ -1544,7 +1457,7 @@ function QuotaRequestsCard({
           confirmVariant="primary"
           status="accent"
           isDismissDisabled={pendingApprove}
-          onConfirm={approveSafe}
+          onConfirm={approve}
         >
           <div className="flex flex-col gap-2 text-sm leading-6 text-muted">
             <p>
@@ -1552,8 +1465,11 @@ function QuotaRequestsCard({
             </p>
             <p>批准后不能修改审批金额；如需不同额度，可拒绝后直接设置成员额度。</p>
             {pendingApprove ? <Spinner size="sm" label="提交中" /> : null}
-            {rowError ? (
-              <ConsoleErrorCard message={rowError.message} requestId={rowError.traceRequestId} />
+            {approveAction.error ? (
+              <ErrorAlert
+                message={approveAction.error.message}
+                requestId={approveAction.error.requestId}
+              />
             ) : null}
           </div>
         </AlertDialog>
@@ -1565,11 +1481,7 @@ function QuotaRequestsCard({
           onOpenChange={(open) => {
             if (!open) setRejectTarget(null);
           }}
-          onRejected={() => {
-            setRejectTarget(null);
-            showSuccessToast("提额申请已拒绝");
-            router.refresh();
-          }}
+          onRejected={() => setRejectTarget(null)}
         />
       ) : null}
     </>
@@ -1648,7 +1560,7 @@ function QuotaRequestRow({
         </div>
         {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={error.message} requestId={error.traceRequestId} />
+            <ErrorAlert message={error.message} requestId={error.traceRequestId} />
           </div>
         ) : null}
       </Table.Cell>
@@ -1670,38 +1582,32 @@ function RejectQuotaRequestDialog({
   onOpenChange: (open: boolean) => void;
   onRejected: () => void;
 }) {
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [note, setNote] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; traceRequestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
   const noteLength = [...note].length;
 
   const submit = async () => {
-    if (submitting) return;
     const trimmed = note.trim();
     if ([...trimmed].length > 500) {
       setFieldError("备注不能超过 500 个字符");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson<AdminQuotaRequestItem>(
-        `/quota-requests/${encodeURIComponent(item.request_id)}/reject`,
-        { method: "POST", csrfToken, body: trimmed ? { note: trimmed } : {} },
-      );
-      onRejected();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onOpenChange(false);
-        return;
-      }
-      const info = consoleActionError(err);
-      setError({ message: info.message, traceRequestId: info.requestId });
-      if ((err as { param?: string | null }).param === "note") setFieldError(info.message);
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<AdminQuotaRequestItem>(
+          `/quota-requests/${encodeURIComponent(item.request_id)}/reject`,
+          { method: "POST", body: trimmed ? { note: trimmed } : {} },
+        ),
+      { successMessage: "提额申请已拒绝", onSuccess: () => onRejected() },
+    );
+    if (outcome.kind === "session_expired") {
+      onOpenChange(false);
+      return;
+    }
+    if (outcome.kind === "error" && outcome.error.param === "note") {
+      setFieldError(outcome.error.message);
     }
   };
 
@@ -1742,7 +1648,7 @@ function RejectQuotaRequestDialog({
             onValueChange={(next) => {
               setNote(next);
               setFieldError(null);
-              setError(null);
+              action.clearError();
             }}
             error={fieldError}
             isDisabled={submitting}
@@ -1755,7 +1661,7 @@ function RejectQuotaRequestDialog({
           </p>
         </div>
         {error && !fieldError ? (
-          <ConsoleErrorCard message={error.message} requestId={error.traceRequestId} />
+          <ErrorAlert message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>

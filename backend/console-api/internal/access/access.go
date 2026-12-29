@@ -28,32 +28,82 @@ import (
 // names validated by CleanName.
 const MaxNameLength = 100
 
-// RequirePermission loads the caller's live active membership in the
-// session's current org and checks that the live role holds perm. It returns
-// the caller's membership id and live role, or 401 unauthenticated (no
-// session) / 403 forbidden (no active membership or insufficient role).
+// Actor is the caller's live active Membership in the session's current
+// Organization, resolved once per request by Resolve and carried in the
+// request context (WithActor). The middleware resolves it before route
+// permission checks; service methods consult the same Actor through
+// RequirePermission instead of re-reading memberships.
+type Actor struct {
+	MemberID string
+	UserID   string
+	OrgID    string
+	Role     string
+}
+
+type actorCtxKey struct{}
+
+// WithActor stores the resolved live Actor in ctx (set by the RBAC middleware
+// after a successful Resolve).
+func WithActor(ctx context.Context, a *Actor) context.Context {
+	return context.WithValue(ctx, actorCtxKey{}, a)
+}
+
+// ActorFromContext returns the live Actor stored in ctx, or nil when absent.
+func ActorFromContext(ctx context.Context) *Actor {
+	if ctx == nil {
+		return nil
+	}
+	a, _ := ctx.Value(actorCtxKey{}).(*Actor)
+	return a
+}
+
+// Resolve loads the caller's live active membership in the session's current
+// org and returns it as the request's Actor. It returns 401 unauthenticated
+// (no session) / 403 forbidden (no active membership).
+func Resolve(ctx context.Context, db *sql.DB, sess *auth.Session) (*Actor, error) {
+	if sess == nil || sess.UserID == "" || sess.CurrentOrgID == "" {
+		return nil, apperror.Unauthenticated()
+	}
+	scope, serr := tenant.NewScope(sess.CurrentOrgID)
+	if serr != nil {
+		return nil, apperror.Unauthenticated()
+	}
+	a := &Actor{UserID: sess.UserID, OrgID: sess.CurrentOrgID}
+	err := tenant.NewScoped(db, scope).QueryRow(ctx, `
+		SELECT mem_id, role FROM memberships
+		WHERE org_id = $1 AND user_id = $2 AND status = 'active' AND deleted_at IS NULL`,
+		sess.UserID).Scan(&a.MemberID, &a.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, apperror.Forbidden()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("access: load caller membership: %w", err)
+	}
+	return a, nil
+}
+
+// RequirePermission checks that the caller's live role holds perm. It uses
+// the Actor already resolved for this request (WithActor) when it belongs to
+// the same (user, org); otherwise — service calls outside the HTTP middleware
+// chain, such as unit tests — it resolves the live membership from the
+// database. It returns the caller's membership id and live role, or 401
+// unauthenticated (no session) / 403 forbidden (no active membership or
+// insufficient role).
 func RequirePermission(ctx context.Context, db *sql.DB, sess *auth.Session, perm rbac.Permission) (memID, role string, err error) {
 	if sess == nil || sess.UserID == "" || sess.CurrentOrgID == "" {
 		return "", "", apperror.Unauthenticated()
 	}
-	scope, serr := tenant.NewScope(sess.CurrentOrgID)
-	if serr != nil {
-		return "", "", apperror.Unauthenticated()
+	a := ActorFromContext(ctx)
+	if a == nil || a.UserID != sess.UserID || a.OrgID != sess.CurrentOrgID {
+		a, err = Resolve(ctx, db, sess)
+		if err != nil {
+			return "", "", err
+		}
 	}
-	err = tenant.NewScoped(db, scope).QueryRow(ctx, `
-		SELECT mem_id, role FROM memberships
-		WHERE org_id = $1 AND user_id = $2 AND status = 'active' AND deleted_at IS NULL`,
-		sess.UserID).Scan(&memID, &role)
-	if errors.Is(err, sql.ErrNoRows) {
+	if !rbac.Can(a.Role, perm) {
 		return "", "", apperror.Forbidden()
 	}
-	if err != nil {
-		return "", "", fmt.Errorf("access: load caller membership: %w", err)
-	}
-	if !rbac.Can(role, perm) {
-		return "", "", apperror.Forbidden()
-	}
-	return memID, role, nil
+	return a.MemberID, a.Role, nil
 }
 
 // ScopeFor returns the tenant scope of the session's current org.

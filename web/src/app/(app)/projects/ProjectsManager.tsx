@@ -13,19 +13,18 @@ import {
   RowActionButtons,
   SearchCapsule,
   Spinner,
-  showSuccessToast,
+  ErrorAlert,
 } from "@/components/ui";
 import { ArchiveIcon, PencilIcon, RestoreIcon, TrashIcon } from "@/components/icons";
-import { ConsoleErrorCard, StatusChip } from "@/components/console";
-import { useSession } from "@/components/session/SessionProvider";
-import { requestJson } from "@/lib/api";
+import {
+  StatusChip,
+  useConsoleAction,
+} from "@/components/console";
 import { buildQueryString } from "@/lib/query";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import { cursorPager } from "@/lib/cursorPagination";
 import { formatTime } from "@/lib/format";
 import {
   canManageProjects,
-  consoleActionError,
-  isUnauthorized,
   projectStatusLabel,
   validateCreateProjectName,
   validateRename,
@@ -52,21 +51,15 @@ export function ProjectsManager({
   cursorTrail: string[];
   nextCursor: string | null;
 }) {
-  const pager = cursorPaginationState(cursorTrail, nextCursor);
-  const { csrfToken } = useSession();
+  const pager = cursorPager(cursorTrail, nextCursor);
   const router = useRouter();
+  const archiveAction = useConsoleAction();
   const writable = canManageProjects(role);
   const [createOpen, setCreateOpen] = useState(false);
   const [active, setActive] = useState<{
     project: ProjectItem;
     dialog: "rename" | "archive" | "delete";
   } | null>(null);
-  const [rowError, setRowError] = useState<{
-    projectId: string;
-    message: string;
-    requestId: string | null;
-  } | null>(null);
-  const [pendingArchive, setPendingArchive] = useState(false);
 
   const navigate = (
     updates: { q?: string; cursor?: string },
@@ -85,30 +78,16 @@ export function ProjectsManager({
   };
 
   const toggleArchive = async (project: ProjectItem) => {
-    if (pendingArchive) return;
-    setPendingArchive(true);
-    setRowError(null);
-    try {
-      const archived = project.status === "archived";
-      const path = archived ? "unarchive" : "archive";
-      await requestJson<ProjectItem>(`/projects/${encodeURIComponent(project.id)}/${path}`, {
-        method: "POST",
-        csrfToken,
-      });
-      showSuccessToast(archived ? "项目已恢复" : "项目已归档");
-      setActive(null);
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        router.replace("/login");
-        router.refresh();
-        return;
-      }
-      const info = consoleActionError(err);
-      setRowError({ projectId: project.id, message: info.message, requestId: info.requestId });
-    } finally {
-      setPendingArchive(false);
-    }
+    const archived = project.status === "archived";
+    const path = archived ? "unarchive" : "archive";
+    const outcome = await archiveAction.run(
+      () =>
+        archiveAction.request<ProjectItem>(`/projects/${encodeURIComponent(project.id)}/${path}`, {
+          method: "POST",
+        }),
+      { key: project.id, successMessage: archived ? "项目已恢复" : "项目已归档" },
+    );
+    if (outcome.ok || outcome.kind === "session_expired") setActive(null);
   };
 
   return (
@@ -176,9 +155,9 @@ export function ProjectsManager({
                     key={project.id}
                     project={project}
                     writable={writable}
-                    error={rowError?.projectId === project.id ? rowError : null}
+                    error={archiveAction.errorKey === project.id ? archiveAction.error : null}
                     onAction={(p, dialog) => {
-                      setRowError(null);
+                      archiveAction.clearError();
                       setActive({ project: p, dialog });
                     }}
                   />
@@ -193,7 +172,7 @@ export function ProjectsManager({
         totalPages={pager.totalPages}
         page={pager.page}
         onPageChange={(next) =>
-          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+          navigate({ cursor: pager.cursorForPage(next) })
         }
         ariaLabel="项目列表分页"
       />
@@ -204,8 +183,8 @@ export function ProjectsManager({
         <ProjectArchiveDialog
           key={`${active.project.id}:${active.project.status}`}
           project={active.project}
-          pending={pendingArchive}
-          error={rowError?.projectId === active.project.id ? rowError : null}
+          pending={archiveAction.pending}
+          error={archiveAction.errorKey === active.project.id ? archiveAction.error : null}
           onClose={() => setActive(null)}
           onConfirm={() => void toggleArchive(active.project)}
         />
@@ -219,11 +198,7 @@ export function ProjectsManager({
           onOpenChange={(open) => {
             if (!open) setActive(null);
           }}
-          onRenamed={() => {
-            showSuccessToast("项目已改名");
-            setActive(null);
-            router.refresh();
-          }}
+          onRenamed={() => setActive(null)}
         />
       ) : null}
 
@@ -234,11 +209,7 @@ export function ProjectsManager({
           onOpenChange={(open) => {
             if (!open) setActive(null);
           }}
-          onDeleted={() => {
-            showSuccessToast("项目已删除");
-            setActive(null);
-            router.refresh();
-          }}
+          onDeleted={() => setActive(null)}
         />
       ) : null}
     </div>
@@ -282,7 +253,7 @@ function ProjectArchiveDialog({
           </p>
         )}
         {pending ? <Spinner size="sm" label="提交中" /> : null}
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </AlertDialog>
   );
@@ -350,7 +321,7 @@ function ProjectRow({
         )}
         {error ? (
           <div className="mt-2">
-            <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+            <ErrorAlert message={error.message} requestId={error.requestId} />
           </div>
         ) : null}
       </Table.Cell>
@@ -389,34 +360,26 @@ function RenameProjectBody({
   onOpenChange: (open: boolean) => void;
   onRenamed: () => void;
 }) {
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [name, setName] = useState(project.name);
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     const validation = validateRename(name, "项目");
     if (validation) {
       setFieldError(validation);
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson<ProjectItem>(`/projects/${encodeURIComponent(project.id)}`, {
-        method: "PATCH",
-        csrfToken,
-        body: { name: name.trim() },
-      });
-      onRenamed();
-    } catch (err) {
-      setError(consoleActionError(err));
-      if (isUnauthorized(err)) onOpenChange(false);
-    } finally {
-      setSubmitting(false);
-    }
+    const outcome = await action.run(
+      () =>
+        action.request<ProjectItem>(`/projects/${encodeURIComponent(project.id)}`, {
+          method: "PATCH",
+          body: { name: name.trim() },
+        }),
+      { successMessage: "项目已改名", onSuccess: () => onRenamed() },
+    );
+    if (outcome.kind === "session_expired") onOpenChange(false);
   };
 
   return (
@@ -456,7 +419,7 @@ function RenameProjectBody({
           isRequired
           isDisabled={submitting}
         />
-        {error ? <ConsoleErrorCard message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </div>
     </Modal>
   );
@@ -471,39 +434,33 @@ function DeleteProjectDialog({
   onOpenChange: (open: boolean) => void;
   onDeleted: () => void;
 }) {
-  const { csrfToken } = useSession();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [password, setPassword] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     if (!password) {
       setFieldError("请输入当前密码以确认删除");
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson(`/projects/${encodeURIComponent(project.id)}`, {
-        method: "DELETE",
-        csrfToken,
-        body: { password },
-      });
-      onDeleted();
-    } catch (err) {
-      if (isUnauthorized(err) && (err as { code?: string }).code !== "invalid_credentials") {
-        onOpenChange(false);
-        return;
+    const outcome = await action.run(
+      () =>
+        action.request(`/projects/${encodeURIComponent(project.id)}`, {
+          method: "DELETE",
+          body: { password },
+        }),
+      { successMessage: "项目已删除", onSuccess: () => onDeleted() },
+    );
+    if (outcome.kind === "session_expired") {
+      onOpenChange(false);
+      return;
+    }
+    if (outcome.kind === "error") {
+      const { param, message } = outcome.error;
+      if (param === "password" || message === "邮箱或密码错误") {
+        setFieldError(message);
       }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "password" || info.message === "邮箱或密码错误") {
-        setFieldError(info.message);
-      }
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -547,7 +504,7 @@ function DeleteProjectDialog({
           isDisabled={submitting}
         />
         {error && !fieldError ? (
-          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+          <ErrorAlert message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>
@@ -565,10 +522,7 @@ function CreateProjectDialog({
   return (
     <CreateProjectBody
       onOpenChange={onOpenChange}
-      onCreated={() => {
-        showSuccessToast("项目已创建");
-        onOpenChange(false);
-      }}
+      onCreated={() => onOpenChange(false)}
     />
   );
 }
@@ -580,40 +534,31 @@ function CreateProjectBody({
   onOpenChange: (open: boolean) => void;
   onCreated: () => void;
 }) {
-  const { csrfToken } = useSession();
-  const router = useRouter();
+  const action = useConsoleAction();
+  const { pending: submitting, error } = action;
   const [name, setName] = useState("");
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
-    if (submitting) return;
     const validation = validateCreateProjectName(name);
     if (validation) {
       setFieldError(validation);
       return;
     }
-    setSubmitting(true);
-    setError(null);
-    try {
-      await requestJson<ProjectItem>("/projects", {
-        method: "POST",
-        csrfToken,
-        body: { name: name.trim() },
-      });
-      onCreated();
-      router.refresh();
-    } catch (err) {
-      if (isUnauthorized(err)) {
-        onOpenChange(false);
-        return;
-      }
-      const info = consoleActionError(err);
-      setError(info);
-      if ((err as { param?: string | null }).param === "name") setFieldError(info.message);
-    } finally {
-      setSubmitting(false);
+    const outcome = await action.run(
+      () =>
+        action.request<ProjectItem>("/projects", {
+          method: "POST",
+          body: { name: name.trim() },
+        }),
+      { successMessage: "项目已创建", onSuccess: () => onCreated() },
+    );
+    if (outcome.kind === "session_expired") {
+      onOpenChange(false);
+      return;
+    }
+    if (outcome.kind === "error" && outcome.error.param === "name") {
+      setFieldError(outcome.error.message);
     }
   };
 
@@ -656,7 +601,7 @@ function CreateProjectBody({
           isDisabled={submitting}
         />
         {error && !fieldError ? (
-          <ConsoleErrorCard message={error.message} requestId={error.requestId} />
+          <ErrorAlert message={error.message} requestId={error.requestId} />
         ) : null}
       </div>
     </Modal>

@@ -27,6 +27,19 @@ export function buildQueryString(params: QueryParams): string {
   return search.toString();
 }
 
+/** A Next.js App Router `searchParams` map (one value or repeated values). */
+export type SearchParams = Record<string, string | string[] | undefined>;
+
+/**
+ * First value of a Next.js searchParam entry ("" when absent). The single
+ * reader for both console and ops Server Component pages.
+ */
+export function firstParam(params: SearchParams, key: string): string {
+  const value = params[key];
+  if (Array.isArray(value)) return value[0] ?? "";
+  return value ?? "";
+}
+
 /** Parses a query string (with or without leading "?") into a flat map. */
 export function parseQuery(input: string): Record<string, string> {
   const out: Record<string, string> = {};

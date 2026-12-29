@@ -24,8 +24,10 @@ internal/clientinfo
 internal/pagination
 internal/ids
 internal/ptcalc
+internal/ptcost
 internal/clock
 internal/reqid
+internal/sessionstore
 internal/password
 internal/validate
 internal/rbac
@@ -56,7 +58,6 @@ gateway/internal/proxy
 gateway/internal/server
 gateway/internal/tracing
 usage/internal/consumer
-usage/internal/cost
 usage/internal/jobs
 usage/internal/probe
 usage/internal/rebuild

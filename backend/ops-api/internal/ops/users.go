@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
@@ -284,7 +283,7 @@ func userAuditOrg(ctx context.Context, tx *sql.Tx, userID string) (string, bool,
 // every Personal API Key of the user across all Organizations (including
 // revoked rows, so neither a stale positive nor negative entry survives).
 func (s *Service) invalidateUserPersonalKeyAuthCache(ctx context.Context, userID string) {
-	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, "", userID)
+	s.cache.InvalidateUser(ctx, userID)
 }
 
 func (s *Service) dropTenantSessionCache(ctx context.Context, hashes []string) {

@@ -81,3 +81,42 @@ export function cursorPaginationState(
   const pageTrails = Array.from({ length: totalPages }, (_, index) => trailForPage(known, index + 1));
   return { page: trail.length + 1, totalPages, pageTrails };
 }
+
+/**
+ * Cursor state read from the URL `?cursor=` value in one step: the trail for
+ * the current page and the active cursor to send to the API ("" on page 1).
+ */
+export type CursorRequest = {
+  trail: string[];
+  /** Cursor to send to the API for the current page ("" for page 1). */
+  cursor: string;
+};
+
+/** Parses the URL `?cursor=` value into the current page's trail + API cursor. */
+export function readCursor(raw: string | null | undefined): CursorRequest {
+  const trail = parseCursorTrail(raw);
+  return { trail, cursor: activeCursor(trail) };
+}
+
+/**
+ * Resolved pager for a list page: the current page, the known page count and
+ * the serialized `?cursor=` value for every page. Callers pass `cursorForPage`
+ * straight to their URL builder instead of indexing `pageTrails` and
+ * serializing the trail themselves.
+ */
+export type CursorPager = CursorPaginationState & {
+  /** Serialized `?cursor=` value for `page` (1..totalPages); "" for page 1. */
+  cursorForPage: (page: number) => string;
+};
+
+/** Builds the resolved pager state from the URL trail and the API's next_cursor. */
+export function cursorPager(
+  trail: readonly string[],
+  nextCursor: string | null | undefined,
+): CursorPager {
+  const state = cursorPaginationState(trail, nextCursor);
+  return {
+    ...state,
+    cursorForPage: (page: number) => serializeCursorTrail(state.pageTrails[page - 1] ?? []),
+  };
+}

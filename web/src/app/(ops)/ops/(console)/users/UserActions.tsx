@@ -1,13 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import { Button, Card } from "@heroui/react";
-import { AlertDialog, Spinner, showSuccessToast } from "@/components/ui";
-import { OneTimeSecret, OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsUserFacingError } from "@/lib/opsModel";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  AlertDialog,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  OneTimeSecret,
+  useOpsAction,
+} from "@/components/ops";
 import type {
   OpsResetPasswordResponse,
   OpsUserItem,
@@ -22,42 +25,26 @@ type ConfirmKind = "disable" | "reset" | null;
  * refreshes the search result.
  */
 export function UserActions({ user }: { user: OpsUserItem }) {
-  const router = useRouter();
-  const { csrfToken } = useOpsSession();
-  const [submitting, setSubmitting] = useState<string | null>(null);
+  const action = useOpsAction();
+  const submitting = action.pendingKey;
+  const error = action.error;
   const [confirm, setConfirm] = useState<ConfirmKind>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
   const [resetResult, setResetResult] = useState<OpsResetPasswordResponse | null>(null);
 
-  const run = async (action: "disable" | "enable" | "reset-password", successMessage: string) => {
-    if (submitting) return;
-    setSubmitting(action);
-    setError(null);
+  const run = async (kind: "disable" | "enable" | "reset-password", successMessage: string) => {
     setResetResult(null);
-    try {
-      const path = `/users/${encodeURIComponent(user.user_id)}/${action}`;
-      if (action === "reset-password") {
-        const result = await opsRequestJson<OpsResetPasswordResponse>(path, {
-          method: "POST",
-          csrfToken,
-        });
-        setResetResult(result);
-      } else {
-        await opsRequestJson<OpsUserItem>(path, { method: "POST", csrfToken });
-      }
-      showSuccessToast(successMessage);
-      router.refresh();
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return;
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-    } finally {
-      setSubmitting(null);
+    const path = `/users/${encodeURIComponent(user.user_id)}/${kind}`;
+    if (kind === "reset-password") {
+      await action.run(
+        () => action.request<OpsResetPasswordResponse>(path, { method: "POST" }),
+        { key: kind, successMessage, onSuccess: setResetResult },
+      );
+      return;
     }
+    await action.run(() => action.request<OpsUserItem>(path, { method: "POST" }), {
+      key: kind,
+      successMessage,
+    });
   };
 
   const isActive = user.status === "active";
@@ -114,7 +101,7 @@ export function UserActions({ user }: { user: OpsUserItem }) {
             )}
           </Button>
         </div>
-        {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
         {resetResult ? (
           <OneTimeSecret
             title="密码重置链接仅显示这一次"

@@ -1,14 +1,15 @@
 "use client";
 
 import { Alert } from "@heroui/react";
-import { CopyButton } from "@/components/ui";
+import { CopyButton } from "./CopyButton";
 
 /**
- * Inline error card for console pages and forms (console-ia §7): shows the
- * error message plus a copyable `request_id`. Uses the shared Alert (danger)
- * so E2E can locate `[data-slot='alert-root']` and `[data-testid='request-id']`.
+ * Inline error card shared by console pages, ops pages and forms
+ * (console-ia §7, ops-console §5): shows the error message plus a copyable
+ * `request_id`. Uses the shared Alert (danger) so E2E can locate
+ * `[data-slot='alert-root']` and `[data-testid='request-id']`.
  */
-export function ConsoleErrorCard({
+export function ErrorAlert({
   message,
   requestId,
   className,

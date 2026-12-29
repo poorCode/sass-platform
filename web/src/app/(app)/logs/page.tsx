@@ -1,20 +1,19 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { loadProjectContext, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { getRouteById } from "@/lib/routes";
 import { buildQueryString } from "@/lib/query";
-import { CONSOLE_LIST_LIMIT, logsRangeBounds, parseLogsRange } from "@/lib/consoleModel";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
+import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
+import { resolveLogsRange } from "@/lib/rangeParams";
+import { readCursor } from "@/lib/cursorPagination";
 import { LogsManager, type DetailState } from "./LogsManager";
 import type {
   APIKeyListResp,
   CallRecordDetailResp,
   CallRecordListResp,
   ModelListResp,
-  ProjectListResp,
 } from "@/lib/consoleTypes";
 
 export const metadata: Metadata = {
@@ -46,27 +45,9 @@ export default async function LogsPage({
   const params = await searchParams;
   await requireSession();
 
-  const projectsRes = await pageFetch<ProjectListResp>("/projects?limit=100");
-  if (!projectsRes.ok) {
-    if (isForbiddenFailure(projectsRes)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={projectsRes.message} requestId={projectsRes.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={projectsRes.message} requestId={projectsRes.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
-  const projects = normaliseProjectList(projectsRes.data);
-  const projectId = resolveProjectId(projects, param(params, "project"));
-  const project = projects.find((p) => p.id === projectId);
+  const contextRes = await loadProjectContext(param(params, "project"));
+  if (!contextRes.ok) return <PageFailureView failure={contextRes} />;
+  const { projectId, project } = contextRes.data;
 
   const keyFilter = param(params, "key");
   const modelFilter = param(params, "model");
@@ -74,9 +55,9 @@ export default async function LogsPage({
   const status = STATUS_CLASSES.includes(rawStatus) ? rawStatus : "";
   const errorCode = param(params, "error_code");
   const requestIdFilter = param(params, "request_id_filter");
-  const parsedRange = parseLogsRange(param(params, "range"), param(params, "from"), param(params, "to"));
-  const { from, to } = logsRangeBounds(parsedRange);
-  const cursorTrail = parseCursorTrail(param(params, "cursor"));
+  const range = resolveLogsRange(param(params, "range"), param(params, "from"), param(params, "to"));
+  const cursorReq = readCursor(param(params, "cursor"));
+  const cursorTrail = cursorReq.trail;
   const sort = param(params, "sort");
   const detailRequestId = param(params, "request_id");
 
@@ -87,11 +68,11 @@ export default async function LogsPage({
     status,
     error_code: errorCode,
     request_id: requestIdFilter,
-    from,
-    to,
+    from: range.from,
+    to: range.to,
     sort,
     limit: LOG_LIMIT,
-    cursor: activeCursor(cursorTrail),
+    cursor: cursorReq.cursor,
   });
 
   const [recordsRes, keysRes, modelsRes, detailRes] = await Promise.all([
@@ -105,12 +86,8 @@ export default async function LogsPage({
       : Promise.resolve(null),
   ]);
 
-  if (!recordsRes.ok && isForbiddenFailure(recordsRes)) {
-    return (
-      <PageContainer width="wide">
-        <ForbiddenCard message={recordsRes.message} requestId={recordsRes.requestId} />
-      </PageContainer>
-    );
+  if (!recordsRes.ok && recordsRes.kind === "forbidden") {
+    return <PageFailureView failure={recordsRes} />;
   }
 
   const keys = keysRes && keysRes.ok ? keysRes.data.items : [];
@@ -140,9 +117,9 @@ export default async function LogsPage({
         status={status}
         errorCode={errorCode}
         requestIdFilter={requestIdFilter}
-        range={parsedRange.range}
-        from={from}
-        to={to}
+        range={range.range}
+        from={range.from}
+        to={range.to}
         sort={sort}
         cursorTrail={cursorTrail}
         records={recordsRes.ok ? recordsRes.data.items : []}

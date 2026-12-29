@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/dbtest"
 	"github.com/poorCode/sass-platform/backend/internal/idempotency"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
-	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
 )
 
@@ -717,8 +717,8 @@ func TestHTTP_QuotaRequests_AdminListApproveReject(t *testing.T) {
 	// source: default, requested_pt_micro: 300 pt, status: pending, reason} and
 	// after {monthly_pt_micro: 300 pt, source: set, requested_pt_micro: 300 pt,
 	// status: approved, reason}.
-	devCacheKey := ratelimit.PersonalQuotaCacheKey(e.orgID, "usr_dev_qra")
-	otherCacheKey := ratelimit.PersonalQuotaCacheKey(e.orgID, "usr_dev_qra2")
+	devCacheKey := apikey.PersonalQuotaCacheKey(e.orgID, "usr_dev_qra")
+	otherCacheKey := apikey.PersonalQuotaCacheKey(e.orgID, "usr_dev_qra2")
 	for _, k := range []string{devCacheKey, otherCacheKey} {
 		if err := rds.SetexCtx(ctx, k, "200000000", 60); err != nil {
 			t.Fatal(err)

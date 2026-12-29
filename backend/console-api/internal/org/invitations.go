@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
@@ -128,7 +129,7 @@ func invitationFromParts(id, email, role, status string, expiresAt time.Time, in
 //   - writes invitation.created / invitation.resent audit with masked email,
 //     role, status, expires_at (never the token or hash).
 func (s *Service) CreateInvitation(ctx context.Context, sess *auth.Session, in CreateInvitationInput) (*CreateInvitationOutput, error) {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +143,7 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *auth.Session, in C
 	if !validEmail(email) {
 		return nil, apperror.ValidationFailed("email", "email must be a valid email address")
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}
@@ -269,11 +270,11 @@ func (s *Service) CreateInvitation(ctx context.Context, sess *auth.Session, in C
 //   - writes invitation.resent audit with before/after expires_at (never the
 //     token or hash) and returns the new plaintext token once.
 func (s *Service) ResendInvitation(ctx context.Context, sess *auth.Session, in ResendInvitationInput) (*CreateInvitationOutput, error) {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return nil, err
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}
@@ -349,11 +350,11 @@ func (s *Service) ResendInvitation(ctx context.Context, sess *auth.Session, in R
 //   - writes invitation.revoked audit with before/after {email, role, status,
 //     expires_at}.
 func (s *Service) RevokeInvitation(ctx context.Context, sess *auth.Session, in RevokeInvitationInput) error {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return err
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return err
 	}
@@ -417,7 +418,7 @@ func (s *Service) RevokeInvitation(ctx context.Context, sess *auth.Session, in R
 // (created_at DESC, inv_id DESC), cursor-paginated; all roles may read.
 // Pending invitations past their expiry are reported as 'expired'.
 func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in ListInvitationsInput) (*InvitationPage, error) {
-	if _, _, err := s.requirePermission(ctx, sess, rbac.Read); err != nil {
+	if _, _, err := access.RequirePermission(ctx, s.db, sess, rbac.Read); err != nil {
 		return nil, err
 	}
 	limit, err := pagination.CheckLimit(in.Limit)
@@ -440,7 +441,7 @@ func (s *Service) ListInvitations(ctx context.Context, sess *auth.Session, in Li
 	if q := strings.TrimSpace(in.Q); q != "" {
 		qPattern = sqllike.Contains(q)
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}

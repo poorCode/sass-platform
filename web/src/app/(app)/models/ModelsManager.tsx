@@ -12,7 +12,7 @@ import {
 } from "@/components/ui";
 import { StatusChip } from "@/components/console";
 import { formatTokens } from "@/lib/format";
-import { cursorPaginationState, serializeCursorTrail } from "@/lib/cursorPagination";
+import { cursorPager } from "@/lib/cursorPagination";
 import {
   buildModelsKpis,
   formatPtPerM,
@@ -68,7 +68,7 @@ export function ModelsManager({
   cursorTrail: string[];
   nextCursor: string | null;
 }) {
-  const pager = cursorPaginationState(cursorTrail, nextCursor);
+  const pager = cursorPager(cursorTrail, nextCursor);
   const router = useRouter();
   const kpis = buildModelsKpis(summary);
   const q = initialQ.trim();
@@ -184,7 +184,7 @@ export function ModelsManager({
         totalPages={pager.totalPages}
         page={pager.page}
         onPageChange={(next) =>
-          navigate({ cursor: serializeCursorTrail(pager.pageTrails[next - 1] ?? []) })
+          navigate({ cursor: pager.cursorForPage(next) })
         }
         ariaLabel="模型列表分页"
       />

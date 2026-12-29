@@ -283,7 +283,7 @@ events and client-errors (`internal/quota`, `internal/usage`,
   (`updated_by` = caller) and writes audit `personal_quota.update`
   (`before`/`after` whitelisted to `monthly_pt_micro` + `source`) in one
   transaction; after commit deletes the personal quota config cache key
-  `quota:personal:cfg:<org_id>:<user_id>` (`ratelimit.InvalidatePersonalQuota`)
+  `quota:personal:cfg:<org_id>:<user_id>` (`apikey.GatewayCache.InvalidatePersonalQuota`)
   so the change takes effect immediately; lowering the quota does not
   interrupt in-flight requests. Returns the updated member summary.
 - `GET /personal/quota` (any active role, own quota only): effective quota

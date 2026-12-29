@@ -18,23 +18,19 @@
 // distinguishable from the empty string returned by a cache miss. The control
 // plane deletes `apikey:auth:<hash>` in the same request that commits a key
 // state change (create/disable/enable/rotate/revoke/delete, and all keys of
-// an archived/deleted project) via InvalidateAuthCache; a missed delete is
-// bounded by the 60s positive TTL.
+// an archived/deleted project) via GatewayCache; a missed delete is bounded by
+// the 60s positive TTL.
 //
 // The auth service and the gateway share this package; IMP-10 (gateway)
 // imports it rather than redefining the key or cache-key format.
 package apikey
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"time"
-
-	"github.com/zeromicro/go-zero/core/stores/redis"
 )
 
 const (
@@ -169,38 +165,6 @@ func DecodeAuthCacheEntry(raw string) (entry AuthCacheEntry, found bool, err err
 		return AuthCacheEntry{}, false, err
 	}
 	return entry, true, nil
-}
-
-// ErrNilRedis is returned by InvalidateAuthCache when a Redis client is
-// required but nil; InvalidateAuthCache itself treats a nil client as a no-op
-// (the cache is an optimization, PG remains authoritative).
-var ErrNilRedis = errors.New("apikey: nil redis")
-
-// InvalidateAuthCache deletes the gateway auth-cache entries for the given
-// key hashes. Call it in the same request that commits a key status change
-// (create, disable, enable, rotate, revoke, delete) or a project archive /
-// delete (all its keys) so the gateway sees the new state immediately; the
-// 60s positive TTL bounds staleness if a delete is missed (ADR-0003). A nil
-// Redis client is a no-op. Errors from Redis are returned so callers can log
-// them; the business change is already committed.
-func InvalidateAuthCache(ctx context.Context, rds *redis.Redis, hashes ...string) error {
-	if rds == nil || len(hashes) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(hashes))
-	for _, h := range hashes {
-		if h == "" {
-			continue
-		}
-		keys = append(keys, AuthCacheKey(h))
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	if _, err := rds.DelCtx(ctx, keys...); err != nil {
-		return err
-	}
-	return nil
 }
 
 // randomBase62 returns n characters drawn uniformly from the base62 alphabet

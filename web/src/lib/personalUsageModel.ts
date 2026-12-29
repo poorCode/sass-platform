@@ -1,20 +1,39 @@
 /**
  * Pure helpers for the `/personal` 用量与花费 section (docs/architecture/
- * console-ia.md §5.9, docs/api/console-api.md §2.11): range presets and query
- * builders, display formatting (pt / share / cache hit rate), chart series
- * building with zero-filled buckets, and the month KPI row. No React or Next
- * imports so Vitest covers it directly (T-PQ-10 Web).
+ * console-ia.md §5.9, docs/api/console-api.md §2.11): range resolution (via
+ * lib/rangeParams.ts), query builders, display formatting (pt / share / cache
+ * hit rate), chart series building with zero-filled buckets, and the month KPI
+ * row. No React or Next imports so Vitest covers it directly (T-PQ-10 Web).
  */
 import { formatPt } from "./format";
 import { buildQueryString } from "./query";
+import {
+  buildPersonalUsageApiQuery,
+  defaultPersonalGranularity,
+  toRfc3339,
+} from "./rangeParams";
+import type { PersonalUsageApiInput } from "./rangeParams";
+import type { PersonalGranularity, PersonalUsageRange } from "./rangeParams";
 import type {
   PersonalQuotaResp,
   PersonalUsageBucket,
   PersonalUsageModelRow,
 } from "./consoleTypes";
 
-/** Maximum look-back window of GET /personal/usage (30 days). */
-export const PERSONAL_MAX_RANGE_DAYS = 30;
+export {
+  PERSONAL_CUSTOM_START_TOLERANCE_MS,
+  PERSONAL_MAX_RANGE_DAYS,
+  buildPersonalUsageApiQuery,
+  defaultPersonalGranularity,
+  localDayStart,
+  personalRangeBounds,
+  resolvePersonalRange,
+  validatePersonalCustomRange,
+  type PersonalGranularity,
+  type PersonalUsagePreset,
+  type PersonalUsageRange,
+  type ResolvedPersonalRange,
+} from "./rangeParams";
 
 /** Range presets shown in the 用量与花费 header (「今天」 is the default). */
 export const PERSONAL_USAGE_RANGES = [
@@ -24,9 +43,6 @@ export const PERSONAL_USAGE_RANGES = [
   { value: "30d", label: "近 30 天" },
   { value: "custom", label: "自定义" },
 ] as const;
-export type PersonalUsageRange = (typeof PERSONAL_USAGE_RANGES)[number]["value"];
-export type PersonalUsagePreset = Exclude<PersonalUsageRange, "custom">;
-export type PersonalGranularity = "hour" | "day";
 
 /** Display timezone shared with format.ts (Asia/Shanghai, UTC+8, no DST). */
 const DISPLAY_TIME_ZONE = "Asia/Shanghai";
@@ -54,145 +70,7 @@ export function personalModelColor(index: number): string {
   return PERSONAL_MODEL_COLORS[i];
 }
 
-/** Formats an RFC 3339 instant without milliseconds (e.g. `2026-12-27T10:17:26Z`). */
-function toRfc3339(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-function isRfc3339Utc(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(value)) return false;
-  return !Number.isNaN(new Date(value).getTime());
-}
-
-/**
- * Midnight of the browser's local day (Asia/Shanghai for the console), as a
- * UTC instant. Used for the「今天」preset: [local midnight, now].
- */
-export function localDayStart(now: Date): Date {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: DISPLAY_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "0";
-  // Midnight in Asia/Shanghai (UTC+8) = previous day 16:00 UTC.
-  const y = Number(get("year"));
-  const m = Number(get("month"));
-  const d = Number(get("day"));
-  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0) - 8 * 60 * 60 * 1000);
-}
-
-/** Converts a preset range to its RFC 3339 UTC `{from, to}` bounds. */
-export function personalRangeBounds(
-  range: PersonalUsagePreset,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  const to = toRfc3339(now);
-  if (range === "today") {
-    return { from: toRfc3339(localDayStart(now)), to };
-  }
-  const days: Record<Exclude<PersonalUsagePreset, "today">, number> = {
-    "7d": 7,
-    "14d": 14,
-    "30d": 30,
-  };
-  const from = new Date(now.getTime() - days[range] * 24 * 60 * 60 * 1000);
-  return { from: toRfc3339(from), to };
-}
-
-/**
- * Grace allowed on the 「最多可查过去 30 天」 lower bound: switching to 自定义
- * seeds the picker from the current preset's bounds (e.g. 近 30 天 = now−30d),
- * and the Server Component parses the URL a moment later, so an exact `now−30d`
- * start must still validate.
- */
-export const PERSONAL_CUSTOM_START_TOLERANCE_MS = 60_000;
-
-/**
- * Validates a custom UTC range against the personal-usage rules: both bounds
- * present and parseable, `from < to`, within the last 30 days (1-minute grace
- * for preset-seeded bounds), and at most 30 days long. Returns a Chinese error
- * message, or null when valid.
- */
-export function validatePersonalCustomRange(
-  from: string,
-  to: string,
-  now: Date = new Date(),
-): string | null {
-  if (!from || !to || !isRfc3339Utc(from) || !isRfc3339Utc(to)) {
-    return "请输入有效的自定义时间范围";
-  }
-  const start = new Date(from);
-  const end = new Date(to);
-  if (start >= end) return "开始时间必须早于结束时间";
-  const earliest =
-    now.getTime() - PERSONAL_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000 - PERSONAL_CUSTOM_START_TOLERANCE_MS;
-  if (start.getTime() < earliest) return "最多可查过去 30 天";
-  if (end.getTime() - start.getTime() > PERSONAL_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000) {
-    return "最多可查过去 30 天";
-  }
-  return null;
-}
-
-export type ParsedPersonalUsageRange = {
-  range: PersonalUsageRange;
-  from?: string;
-  to?: string;
-};
-
-/**
- * Resolves the `?range=`/`?from=`/`?to=` URL values. Unknown values and
- * invalid/out-of-window custom bounds fall back to the default「今天」.
- */
-export function parsePersonalUsageRange(
-  range: string | null | undefined,
-  from: string | null | undefined,
-  to: string | null | undefined,
-  now: Date = new Date(),
-): ParsedPersonalUsageRange {
-  if (range === "custom") {
-    if (from && to && validatePersonalCustomRange(from, to, now) === null) {
-      return { range: "custom", from, to };
-    }
-    return { range: "today" };
-  }
-  if (range === "today" || range === "7d" || range === "14d" || range === "30d") {
-    return { range };
-  }
-  return { range: "today" };
-}
-
-/** Default granularity: hour for the「今天」view, day for multi-day ranges. */
-export function defaultPersonalGranularity(range: PersonalUsageRange): PersonalGranularity {
-  return range === "today" ? "hour" : "day";
-}
-
-/** Parses `?granularity=`: explicit hour/day wins, else the range default. */
-export function parsePersonalGranularity(
-  raw: string | null | undefined,
-  range: PersonalUsageRange,
-): PersonalGranularity {
-  if (raw === "hour" || raw === "day") return raw;
-  return defaultPersonalGranularity(range);
-}
-
-export type PersonalUsageApiInput = {
-  granularity: PersonalGranularity;
-  from: string;
-  to: string;
-  model?: string;
-};
-
-/** GET /console/api/personal/usage query string (no leading `?`). */
-export function buildPersonalUsageApiQuery(input: PersonalUsageApiInput): string {
-  return buildQueryString({
-    granularity: input.granularity,
-    from: input.from,
-    to: input.to,
-    model: input.model?.trim() ?? "",
-  });
-}
+export type { PersonalUsageApiInput };
 
 /** GET /console/api/personal/usage path + query. */
 export function buildPersonalUsageApiPath(input: PersonalUsageApiInput): string {

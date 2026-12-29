@@ -3,20 +3,18 @@ package auth
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/poorCode/sass-platform/backend/internal/apikey"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
-	"github.com/poorCode/sass-platform/backend/internal/clientinfo"
 	"github.com/poorCode/sass-platform/backend/internal/clock"
 	"github.com/poorCode/sass-platform/backend/internal/ids"
 	"github.com/poorCode/sass-platform/backend/internal/password"
+	"github.com/poorCode/sass-platform/backend/internal/sessionstore"
 	"github.com/poorCode/sass-platform/backend/internal/tenant"
 	"github.com/poorCode/sass-platform/backend/internal/token"
 	"github.com/zeromicro/go-zero/core/stores/redis"
@@ -84,18 +82,9 @@ type LoginOutput struct {
 	Session *SessionToken
 }
 
-// SessionToken is the newly created session's plaintext token and metadata.
-type SessionToken struct {
-	Token      string
-	TokenHash  string
-	SessionID  string
-	UserID     string
-	CurrentOrg string
-	CSRF       string
-	ExpiresAt  time.Time
-	// MaxAge is the cookie lifetime in seconds (the absolute TTL).
-	MaxAge int
-}
+// SessionToken is the newly created session's plaintext token and metadata
+// (the shared sessionstore.Token).
+type SessionToken = sessionstore.Token
 
 // ChangePasswordInput is the input of ChangePassword.
 type ChangePasswordInput struct {
@@ -126,8 +115,13 @@ type Service struct {
 	clk   clock.Clock
 	cfg   Config
 	audit *audit.Writer
-	ssha  *sessionStore
+	store *sessionstore.Store
+	fail  *sessionstore.FailCounter
+	cache *apikey.GatewayCache
 }
+
+// loginFailPrefix namespaces the console login-failure counters in Redis.
+const loginFailPrefix = "login:fail:"
 
 // NewService creates the auth Service.
 func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Service {
@@ -155,7 +149,9 @@ func NewService(db *sql.DB, rds *redis.Redis, clk clock.Clock, cfg Config) *Serv
 		clk:   clk,
 		cfg:   cfg,
 		audit: audit.NewWriterWithNow(db, clk.Now),
-		ssha:  &sessionStore{rds: rds, db: db, clk: clk, idleTTL: cfg.IdleTTL, fallbackHook: cfg.SessionFallbackHook},
+		store: sessionstore.New(db, rds, clk, cfg.IdleTTL, consoleSessionSpec(), cfg.SessionFallbackHook),
+		fail:  sessionstore.NewFailCounter(rds, loginFailPrefix, cfg.LoginMaxFailures, cfg.LoginWindow),
+		cache: apikey.NewGatewayCache(db, rds),
 	}
 }
 
@@ -235,14 +231,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	orgs = active
 
 	now := s.clk.Now()
-	st, err := s.ssha.create(ctx, createSessionParams{
-		UserID:       user.ID,
-		CurrentOrgID: current.ID,
-		IP:           in.IP,
-		UserAgent:    in.UserAgent,
-		Now:          now,
-		IdleTTL:      s.cfg.IdleTTL,
-		AbsoluteTTL:  s.cfg.AbsoluteTTL,
+	st, err := s.store.Create(ctx, sessionstore.CreateParams{
+		UserID:      user.ID,
+		OrgID:       current.ID,
+		IP:          in.IP,
+		UserAgent:   in.UserAgent,
+		Now:         now,
+		IdleTTL:     s.cfg.IdleTTL,
+		AbsoluteTTL: s.cfg.AbsoluteTTL,
 	})
 	if err != nil {
 		return nil, err
@@ -261,14 +257,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*LoginOutput, error
 	if serr != nil {
 		// A scope-construction failure must not silently drop the audit row
 		// (audit-and-privacy §1.4: audit failures fail the operation).
-		_ = s.ssha.revoke(ctx, st.TokenHash)
+		_ = s.store.Revoke(ctx, st.TokenHash)
 		return nil, fmt.Errorf("login: audit scope: %w", serr)
 	}
 	if aerr := s.audit.WriteTenant(ctx, scope, audit.Event{
 		Actor: user.ID, Action: "login.succeeded", TargetType: "user", TargetID: user.ID,
 		IP: in.IP, UserAgent: in.UserAgent,
 	}); aerr != nil {
-		_ = s.ssha.revoke(ctx, st.TokenHash)
+		_ = s.store.Revoke(ctx, st.TokenHash)
 		return nil, aerr
 	}
 
@@ -304,9 +300,24 @@ func (s *Service) Authenticate(ctx context.Context, tokenPlain string) (*Session
 		return nil, apperror.Unauthenticated()
 	}
 	hash := token.HashSecret(tokenPlain)
-	sess, err := s.ssha.validate(ctx, hash)
+	rec, err := s.store.Validate(ctx, hash)
 	if err != nil {
 		return nil, err
+	}
+	sess := &Session{
+		SessionID:         rec.SessionID,
+		TokenHash:         rec.TokenHash,
+		UserID:            rec.UserID,
+		Email:             rec.Email,
+		UserStatus:        rec.UserStatus,
+		CurrentOrgID:      rec.OrgID,
+		Role:              rec.Role,
+		OrgName:           rec.OrgName,
+		OrgStatus:         rec.OrgStatus,
+		OrgCreatedAt:      rec.OrgCreatedAt,
+		IdleExpiresAt:     rec.IdleExpiresAt,
+		AbsoluteExpiresAt: rec.AbsoluteExpiresAt,
+		CreatedAt:         rec.CreatedAt,
 	}
 	sess.CSRFToken = DeriveCSRF(s.cfg.SessionSecret, sess.TokenHash)
 	return sess, nil
@@ -321,7 +332,7 @@ func (s *Service) Authenticate(ctx context.Context, tokenPlain string) (*Session
 // dropped, audit-and-privacy §1.4).
 func (s *Service) Logout(ctx context.Context, tokenPlain string, sess *Session) error {
 	hash := token.HashSecret(tokenPlain)
-	if err := s.ssha.revoke(ctx, hash); err != nil {
+	if err := s.store.Revoke(ctx, hash); err != nil {
 		return err
 	}
 	if sess != nil {
@@ -397,11 +408,11 @@ func (s *Service) ChangePassword(ctx context.Context, tokenPlain string, in Chan
 	}
 	// Remove all session Redis entries for this user (best effort: PG
 	// revoked_at is authoritative on fallback).
-	s.ssha.dropUserCache(ctx, user.ID)
+	s.store.DropUserCache(ctx, user.ID)
 
 	// Re-login the current session in the same org.
-	st, err := s.ssha.create(ctx, createSessionParams{
-		UserID: user.ID, CurrentOrgID: sess.CurrentOrgID, IP: in.IP, UserAgent: in.UserAgent,
+	st, err := s.store.Create(ctx, sessionstore.CreateParams{
+		UserID: user.ID, OrgID: sess.CurrentOrgID, IP: in.IP, UserAgent: in.UserAgent,
 		Now: now, IdleTTL: s.cfg.IdleTTL, AbsoluteTTL: s.cfg.AbsoluteTTL,
 	})
 	if err != nil {
@@ -461,7 +472,7 @@ func (s *Service) SwitchOrg(ctx context.Context, sess *Session, orgID, ip, ua st
 	}
 	// Drop the Redis snapshot so the next request reloads the session with the
 	// new current_org_id.
-	s.ssha.dropCache(ctx, sess.TokenHash)
+	s.store.DropCache(ctx, sess.TokenHash)
 	return &SwitchOrgOutput{CurrentOrgID: orgID, Role: role}, nil
 }
 
@@ -540,7 +551,7 @@ func (s *Service) ResetPassword(ctx context.Context, in ResetPasswordInput) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("reset password: commit: %w", err)
 	}
-	s.ssha.dropUserCache(ctx, userID)
+	s.store.DropUserCache(ctx, userID)
 	return nil
 }
 
@@ -725,8 +736,8 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInviteInput) (*Acce
 			currentOrg = orgID
 		}
 	} else {
-		st, err = s.ssha.createTx(ctx, tx, createSessionParams{
-			UserID: newSessionUserID, CurrentOrgID: orgID, IP: in.IP, UserAgent: in.UserAgent,
+		st, err = s.store.CreateTx(ctx, tx, sessionstore.CreateParams{
+			UserID: newSessionUserID, OrgID: orgID, IP: in.IP, UserAgent: in.UserAgent,
 			Now: now, IdleTTL: s.cfg.IdleTTL, AbsoluteTTL: s.cfg.AbsoluteTTL,
 		})
 		if err != nil {
@@ -741,7 +752,7 @@ func (s *Service) AcceptInvite(ctx context.Context, in AcceptInviteInput) (*Acce
 		return nil, fmt.Errorf("accept invite: commit: %w", err)
 	}
 	if hasAccount && in.ExistingSession != nil {
-		s.ssha.dropCache(ctx, in.ExistingSession.TokenHash)
+		s.store.DropCache(ctx, in.ExistingSession.TokenHash)
 	}
 	// Re-accepting an invitation reactivates a removed Membership; the
 	// member's Personal API Key becomes usable again, so evict any stale
@@ -875,36 +886,15 @@ func normalizeEmail(e string) string {
 }
 
 // ---------------------------------------------------------------------------
-// Login failure counter (Redis INCR + EXPIRE)
+// Login failure counter (shared sessionstore.FailCounter)
 // ---------------------------------------------------------------------------
 
 func loginFailKey(email, ip string) string {
-	return "login:fail:" + email + ":" + ip
+	return loginFailPrefix + email + ":" + ip
 }
 
-// loginBlocked returns the remaining Retry-After seconds when the counter has
-// reached the limit, or 0.
 func (s *Service) loginBlocked(ctx context.Context, key string) int {
-	if s.rds == nil {
-		return 0
-	}
-	val, err := s.rds.GetCtx(ctx, key)
-	if err != nil || val == "" {
-		return 0
-	}
-	n, _ := strconv.Atoi(val)
-	if n < s.cfg.LoginMaxFailures {
-		return 0
-	}
-	// Retry-After = remaining TTL (minimum 1s).
-	ttl, err := s.rds.TtlCtx(ctx, key)
-	if err != nil || ttl < 1 {
-		ttl = int(s.cfg.LoginWindow.Seconds())
-		if ttl < 1 {
-			ttl = 1
-		}
-	}
-	return ttl
+	return s.fail.Blocked(ctx, key)
 }
 
 func (s *Service) loginFailure() {
@@ -917,19 +907,7 @@ func (s *Service) recordLoginFailure(ctx context.Context, key, email string, in 
 	// Audit login.failed (no before/after). Written only when the email maps to
 	// an existing user/org (audit_events.org_id is NOT NULL); unknown emails
 	// have no tenant row to attribute, so only the log line and counter apply.
-	if s.rds != nil {
-		if _, err := s.rds.IncrCtx(ctx, key); err == nil {
-			window := int(s.cfg.LoginWindow.Seconds())
-			if window < 1 {
-				window = 1
-			}
-			// Fixed window from the first failure: only set a TTL when none
-			// exists (resetting on every failure would extend the window).
-			if ttl, err := s.rds.TtlCtx(ctx, key); err == nil && ttl < 0 {
-				_ = s.rds.ExpireCtx(ctx, key, window)
-			}
-		}
-	}
+	s.fail.RecordFailure(ctx, key)
 	u, err := s.findUserByEmail(ctx, email)
 	if err != nil || u == nil {
 		return nil
@@ -951,10 +929,7 @@ func (s *Service) recordLoginFailure(ctx context.Context, key, email string, in 
 }
 
 func (s *Service) clearLoginFailures(ctx context.Context, key string) {
-	if s.rds == nil {
-		return
-	}
-	_, _ = s.rds.DelCtx(ctx, key)
+	s.fail.Clear(ctx, key)
 }
 
 // ipRateLimited is a simple fixed-window IP counter for unauthenticated
@@ -978,289 +953,87 @@ func (s *Service) ipRateLimited(ctx context.Context, scope, ip string) bool {
 	return n > int64(s.cfg.ResetPasswordMaxPerIP)
 }
 
-// ---------------------------------------------------------------------------
-// Session store (Redis hot path + PG authoritative)
-// ---------------------------------------------------------------------------
-
-type sessionStore struct {
-	rds          *redis.Redis
-	db           *sql.DB
-	clk          clock.Clock
-	idleTTL      time.Duration
-	fallbackHook func()
-}
-
-func (st *sessionStore) noteFallback() {
-	if st.fallbackHook != nil {
-		st.fallbackHook()
-	}
-}
-
-type createSessionParams struct {
-	UserID       string
-	CurrentOrgID string
-	IP           string
-	UserAgent    string
-	Now          time.Time
-	IdleTTL      time.Duration
-	AbsoluteTTL  time.Duration
-}
-
-// sessionRedisValue is the JSON payload cached in Redis (session:<sha256>).
-type sessionRedisValue struct {
-	SessionID         string    `json:"session_id"`
-	UserID            string    `json:"user_id"`
-	CurrentOrgID      string    `json:"current_org_id"`
-	CreatedAt         time.Time `json:"created_at"`
-	LastSeenAt        time.Time `json:"last_seen_at"`
-	IdleExpiresAt     time.Time `json:"idle_expires_at"`
-	AbsoluteExpiresAt time.Time `json:"absolute_expires_at"`
-}
-
-func sessionKey(hash string) string { return "session:" + hash }
-
-// execer is the ExecContext surface shared by *sql.DB and *sql.Tx.
-type execer interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}
-
-func (st *sessionStore) create(ctx context.Context, p createSessionParams) (*SessionToken, error) {
-	return st.createTx(ctx, st.db, p)
-}
-
-// createTx inserts the session row using q (the caller's transaction, or the
-// DB) and caches the session snapshot in Redis.
-func (st *sessionStore) createTx(ctx context.Context, q execer, p createSessionParams) (*SessionToken, error) {
-	plain, hash := token.GenerateOpaqueToken()
-	sessionID := ids.Real("sess_")
-	abs := p.Now.Add(p.AbsoluteTTL)
-	idle := p.Now.Add(p.IdleTTL)
-	ua := clientinfo.TruncateUserAgent(p.UserAgent)
-
-	if _, err := q.ExecContext(ctx, `INSERT INTO sessions
-		(session_id, token_hash, user_id, current_org_id, created_at, last_seen_at, idle_expires_at, absolute_expires_at, ip, user_agent)
-		VALUES ($1, $2, $3, $4, $5, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''))`,
-		sessionID, hash, p.UserID, p.CurrentOrgID, p.Now, idle, abs, p.IP, ua); err != nil {
-		return nil, fmt.Errorf("session: insert: %w", err)
-	}
-
-	val := sessionRedisValue{
-		SessionID: sessionID, UserID: p.UserID, CurrentOrgID: p.CurrentOrgID,
-		CreatedAt: p.Now, LastSeenAt: p.Now, IdleExpiresAt: idle, AbsoluteExpiresAt: abs,
-	}
-	// Cache after the insert succeeds: a tx rollback after this point is
-	// still bounded by the 401 path (PG row missing → revoked).
-	st.cache(ctx, hash, val, p.AbsoluteTTL)
-	return &SessionToken{
-		Token: plain, TokenHash: hash, SessionID: sessionID,
-		UserID: p.UserID, CurrentOrg: p.CurrentOrgID, ExpiresAt: abs,
-		MaxAge: int(p.AbsoluteTTL.Seconds()),
-	}, nil
-}
-
-func (st *sessionStore) cache(ctx context.Context, hash string, val sessionRedisValue, ttl time.Duration) {
-	if st.rds == nil {
-		return
-	}
-	secs := int(ttl.Seconds())
-	if secs < 1 {
-		secs = 1
-	}
-	if b, err := json.Marshal(val); err == nil {
-		_ = st.rds.SetexCtx(ctx, sessionKey(hash), string(b), secs)
-	}
-}
-
-func (st *sessionStore) dropCache(ctx context.Context, hash string) {
-	if st.rds == nil {
-		return
-	}
-	_, _ = st.rds.DelCtx(ctx, sessionKey(hash))
-}
-
-func (st *sessionStore) dropUserCache(ctx context.Context, userID string) {
-	if st.rds == nil || st.db == nil {
-		return
-	}
-	// Every session of the user (including just-revoked rows: the revoke
-	// update runs before this call).
-	rows, err := st.db.QueryContext(ctx, `SELECT token_hash FROM sessions WHERE user_id = $1`, userID)
+// invalidatePersonalKeyAuthCache deletes the gateway auth-cache entries of
+// every Personal API Key of (orgID, userID). Called after membership
+// re-activation so the gateway sees the active membership immediately; errors
+// are logged by the shared apikey helper.
+func (s *Service) invalidatePersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
+	scope, err := tenant.NewScope(orgID)
 	if err != nil {
 		return
 	}
-	defer rows.Close()
-	var keys []string
-	for rows.Next() {
-		var h string
-		if rows.Scan(&h) == nil {
-			keys = append(keys, sessionKey(h))
-		}
-	}
-	if len(keys) > 0 {
-		_, _ = st.rds.DelCtx(ctx, keys...)
+	s.cache.InvalidateMember(ctx, scope, userID)
+}
+
+// consoleSessionSpec is the sessionstore.Spec of the console identity: its
+// own sessions table (with current_org_id), live authorization state (user
+// status + active membership role, forcing a switch to another active org
+// when the current membership is gone; console-identity §4) and the full
+// reload query used on a Redis miss.
+func consoleSessionSpec() sessionstore.Spec {
+	return sessionstore.Spec{
+		Table:          "sessions",
+		UserColumn:     "user_id",
+		HasOrgColumn:   true,
+		RedisPrefix:    "session:",
+		DefaultIdleTTL: 2 * time.Hour,
+		LoadLive:       consoleLoadLive,
+		LoadFull:       consoleLoadFull,
 	}
 }
 
-func (st *sessionStore) revoke(ctx context.Context, hash string) error {
-	if _, err := st.db.ExecContext(ctx, `UPDATE sessions SET revoked_at = $1 WHERE token_hash = $2 AND revoked_at IS NULL`, st.clk.Now(), hash); err != nil {
-		return fmt.Errorf("session: revoke: %w", err)
-	}
-	if st.rds != nil {
-		_, _ = st.rds.DelCtx(ctx, sessionKey(hash))
-	}
-	return nil
-}
-
-// validate checks the session. The Redis snapshot (session:<sha256>, TTL =
-// remaining absolute lifetime) is the hot-path source for session identity
-// and expiry; a single lightweight PG query supplies the live authorization
-// state (user status, current org, membership status/role) so disabling a
-// user, removing a membership or suspending an org takes effect immediately.
-// On a Redis miss or error the full session is reloaded from PG and the
-// snapshot refilled (T-AUTH-05). Sliding renewal updates both PG and Redis.
-func (st *sessionStore) validate(ctx context.Context, hash string) (*Session, error) {
-	now := st.clk.Now()
-	cached, looked := st.lookupRedis(ctx, hash)
-	if looked && cached == nil {
-		// Negative cache: session is revoked/expired.
-		return nil, apperror.Unauthenticated()
-	}
-	if cached != nil {
-		// Hot path: expiry comes from the Redis snapshot.
-		if !now.Before(cached.AbsoluteExpiresAt) || !now.Before(cached.IdleExpiresAt) {
-			st.dropCache(ctx, hash)
-			return nil, apperror.Unauthenticated()
-		}
-		sess, orgID, err := st.loadAuthzState(ctx, cached.SessionID, cached.UserID, cached.CurrentOrgID)
-		if err != nil {
-			return nil, err
-		}
-		if sess == nil {
-			st.dropCache(ctx, hash)
-			return nil, apperror.Unauthenticated()
-		}
-		if orgID != cached.CurrentOrgID {
-			// Forced switch: the current membership was removed but another
-			// active membership exists (console-identity §4).
-			cached.CurrentOrgID = orgID
-		}
-		sess.SessionID = cached.SessionID
-		sess.TokenHash = hash
-		sess.UserID = cached.UserID
-		sess.CurrentOrgID = orgID
-		sess.CreatedAt = cached.CreatedAt
-		sess.IdleExpiresAt = cached.IdleExpiresAt
-		sess.AbsoluteExpiresAt = cached.AbsoluteExpiresAt
-		return st.renew(ctx, hash, cached, sess, now)
-	}
-
-	// Miss / Redis unavailable: reload the full session from PG and count the
-	// fallback.
-	st.noteFallback()
-	var s Session
-	var rev sql.NullTime
-	var orgName, orgStatus sql.NullString
-	var orgCreated sql.NullTime
-	var role sql.NullString
-	err := st.db.QueryRowContext(ctx, `
-		SELECT s.session_id, s.token_hash, s.user_id, u.email, u.status,
-		       s.current_org_id, o.name, o.status, o.created_at, m.role,
-		       s.created_at, s.idle_expires_at, s.absolute_expires_at, s.revoked_at
-		FROM sessions s
-		JOIN users u ON u.user_id = s.user_id
-		LEFT JOIN organizations o ON o.id = s.current_org_id
-		LEFT JOIN memberships m ON m.user_id = s.user_id AND m.org_id = s.current_org_id AND m.status = 'active' AND m.deleted_at IS NULL
-		WHERE s.token_hash = $1`, hash).
-		Scan(&s.SessionID, &s.TokenHash, &s.UserID, &s.Email, &s.UserStatus,
-			&s.CurrentOrgID, &orgName, &orgStatus, &orgCreated, &role,
-			&s.CreatedAt, &s.IdleExpiresAt, &s.AbsoluteExpiresAt, &rev)
-	if errors.Is(err, sql.ErrNoRows) {
-		st.setNegativeCache(ctx, hash)
-		return nil, apperror.Unauthenticated()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("session: validate: %w", err)
-	}
-	s.OrgName, s.OrgStatus = orgName.String, orgStatus.String
-	if orgCreated.Valid {
-		s.OrgCreatedAt = orgCreated.Time
-	}
-	s.Role = role.String
-	if rev.Valid || s.UserStatus != "active" {
-		st.dropCache(ctx, hash)
-		return nil, apperror.Unauthenticated()
-	}
-	if !role.Valid || !orgName.Valid || !orgStatus.Valid {
-		newOrgID, forced, ferr := st.forceSwitchOrg(ctx, s.SessionID, s.UserID)
-		if ferr != nil || !forced {
-			st.dropCache(ctx, hash)
-			return nil, apperror.Unauthenticated()
-		}
-		s.CurrentOrgID = newOrgID
-		st.dropCache(ctx, hash)
-		// Reload through the normal path (recomputes org fields/role).
-		return st.validate(ctx, hash)
-	}
-	if !now.Before(s.AbsoluteExpiresAt) || !now.Before(s.IdleExpiresAt) {
-		st.dropCache(ctx, hash)
-		return nil, apperror.Unauthenticated()
-	}
-	val := sessionRedisValue{
-		SessionID: s.SessionID, UserID: s.UserID, CurrentOrgID: s.CurrentOrgID,
-		CreatedAt: s.CreatedAt, LastSeenAt: now, IdleExpiresAt: s.IdleExpiresAt, AbsoluteExpiresAt: s.AbsoluteExpiresAt,
-	}
-	return st.renew(ctx, hash, &val, &s, now)
-}
-
-// loadAuthzState reads the live authorization state for a session snapshot in
-// one query. It returns (nil, "", nil) when the user is gone/disabled or has
-// no valid membership at all. When the session's current org membership was
-// removed but another active membership exists, it forces the session's
-// current_org_id to that org (console-identity §4) and returns the new org id.
-func (st *sessionStore) loadAuthzState(ctx context.Context, sessionID, userID, orgID string) (*Session, string, error) {
+// consoleLoadLive loads the live authorization state for a cached console
+// session snapshot: the user's status and the active membership role in the
+// snapshot's current org. A missing membership triggers a forced switch to
+// another active membership (console-identity §4) and returns the new org id;
+// with no active membership left the session is no longer valid (nil, nil).
+func consoleLoadLive(ctx context.Context, st *sessionstore.Store, _ string, cached *sessionstore.Record) (*sessionstore.Live, error) {
 	var email, userStatus string
 	var orgName, orgStatus, role sql.NullString
 	var orgCreated sql.NullTime
-	err := st.db.QueryRowContext(ctx, `
+	err := st.DB().QueryRowContext(ctx, `
 		SELECT u.email, u.status, o.name, o.status, o.created_at, m.role
 		FROM users u
 		LEFT JOIN organizations o ON o.id = $2
 		LEFT JOIN memberships m ON m.user_id = u.user_id AND m.org_id = $2 AND m.status = 'active' AND m.deleted_at IS NULL
-		WHERE u.user_id = $1`, userID, orgID).
+		WHERE u.user_id = $1`, cached.UserID, cached.OrgID).
 		Scan(&email, &userStatus, &orgName, &orgStatus, &orgCreated, &role)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("session: load state: %w", err)
+		return nil, fmt.Errorf("session: load state: %w", err)
 	}
 	if userStatus != "active" {
-		return nil, "", nil
+		return nil, nil
 	}
 	if !role.Valid || !orgName.Valid || !orgStatus.Valid {
 		// Current membership gone: force switch to another active membership
 		// (and active org) if one exists, else the session is invalid.
-		newOrgID, forced, ferr := st.forceSwitchOrg(ctx, sessionID, userID)
+		newOrgID, forced, ferr := forceSwitchOrg(ctx, st, cached.SessionID, cached.UserID)
 		if ferr != nil {
-			return nil, "", ferr
+			return nil, ferr
 		}
 		if !forced {
-			return nil, "", nil
+			return nil, nil
 		}
-		return st.loadAuthzState(ctx, sessionID, userID, newOrgID)
+		return consoleLoadLive(ctx, st, "", &sessionstore.Record{UserID: cached.UserID, OrgID: newOrgID})
 	}
-	s := &Session{Email: email, UserStatus: userStatus, Role: role.String, OrgName: orgName.String, OrgStatus: orgStatus.String}
+	live := &sessionstore.Live{
+		Email: email, UserStatus: userStatus,
+		OrgID: cached.OrgID, OrgName: orgName.String, OrgStatus: orgStatus.String, Role: role.String,
+	}
 	if orgCreated.Valid {
-		s.OrgCreatedAt = orgCreated.Time
+		live.OrgCreatedAt = orgCreated.Time
 	}
-	return s, orgID, nil
+	return live, nil
 }
 
 // forceSwitchOrg moves the session to the user's earliest active membership in
 // an active org. It reports whether a switch happened.
-func (st *sessionStore) forceSwitchOrg(ctx context.Context, sessionID, userID string) (string, bool, error) {
+func forceSwitchOrg(ctx context.Context, st *sessionstore.Store, sessionID, userID string) (string, bool, error) {
 	var newOrgID string
-	err := st.db.QueryRowContext(ctx, `
+	err := st.DB().QueryRowContext(ctx, `
 		SELECT m.org_id FROM memberships m
 		JOIN organizations o ON o.id = m.org_id
 		WHERE m.user_id = $1 AND m.status = 'active' AND m.deleted_at IS NULL
@@ -1272,81 +1045,62 @@ func (st *sessionStore) forceSwitchOrg(ctx context.Context, sessionID, userID st
 	if err != nil {
 		return "", false, fmt.Errorf("session: force switch: %w", err)
 	}
-	if _, err := st.db.ExecContext(ctx, `UPDATE sessions SET current_org_id = $1 WHERE session_id = $2`, newOrgID, sessionID); err != nil {
-		return "", false, fmt.Errorf("session: force switch update: %w", err)
+	if err := st.SetCurrentOrg(ctx, sessionID, newOrgID); err != nil {
+		return "", false, err
 	}
 	return newOrgID, true, nil
 }
 
-// renew applies sliding renewal: idle expiry slides to min(now+IdleTTL,
-// absolute), persisted to PG and refreshed in the Redis snapshot.
-func (st *sessionStore) renew(ctx context.Context, hash string, cached *sessionRedisValue, s *Session, now time.Time) (*Session, error) {
-	newIdle := now.Add(st.cfgIdleTTL())
-	if newIdle.After(s.AbsoluteExpiresAt) {
-		newIdle = s.AbsoluteExpiresAt
+// consoleLoadFull reloads the full console session row from PostgreSQL on a
+// cache miss, with the live membership role in its current org. When the
+// current membership is gone it forces a switch to another active org and
+// reports Retry so the store reloads the updated row.
+func consoleLoadFull(ctx context.Context, st *sessionstore.Store, hash string) (*sessionstore.Full, error) {
+	var (
+		f                        sessionstore.Full
+		rev                      sql.NullTime
+		orgName, orgStatus, role sql.NullString
+		orgCreated               sql.NullTime
+	)
+	err := st.DB().QueryRowContext(ctx, `
+		SELECT s.session_id, s.user_id, u.email, u.status,
+		       s.current_org_id, o.name, o.status, o.created_at, m.role,
+		       s.created_at, s.idle_expires_at, s.absolute_expires_at, s.revoked_at
+		FROM sessions s
+		JOIN users u ON u.user_id = s.user_id
+		LEFT JOIN organizations o ON o.id = s.current_org_id
+		LEFT JOIN memberships m ON m.user_id = s.user_id AND m.org_id = s.current_org_id AND m.status = 'active' AND m.deleted_at IS NULL
+		WHERE s.token_hash = $1`, hash).
+		Scan(&f.SessionID, &f.UserID, &f.Email, &f.UserStatus,
+			&f.OrgID, &orgName, &orgStatus, &orgCreated, &role,
+			&f.CreatedAt, &f.IdleExpiresAt, &f.AbsoluteExpiresAt, &rev)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
 	}
-	if newIdle.After(s.IdleExpiresAt) {
-		if _, err := st.db.ExecContext(ctx, `UPDATE sessions SET last_seen_at = $1, idle_expires_at = $2 WHERE session_id = $3`, now, newIdle, s.SessionID); err != nil {
-			return nil, fmt.Errorf("session: renew: %w", err)
-		}
-		s.IdleExpiresAt = newIdle
-		cached.IdleExpiresAt = newIdle
-	}
-	cached.LastSeenAt = now
-	ttl := s.AbsoluteExpiresAt.Sub(now)
-	if ttl < time.Second {
-		ttl = time.Second
-	}
-	st.cache(ctx, hash, *cached, ttl)
-	return s, nil
-}
-
-// cfgIdleTTL returns the configured idle TTL (default 2h when unset).
-func (st *sessionStore) cfgIdleTTL() time.Duration {
-	if st.idleTTL <= 0 {
-		return 2 * time.Hour
-	}
-	return st.idleTTL
-}
-
-// lookupRedis returns (value, true) when Redis answered; (nil, true) when the
-// session is known-invalid via negative cache; (nil, false) when Redis is
-// unavailable (fall back to PG).
-func (st *sessionStore) lookupRedis(ctx context.Context, hash string) (*sessionRedisValue, bool) {
-	if st.rds == nil {
-		return nil, false
-	}
-	raw, err := st.rds.GetCtx(ctx, sessionKey(hash))
 	if err != nil {
-		// Redis unavailable: PG fallback.
-		return nil, false
+		return nil, fmt.Errorf("session: validate: %w", err)
 	}
-	if raw == "" {
-		// Missing: could be evicted/expired or revoked; PG is authoritative.
-		// Do not treat as negative: fall through to PG.
-		return nil, false
+	f.OrgName, f.OrgStatus = orgName.String, orgStatus.String
+	if orgCreated.Valid {
+		f.OrgCreatedAt = orgCreated.Time
 	}
-	if raw == "null" {
-		return nil, true
+	f.Role = role.String
+	f.Revoked = rev.Valid
+	if f.Revoked || f.UserStatus != "active" {
+		return &f, nil
 	}
-	var v sessionRedisValue
-	if err := json.Unmarshal([]byte(raw), &v); err != nil {
-		return nil, false
+	if !role.Valid || !orgName.Valid || !orgStatus.Valid {
+		newOrgID, forced, ferr := forceSwitchOrg(ctx, st, f.SessionID, f.UserID)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if !forced {
+			f.Revoked = true
+			return &f, nil
+		}
+		f.OrgID = newOrgID
+		f.Retry = true
+		return &f, nil
 	}
-	return &v, true
-}
-
-func (st *sessionStore) setNegativeCache(ctx context.Context, hash string) {
-	if st.rds == nil {
-		return
-	}
-	_ = st.rds.SetexCtx(ctx, sessionKey(hash), "null", 5)
-}
-
-// invalidatePersonalKeyAuthCache deletes the gateway auth-cache entries of
-// every Personal API Key of (orgID, userID). Called after membership
-// re-activation so the gateway sees the active membership immediately; errors
-// are logged by the shared apikey helper.
-func (s *Service) invalidatePersonalKeyAuthCache(ctx context.Context, orgID, userID string) {
-	apikey.InvalidatePersonalKeyAuthCache(ctx, s.db, s.rds, orgID, userID)
+	return &f, nil
 }

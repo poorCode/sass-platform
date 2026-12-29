@@ -1,15 +1,14 @@
 import type { Metadata } from "next";
 import { PageContainer } from "@/components/shell/PageContainer";
-import { ConsoleErrorCard, ForbiddenCard, RetryButton } from "@/components/console";
+import { PageFailureView } from "@/components/console";
 import { requireSession } from "@/lib/session";
-import { normaliseProjectList, resolveProjectId } from "@/lib/sessionModel";
-import { isForbiddenFailure, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
+import { loadProjectContext, pageFetch, param, type SearchParams } from "@/lib/consoleServer";
 import { buildQueryString } from "@/lib/query";
 import { CONSOLE_LIST_LIMIT } from "@/lib/consoleModel";
-import { activeCursor, parseCursorTrail } from "@/lib/cursorPagination";
+import { readCursor } from "@/lib/cursorPagination";
 import { getRouteById } from "@/lib/routes";
 import { KeysManager } from "./KeysManager";
-import type { APIKeyListResp, ProjectListResp } from "@/lib/consoleTypes";
+import type { APIKeyListResp } from "@/lib/consoleTypes";
 
 export const metadata: Metadata = {
   title: getRouteById("keys")?.title,
@@ -38,27 +37,9 @@ export default async function KeysPage({
   const session = await requireSession();
   const role = session.role;
 
-  const projectsRes = await pageFetch<ProjectListResp>("/projects?limit=100");
-  if (!projectsRes.ok) {
-    if (isForbiddenFailure(projectsRes)) {
-      return (
-        <PageContainer width="wide">
-          <ForbiddenCard message={projectsRes.message} requestId={projectsRes.requestId} />
-        </PageContainer>
-      );
-    }
-    return (
-      <PageContainer width="wide">
-        <ConsoleErrorCard message={projectsRes.message} requestId={projectsRes.requestId} />
-        <div>
-          <RetryButton />
-        </div>
-      </PageContainer>
-    );
-  }
-  const projects = normaliseProjectList(projectsRes.data);
-  const projectId = resolveProjectId(projects, param(params, "project"));
-  const project = projects.find((p) => p.id === projectId);
+  const contextRes = await loadProjectContext(param(params, "project"));
+  if (!contextRes.ok) return <PageFailureView failure={contextRes} />;
+  const { projectId, project } = contextRes.data;
 
   if (!projectId || !project) {
     return (
@@ -79,18 +60,15 @@ export default async function KeysPage({
 
   const status = param(params, "status");
   const q = param(params, "q");
-  const cursorTrail = parseCursorTrail(param(params, "cursor"));
+  const cursorReq = readCursor(param(params, "cursor"));
+  const cursorTrail = cursorReq.trail;
   const validStatus = ["active", "disabled", "revoked"].includes(status) ? status : "";
-  const query = buildQueryString({ limit: KEY_LIMIT, cursor: activeCursor(cursorTrail) });
+  const query = buildQueryString({ limit: KEY_LIMIT, cursor: cursorReq.cursor });
   const keysRes = await pageFetch<APIKeyListResp>(
     `/projects/${encodeURIComponent(projectId)}/keys${query ? `?${query}` : ""}`,
   );
-  if (!keysRes.ok && isForbiddenFailure(keysRes)) {
-    return (
-      <PageContainer width="wide">
-        <ForbiddenCard message={keysRes.message} requestId={keysRes.requestId} />
-      </PageContainer>
-    );
+  if (!keysRes.ok && keysRes.kind === "forbidden") {
+    return <PageFailureView failure={keysRes} />;
   }
 
   return (

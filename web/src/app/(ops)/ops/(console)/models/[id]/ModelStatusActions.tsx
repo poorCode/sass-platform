@@ -3,10 +3,14 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card } from "@heroui/react";
-import { AlertDialog, Spinner, showSuccessToast } from "@/components/ui";
-import { OpsErrorAlert, useOpsSession } from "@/components/ops";
-import { isApiError } from "@/lib/errors";
-import { opsRequestJson } from "@/lib/opsApi";
+import {
+  AlertDialog,
+  Spinner,
+  ErrorAlert,
+} from "@/components/ui";
+import {
+  useOpsAction,
+} from "@/components/ops";
 import {
   modelStatusLabel,
   modelTransitions,
@@ -14,7 +18,6 @@ import {
   type ModelStatus,
   type ModelTransition,
   type OpsModelItem,
- opsUserFacingError,
 } from "@/lib/opsModel";
 
 /**
@@ -33,9 +36,9 @@ export function ModelStatusActions({
   onUpdated?: (updated: OpsModelItem) => void;
 }) {
   const router = useRouter();
-  const { csrfToken } = useOpsSession();
-  const [submitting, setSubmitting] = useState<ModelStatus | null>(null);
-  const [error, setError] = useState<{ message: string; requestId: string | null } | null>(null);
+  const action = useOpsAction();
+  const submitting = action.pendingKey as ModelStatus | null;
+  const error = action.error;
   const [confirming, setConfirming] = useState<{
     transition: ModelTransition;
     copy: { title: string; body: string };
@@ -44,40 +47,27 @@ export function ModelStatusActions({
   const transitions = modelTransitions(model.status);
 
   const applyStatus = async (transition: ModelTransition): Promise<boolean> => {
-    if (submitting) return false;
-    setSubmitting(transition.to);
-    setError(null);
-    try {
-      const updated = await opsRequestJson<OpsModelItem>(
-        `/models/${encodeURIComponent(model.id)}/status`,
-        {
+    const outcome = await action.run(
+      () =>
+        action.request<OpsModelItem>(`/models/${encodeURIComponent(model.id)}/status`, {
           method: "POST",
-          csrfToken,
           body: { status: transition.to, version: model.version },
+        }),
+      {
+        key: transition.to,
+        successMessage: `状态已更新为「${modelStatusLabel(transition.to)}」`,
+        onSuccess: (updated) => {
+          if (updated && typeof updated.version === "number") {
+            onUpdated?.(updated);
+          }
         },
-      );
-      if (updated && typeof updated.version === "number") {
-        onUpdated?.(updated);
-      }
-      showSuccessToast(`状态已更新为「${modelStatusLabel(transition.to)}」`);
+      },
+    );
+    if (outcome.kind === "error" && outcome.error.status === 409) {
+      // A stale version: refresh so the latest status/version is shown.
       router.refresh();
-      return true;
-    } catch (err) {
-      if (isApiError(err) && err.status === 401) {
-        router.replace("/ops/login");
-        router.refresh();
-        return true;
-      }
-      const info = opsUserFacingError(err);
-      setError({ message: info.message, requestId: info.requestId });
-      if (isApiError(err) && err.status === 409) {
-        // A stale version: refresh so the latest status/version is shown.
-        router.refresh();
-      }
-      return false;
-    } finally {
-      setSubmitting(null);
     }
+    return outcome.kind !== "error";
   };
 
   const onPressTransition = (transition: ModelTransition) => {
@@ -131,7 +121,7 @@ export function ModelStatusActions({
             （retire_too_early，无法绕过，紧急下架请使用停用）。
           </p>
         ) : null}
-        {error ? <OpsErrorAlert message={error.message} requestId={error.requestId} /> : null}
+        {error ? <ErrorAlert message={error.message} requestId={error.requestId} /> : null}
       </Card.Content>
       <AlertDialog
         isOpen={confirming !== null}

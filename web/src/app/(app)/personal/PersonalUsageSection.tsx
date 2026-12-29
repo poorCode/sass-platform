@@ -4,7 +4,9 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Card, Table, Tabs, cn } from "@heroui/react";
 import { ChartLegend, MultiLineChart, VerticalBarChart } from "@/components/charts";
-import { ConsoleErrorCard, RetryButton } from "@/components/console";
+import {
+  RetryButton,
+} from "@/components/console";
 import {
   ClearFiltersButton,
   DateRangeField,
@@ -13,6 +15,7 @@ import {
   Kpi,
   TitledCard,
   showErrorToast,
+  ErrorAlert,
 } from "@/components/ui";
 import { formatTokens } from "@/lib/format";
 import {
@@ -585,7 +588,7 @@ export function PersonalUsageSection({
 
       {usageError ? (
         <div className="flex flex-col gap-2">
-          <ConsoleErrorCard message={usageError.message} requestId={usageError.requestId} />
+          <ErrorAlert message={usageError.message} requestId={usageError.requestId} />
           <div>
             <RetryButton />
           </div>

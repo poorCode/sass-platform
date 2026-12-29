@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/poorCode/sass-platform/backend/console-api/internal/access"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/auth"
 	"github.com/poorCode/sass-platform/backend/console-api/internal/personalquota"
 	"github.com/poorCode/sass-platform/backend/internal/apperror"
 	"github.com/poorCode/sass-platform/backend/internal/audit"
 	"github.com/poorCode/sass-platform/backend/internal/ratelimit"
 	"github.com/poorCode/sass-platform/backend/internal/rbac"
-	"github.com/zeromicro/go-zero/core/logx"
 )
 
 // PatchPersonalQuotaInput is the input of PatchMemberPersonalQuota.
@@ -39,14 +39,14 @@ type PatchPersonalQuotaInput struct {
 //   - returns the updated member summary (same shape as GET /members items,
 //     including personal_quota for the Owner/Admin caller).
 func (s *Service) PatchMemberPersonalQuota(ctx context.Context, sess *auth.Session, in PatchPersonalQuotaInput) (*Member, error) {
-	_, callerRole, err := s.requirePermission(ctx, sess, rbac.MemberManage)
+	_, callerRole, err := access.RequirePermission(ctx, s.db, sess, rbac.MemberManage)
 	if err != nil {
 		return nil, err
 	}
 	if in.MonthlyPTMicro < 0 {
 		return nil, apperror.ValidationFailed("monthly_pt_micro", "monthly_pt_micro must be greater than or equal to 0")
 	}
-	scope, err := scopeFor(sess)
+	scope, err := access.ScopeFor(sess)
 	if err != nil {
 		return nil, err
 	}
@@ -87,9 +87,7 @@ func (s *Service) PatchMemberPersonalQuota(ctx context.Context, sess *auth.Sessi
 	// Effective immediately: evict the gateway's personal quota config cache
 	// entry (the DB is authoritative; a stale entry would serve the old quota
 	// until its short TTL expires).
-	if err := ratelimit.InvalidatePersonalQuota(ctx, s.rds, sess.CurrentOrgID, target.UserID); err != nil {
-		logx.WithContext(ctx).Errorf("org: invalidate personal quota cache: %v", err)
-	}
+	s.cache.InvalidatePersonalQuota(ctx, sess.CurrentOrgID, target.UserID)
 	member := target.view(rbac.CanSeeLastLogin(callerRole))
 	start, end := ratelimit.MonthBounds(now)
 	used, err := personalquota.UsedPT(ctx, s.db, scope, target.UserID, start, end)

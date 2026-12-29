@@ -52,10 +52,6 @@ type Config struct {
 	// SliceTTL is the TTL of each TPM slice and of rl:tpm:total (default
 	// 120s).
 	SliceTTL time.Duration
-	// QuotaCacheTTL is how long the effective quota read from PG is cached
-	// in Redis before re-reading (default 10s; PATCH /ops/api/projects/:id/quota
-	// also invalidates the cache explicitly and bumps catalog:version).
-	QuotaCacheTTL time.Duration
 	// DefaultPersonalQuotaMicro is the platform default monthly personal
 	// quota in micro-pt for members without a personal_quotas row, used when
 	// no PersonalQuotaSource is configured or the source returns a negative
@@ -99,18 +95,14 @@ func defaultConfig(c Config) Config {
 	if c.SliceTTL <= 0 {
 		c.SliceTTL = 120 * time.Second
 	}
-	if c.QuotaCacheTTL <= 0 {
-		c.QuotaCacheTTL = 10 * time.Second
-	}
 	if c.DefaultPersonalQuotaMicro <= 0 {
 		c.DefaultPersonalQuotaMicro = DefaultPersonalQuotaMicro
 	}
 	return c
 }
 
-// QuotaSource resolves the effective quota for a project. PGQuotaSource is the
-// production PostgreSQL-backed implementation; callers that hold an in-memory
-// snapshot (gateway) can supply their own.
+// QuotaSource resolves the effective quota for a project. The gateway supplies
+// its in-process catalog snapshot as the implementation.
 type QuotaSource interface {
 	Quota(ctx context.Context, projectID string) (Quota, error)
 }

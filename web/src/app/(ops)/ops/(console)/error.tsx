@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Card } from "@heroui/react";
-import { OpsErrorAlert } from "@/components/ops";
+import { ErrorAlert } from "@/components/ui";
 
 /**
  * Error boundary for `(ops)` console pages: renders the error message with a
@@ -23,7 +23,7 @@ export default function OpsConsoleError({
         <Card.Title className="text-base">页面出错了</Card.Title>
       </Card.Header>
       <Card.Content className="flex flex-col gap-3">
-        <OpsErrorAlert message={message} requestId={requestId} />
+        <ErrorAlert message={message} requestId={requestId} />
         <div>
           <Button size="sm" onPress={reset}>
             重试
